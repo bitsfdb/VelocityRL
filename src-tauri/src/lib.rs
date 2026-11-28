@@ -27,6 +27,7 @@ pub mod winprobe;
 pub mod proxy;
 pub mod features;
 pub mod savedata;
+mod bitpatch;
 pub mod udp_proxy;
 pub mod avatar;
 pub mod plugin_engine;

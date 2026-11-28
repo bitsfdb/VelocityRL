@@ -1,3 +1,10 @@
+/*
+ * velocityrl
+ * Copyright (c) 2026 bits (https://github.com/bitsfdb/velocityrl)
+ * 
+ * Licensed under the GNU General Public License v3.0.
+ * unauthorized rebranding or stripping of this copyright notice is strictly prohibited.
+ */
 
 #include <winsock2.h>
 #include <ws2tcpip.h>
@@ -13,11 +20,13 @@ using fn_send   = int(SOCKET, const char*, int, int);
 using fn_recv   = int(SOCKET, char*, int, int);
 using fn_sendto = int(SOCKET, const char*, int, int, const struct sockaddr*, int);
 using fn_recvfrom = int(SOCKET, char*, int, int, struct sockaddr*, int*);
+using fn_connect = int(SOCKET, const struct sockaddr*, int);
 
 static fn_send*    o_send    = nullptr;
 static fn_recv*    o_recv    = nullptr;
 static fn_sendto*  o_sendto  = nullptr;
 static fn_recvfrom* o_recvfrom = nullptr;
+static fn_connect* o_connect = nullptr;
 
 struct SocketInfo {
     uint32_t remote_ip;
@@ -40,9 +49,22 @@ static void track_socket(SOCKET s, const struct sockaddr* addr) {
 }
 
 static SocketInfo get_socket_info(SOCKET s) {
-    std::lock_guard lock(g_sock_mtx);
-    auto it = g_sock_map.find(s);
-    if (it != g_sock_map.end()) return it->second;
+    {
+        std::lock_guard lock(g_sock_mtx);
+        auto it = g_sock_map.find(s);
+        if (it != g_sock_map.end()) return it->second;
+    }
+    struct sockaddr_in peer{};
+    int peer_len = sizeof(peer);
+    if (getpeername(s, reinterpret_cast<struct sockaddr*>(&peer), &peer_len) == 0
+        && peer.sin_family == AF_INET) {
+        SocketInfo info{};
+        info.remote_ip   = ntohl(peer.sin_addr.s_addr);
+        info.remote_port = ntohs(peer.sin_port);
+        std::lock_guard lock(g_sock_mtx);
+        g_sock_map[s] = info;
+        return info;
+    }
     return {};
 }
 
@@ -140,6 +162,11 @@ static int hk_recvfrom(SOCKET s, char* buf, int len, int flags,
     return result;
 }
 
+static int hk_connect(SOCKET s, const struct sockaddr* addr, int addrlen) {
+    if (addr) track_socket(s, addr);
+    return o_connect(s, addr, addrlen);
+}
+
 bool install_winsock_hooks() {
     MH_STATUS s1 = MH_Initialize();
     if (s1 != MH_OK && s1 != MH_ERROR_ALREADY_INITIALIZED) return false;
@@ -152,13 +179,15 @@ bool install_winsock_hooks() {
     auto* p_recv    = reinterpret_cast<void*>(GetProcAddress(ws2, "recv"));
     auto* p_sendto  = reinterpret_cast<void*>(GetProcAddress(ws2, "sendto"));
     auto* p_recvfrom = reinterpret_cast<void*>(GetProcAddress(ws2, "recvfrom"));
+    auto* p_connect = reinterpret_cast<void*>(GetProcAddress(ws2, "connect"));
 
-    if (!p_send || !p_recv || !p_sendto || !p_recvfrom) return false;
+    if (!p_send || !p_recv || !p_sendto || !p_recvfrom || !p_connect) return false;
 
     MH_CreateHook(p_send,    reinterpret_cast<void*>(&hk_send),    reinterpret_cast<void**>(&o_send));
     MH_CreateHook(p_recv,    reinterpret_cast<void*>(&hk_recv),    reinterpret_cast<void**>(&o_recv));
     MH_CreateHook(p_sendto,  reinterpret_cast<void*>(&hk_sendto),  reinterpret_cast<void**>(&o_sendto));
     MH_CreateHook(p_recvfrom,reinterpret_cast<void*>(&hk_recvfrom),reinterpret_cast<void**>(&o_recvfrom));
+    MH_CreateHook(p_connect, reinterpret_cast<void*>(&hk_connect), reinterpret_cast<void**>(&o_connect));
 
     MH_EnableHook(MH_ALL_HOOKS);
     return true;

@@ -27,7 +27,7 @@ const MAX_CRYPTO_CANDIDATES: usize = 4;
 /// Analysis mode: decrypt datagrams for the monitor/dump, but forward the
 /// original wire bytes untouched. No name rewrite, no re-encryption. This
 /// keeps the relay transparent while we study the protocol.
-pub const UDP_ANALYSIS_ONLY: bool = true;
+pub const UDP_ANALYSIS_ONLY: bool = false;
 
 /// Hard passthrough: the match relay does nothing except copy raw datagrams
 /// between the game and the real server. No decrypt, no decode, no capture,
@@ -314,8 +314,8 @@ pub async fn ensure_udp_proxy() -> Result<u16, String> {
                             process_c2s_encrypted_datagram(&buf[..len], &cryptos)
                         } else {
                             // Unencrypted fallback
-                            let mut unenc_buf = buf[..len].to_vec();
-                            let mut effective_len = len;
+                            let unenc_orig = buf[..len].to_vec();
+                            let mut unenc_buf = unenc_orig.clone();
                             let mut patched = false;
                             if let Some(active_cfg) = crate::psynet::load_active_spoof_from_disk() {
                                 let spoof_name = if let Some(ref ns) = active_cfg.name_spoof {
@@ -331,8 +331,12 @@ pub async fn ensure_udp_proxy() -> Result<u16, String> {
                                 };
 
                                 if let Some(name) = spoof_name {
-                                    patched = patch_c2s_login_bunch(&mut unenc_buf, &mut effective_len, name);
-                                    unenc_buf.truncate(effective_len);
+                                    if let Some(repointed) =
+                                        crate::bitpatch::repoint_c2s_name(&unenc_orig, name)
+                                    {
+                                        unenc_buf = repointed;
+                                        patched = true;
+                                    }
                                 }
                             }
                             (unenc_buf, None, patched)
@@ -637,10 +641,10 @@ pub fn process_c2s_encrypted_datagram(
     } else {
         payload.as_slice()
     };
-    let mut bunch = bunch_slice.to_vec();
+    let bunch_orig = bunch_slice.to_vec();
 
     // Patch the bunch if name spoofing is active.
-    let mut effective_len = bunch.len();
+    let mut bunch = bunch_orig.clone();
     let mut was_patched = false;
 
     if let Some(active_cfg) = crate::psynet::load_active_spoof_from_disk() {
@@ -657,8 +661,16 @@ pub fn process_c2s_encrypted_datagram(
         };
 
         if let Some(name) = spoof_name {
-            was_patched = patch_c2s_login_bunch(&mut bunch, &mut effective_len, name);
-            bunch.truncate(effective_len);
+            if let Some(patched) = crate::bitpatch::repoint_c2s_name(&bunch_orig, name) {
+                crate::applog::event(&format!(
+                    "udp_proxy: repointed C2S login name to '{}' ({} -> {} bytes)",
+                    name,
+                    bunch_orig.len(),
+                    patched.len()
+                ));
+                bunch = patched;
+                was_patched = true;
+            }
         }
     }
 
@@ -680,103 +692,6 @@ pub fn process_c2s_encrypted_datagram(
         (encrypted, true) => (encrypted, Some(to_encrypt), true),
         _ => (packet.to_vec(), Some(payload), false),
     }
-}
-
-/// Rewrite the `?Name=` value in a C2S login bunch, without changing its size.
-///
-/// The old implementation changed the length of the connection URL FString and
-/// then tried to find the 12-bit `NumBunchBits` field to adjust it. That search
-/// compares against `highest_bit` of the *whole datagram*, but a datagram can
-/// hold several bunches — on the real capture it found no candidate at all and
-/// fell back to blindly rewriting bits 0..11 of bytes 4..7, corrupting the login
-/// bunch. The server then never spawned the player.
-///
-/// Keeping the byte count identical means the FString length and every bunch
-/// header field stay valid. A longer spoof name is truncated to fit the slot;
-/// a shorter one is space padded.
-pub fn patch_c2s_login_bunch(buf: &mut [u8], len: &mut usize, target_name: &str) -> bool {
-    let old_len = *len;
-    if old_len < 16 || target_name.is_empty() {
-        return false;
-    }
-
-    let needle = b"?Name=";
-    // The login URL is bit-packed into the bunch; try every alignment. Shift 3
-    // is the one observed in the real capture.
-    for &shift in &[3usize, 0, 1, 2, 4, 5, 6, 7] {
-        let mut unshifted = vec![0u8; old_len];
-        if shift == 0 {
-            unshifted.copy_from_slice(&buf[..old_len]);
-        } else {
-            for i in 0..old_len {
-                let cur = buf[i] >> shift;
-                let nxt = if i + 1 < old_len {
-                    buf[i + 1] << (8 - shift)
-                } else {
-                    0
-                };
-                unshifted[i] = cur | nxt;
-            }
-        }
-
-        let Some(pos) = unshifted.windows(needle.len()).position(|w| w == needle) else {
-            continue;
-        };
-        let val_start = pos + needle.len();
-        if val_start >= old_len {
-            continue;
-        }
-        let mut val_end = val_start;
-        while val_end < old_len
-            && unshifted[val_end] >= 0x20
-            && unshifted[val_end] != b'?'
-            && unshifted[val_end] != b'&'
-            && unshifted[val_end] != b'/'
-        {
-            val_end += 1;
-        }
-        let slot_len = val_end - val_start;
-        if slot_len == 0 || slot_len > 64 {
-            continue;
-        }
-
-        // Fit the spoofed name into exactly the same number of bytes so no
-        // length field anywhere in the packet has to change.
-        let mut replacement = target_name.as_bytes().to_vec();
-        if replacement.len() > slot_len {
-            replacement.truncate(slot_len);
-        } else {
-            replacement.resize(slot_len, b' ');
-        }
-        unshifted[val_start..val_end].copy_from_slice(&replacement);
-
-        if shift == 0 {
-            buf[..old_len].copy_from_slice(&unshifted);
-        } else {
-            let mut shifted = vec![0u8; old_len];
-            for i in 0..old_len {
-                shifted[i] |= (unshifted[i] << shift) & 0xFF;
-                if i + 1 < old_len {
-                    shifted[i + 1] |= unshifted[i] >> (8 - shift);
-                }
-            }
-            // The low `shift` bits of byte 0 are not part of the unshifted view.
-            let mask = (1u8 << shift) - 1;
-            shifted[0] = (buf[0] & mask) | (shifted[0] & !mask);
-            buf[..old_len].copy_from_slice(&shifted);
-        }
-
-        // `*len` is deliberately unchanged.
-        crate::applog::event(&format!(
-            "udp_proxy: patched C2S login name in place to '{}' (shift={}, slot={} bytes)",
-            String::from_utf8_lossy(&replacement),
-            shift,
-            slot_len
-        ));
-        return true;
-    }
-
-    false
 }
 
 /// Try each known reservation key against a datagram. The first key whose
@@ -1156,17 +1071,26 @@ mod tests {
             wire,
         )
         .unwrap();
-        let mut plaintext = decrypt_datagram_payload(&ciphertext, &[crypto])
+        let plaintext = decrypt_datagram_payload(&ciphertext, &[crypto])
             .expect("login bunch must decrypt");
         let original_header = plaintext[..8].to_vec();
-        let original_len = plaintext.len();
 
-        let mut len = original_len;
-        assert!(patch_c2s_login_bunch(&mut plaintext, &mut len, "bits"));
-        assert_eq!(len, original_len, "name patch must be length preserving");
+        let same_len = crate::bitpatch::repoint_c2s_name(&plaintext, "7")
+            .expect("bitpatch must locate the ?Name= field in the real capture");
         assert_eq!(
-            plaintext[..8], original_header,
+            same_len[..8], original_header[..],
             "name patch must not touch the packet/bunch header"
+        );
+
+        let longer = crate::bitpatch::repoint_c2s_name(&plaintext, "ThisIsAMuchLongerSpoofedName")
+            .expect("bitpatch must handle a name longer than the original");
+        assert_eq!(
+            longer[..8], original_header[..],
+            "longer name patch must not touch the packet/bunch header"
+        );
+        assert!(
+            longer.len() > plaintext.len(),
+            "a longer name must actually grow the re-serialized packet"
         );
     }
 
