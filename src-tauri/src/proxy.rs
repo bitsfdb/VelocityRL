@@ -6616,38 +6616,9 @@ pub fn patch_products_config(body: &[u8]) -> (Vec<u8>, bool) {
         let mut obj_str = String::from_utf8_lossy(obj).into_owned();
         let mut obj_changed = false;
 
-        if let Some(pos) = obj_str.find("\"bUseSaveDataCacheProducts\"") {
-            if let Some(fpos) = obj_str[pos..].find("false") {
-                let abs_fpos = pos + fpos;
-                obj_str.replace_range(abs_fpos..abs_fpos + 5, "true");
-                obj_changed = true;
-            }
-        } else if let Some(last_brace) = obj_str.rfind('}') {
-            obj_str.insert_str(last_brace, ",\"bUseSaveDataCacheProducts\":true");
-            obj_changed = true;
-        }
-
-        if let Some(pos) = obj_str.find("\"bClearSyncTimestampOnMissingProduct\"") {
-            if let Some(tpos) = obj_str[pos..].find("true") {
-                let abs_tpos = pos + tpos;
-                obj_str.replace_range(abs_tpos..abs_tpos + 4, "false");
-                obj_changed = true;
-            }
-        } else if let Some(last_brace) = obj_str.rfind('}') {
-            obj_str.insert_str(last_brace, ",\"bClearSyncTimestampOnMissingProduct\":false");
-            obj_changed = true;
-        }
-
-        if let Some(pos) = obj_str.find("\"bEnableOfflineItemsDuplicationPrevention\"") {
-            if let Some(tpos) = obj_str[pos..].find("true") {
-                let abs_tpos = pos + tpos;
-                obj_str.replace_range(abs_tpos..abs_tpos + 4, "false");
-                obj_changed = true;
-            }
-        } else if let Some(last_brace) = obj_str.rfind('}') {
-            obj_str.insert_str(last_brace, ",\"bEnableOfflineItemsDuplicationPrevention\":false");
-            obj_changed = true;
-        }
+        obj_changed |= set_json_bool_field(&mut obj_str, "bUseSaveDataCacheProducts", true);
+        obj_changed |= set_json_bool_field(&mut obj_str, "bClearSyncTimestampOnMissingProduct", false);
+        obj_changed |= set_json_bool_field(&mut obj_str, "bEnableOfflineItemsDuplicationPrevention", false);
 
         if let Some(pos) = obj_str.find("\"MaxSecondsBetweenFullProductSyncs\"") {
             if let Some(col) = obj_str[pos..].find(':') {
@@ -6693,18 +6664,7 @@ pub fn patch_products_config(body: &[u8]) -> (Vec<u8>, bool) {
     {
         let obj = &out[start..end];
         let mut obj_str = String::from_utf8_lossy(obj).into_owned();
-        let mut obj_changed = false;
-
-        if let Some(pos) = obj_str.find("\"bCrateRouletteEnabled\"") {
-            if let Some(tpos) = obj_str[pos..].find("true") {
-                let abs_tpos = pos + tpos;
-                obj_str.replace_range(abs_tpos..abs_tpos + 4, "false");
-                obj_changed = true;
-            }
-        } else if let Some(last_brace) = obj_str.rfind('}') {
-            obj_str.insert_str(last_brace, ",\"bCrateRouletteEnabled\":false");
-            obj_changed = true;
-        }
+        let obj_changed = set_json_bool_field(&mut obj_str, "bCrateRouletteEnabled", false);
 
         if obj_changed {
             let mut next = Vec::with_capacity(out.len() + 64);
@@ -6717,6 +6677,46 @@ pub fn patch_products_config(body: &[u8]) -> (Vec<u8>, bool) {
     }
 
     (out, any_changed)
+}
+
+/// Set a boolean field (`"key":true` or `"key":"true"`) in a single JSON object
+/// string, touching only that key's own value. Appends the field if it is absent.
+fn set_json_bool_field(obj: &mut String, key: &str, value: bool) -> bool {
+    let needle = format!("\"{key}\"");
+    let Some(key_pos) = obj.find(&needle) else {
+        let Some(last_brace) = obj.rfind('}') else {
+            return false;
+        };
+        obj.insert_str(last_brace, &format!(",\"{key}\":{value}"));
+        return true;
+    };
+    let bytes = obj.as_bytes();
+    let mut i = key_pos + needle.len();
+    while i < bytes.len() && bytes[i].is_ascii_whitespace() {
+        i += 1;
+    }
+    if bytes.get(i) != Some(&b':') {
+        return false;
+    }
+    i += 1;
+    while i < bytes.len() && bytes[i].is_ascii_whitespace() {
+        i += 1;
+    }
+    let start = if bytes.get(i) == Some(&b'"') { i + 1 } else { i };
+    let rest = &obj[start..];
+    let current = if rest.get(..4).is_some_and(|s| s.eq_ignore_ascii_case("true")) {
+        true
+    } else if rest.get(..5).is_some_and(|s| s.eq_ignore_ascii_case("false")) {
+        false
+    } else {
+        return false;
+    };
+    if current == value {
+        return false;
+    }
+    let old_len = if current { 4 } else { 5 };
+    obj.replace_range(start..start + old_len, if value { "true" } else { "false" });
+    true
 }
 
 fn patch_palette(body: &[u8]) -> (Vec<u8>, bool) {
@@ -9636,6 +9636,28 @@ mod tests {
         assert!(s.contains("\"bCrateRouletteEnabled\",\"Value\":\"False\""));
         assert!(s.contains("\"bQuickDropOpening\",\"Value\":\"True\""));
         assert!(s.contains("\"ProductsConfig\":{"));
+    }
+
+    #[test]
+    fn test_crate_roulette_patch_leaves_friends_list_flag() {
+        let body = br#"{"UIConfig":{"Class":"UIConfig_TA","bCrateRouletteEnabled":"false","bPsyNetFriendListEnabled":"true","bPurchaseProTier":"true"},"ProductsConfig":{"Class":"ProductsConfig_TA","bUseSaveDataCacheProducts":false,"bOtherFlag":true,"bClearSyncTimestampOnMissingProduct":false,"bEnableOfflineItemsDuplicationPrevention":"true","MaxSecondsBetweenFullProductSyncs":60}}"#;
+        let (patched, _) = patch_products_config(body);
+        let v: serde_json::Value = serde_json::from_slice(&patched).unwrap();
+        let ui = &v["UIConfig"];
+        assert_eq!(ui["bCrateRouletteEnabled"], "false");
+        assert_eq!(ui["bPsyNetFriendListEnabled"], "true");
+        assert_eq!(ui["bPurchaseProTier"], "true");
+        let pc = &v["ProductsConfig"];
+        assert_eq!(pc["bUseSaveDataCacheProducts"], true);
+        assert_eq!(pc["bOtherFlag"], true);
+        assert_eq!(pc["bClearSyncTimestampOnMissingProduct"], false);
+        assert_eq!(pc["bEnableOfflineItemsDuplicationPrevention"], "false");
+
+        let enabled = br#"{"UIConfig":{"Class":"UIConfig_TA","bCrateRouletteEnabled":true,"bPsyNetFriendListEnabled":true}}"#;
+        let (patched, _) = patch_products_config(enabled);
+        let v: serde_json::Value = serde_json::from_slice(&patched).unwrap();
+        assert_eq!(v["UIConfig"]["bCrateRouletteEnabled"], false);
+        assert_eq!(v["UIConfig"]["bPsyNetFriendListEnabled"], true);
     }
 
     #[tokio::test]
