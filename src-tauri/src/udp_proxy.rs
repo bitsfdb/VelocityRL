@@ -1047,9 +1047,9 @@ mod tests {
 
     #[test]
     fn test_login_name_patch_preserves_packet_structure() {
-        // Real 132-byte C2S login bunch from the capture. It contains
-        // `?Name=2` at bit shift 3. The patch must not change the length or any
-        // header byte, otherwise the server rejects the bunch and never spawns.
+        // Real C2S login datagram from the capture (UE3 packet + 32-byte HMAC
+        // trailer). The packet carries `?Name=2`; renaming must leave the
+        // packet/bunch header bytes intact.
         let wire = "2d4z5m6EHGI502kHzIKzIIDT9P0MVC9eUsj0skMEyWN3n7fjvw0KCP47/pwxWI5KyqYGKGtrLm4dNP8D3oTvhCUtPMqrniof6qdwOabGBst5SCJpo+AkO/bMb5g74PkLgxcqpjFw9EmQBJE2qKtqkqY/DaWzt3aHlnCYvDT2Ay5Nxg0GqqFZf2Hs+x8kk+YT";
         let key = base64::Engine::decode(
             &base64::engine::general_purpose::STANDARD,
@@ -1073,23 +1073,24 @@ mod tests {
         .unwrap();
         let plaintext = decrypt_datagram_payload(&ciphertext, &[crypto])
             .expect("login bunch must decrypt");
-        let original_header = plaintext[..8].to_vec();
+        let packet = &plaintext[..plaintext.len() - 32];
+        let original_header = packet[..8].to_vec();
 
-        let same_len = crate::bitpatch::repoint_c2s_name(&plaintext, "7")
+        let same_len = crate::bitpatch::repoint_c2s_name(packet, "7")
             .expect("bitpatch must locate the ?Name= field in the real capture");
         assert_eq!(
             same_len[..8], original_header[..],
             "name patch must not touch the packet/bunch header"
         );
 
-        let longer = crate::bitpatch::repoint_c2s_name(&plaintext, "ThisIsAMuchLongerSpoofedName")
+        let longer = crate::bitpatch::repoint_c2s_name(packet, "ThisIsAMuchLongerSpoofedName")
             .expect("bitpatch must handle a name longer than the original");
         assert_eq!(
             longer[..8], original_header[..],
             "longer name patch must not touch the packet/bunch header"
         );
         assert!(
-            longer.len() > plaintext.len(),
+            longer.len() > packet.len(),
             "a longer name must actually grow the re-serialized packet"
         );
     }
