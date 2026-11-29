@@ -9,7 +9,6 @@
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicBool, AtomicU16, Ordering};
 use std::sync::Arc;
-use std::time::{Duration, Instant};
 use tokio::net::UdpSocket;
 use tokio::sync::RwLock;
 
@@ -24,20 +23,6 @@ type Aes256CbcEnc = Encryptor<Aes256>;
 
 /// How many recently seen reservation keys to keep trying per datagram.
 const MAX_CRYPTO_CANDIDATES: usize = 4;
-
-/// How long the previous match's game socket is fenced off after a new
-/// reservation. The old connection is torn down within the join countdown.
-const STALE_CLIENT_WINDOW: Duration = Duration::from_secs(15);
-
-/// Analysis mode: decrypt datagrams for the monitor/dump, but forward the
-/// original wire bytes untouched. No name rewrite, no re-encryption. This
-/// keeps the relay transparent while we study the protocol.
-pub const UDP_ANALYSIS_ONLY: bool = false;
-
-/// Hard passthrough: the match relay does nothing except copy raw datagrams
-/// between the game and the real server. No decrypt, no decode, no capture,
-/// no event recording, no rewrite. Enabled while diagnosing connection issues.
-pub const UDP_PURE_PASSTHROUGH: bool = false;
 
 /// Modern Rocket League UDP Match Security Session Keys
 #[derive(Clone, Debug)]
@@ -67,9 +52,6 @@ struct ProxyState {
     target_server: RwLock<Option<SocketAddr>>,
     /// Learned endpoint of the local Rocket League client.
     client_endpoint: RwLock<Option<SocketAddr>>,
-    /// Game socket of the previous match, still draining after a new
-    /// reservation switched the upstream target.
-    stale_client: RwLock<Option<StaleClient>>,
     /// Candidate AES-256-CBC session keys parsed from reservations. PsyNet can
     /// re-issue a reservation with a fresh key that the match never uses, so we
     /// keep a few and use whichever one actually decrypts the datagram.
@@ -82,44 +64,6 @@ struct ProxyState {
     /// `running` stayed true — so every later match connected to a dead port.
     c2s_alive: AtomicBool,
     s2c_alive: AtomicBool,
-}
-
-#[derive(Clone, Copy, Debug)]
-struct StaleClient {
-    addr: SocketAddr,
-    since: Instant,
-}
-
-/// Only the server of the active reservation may talk to the game. Packets from
-/// a previous match server carry the old session key; the client fails to
-/// decrypt them, blocks the proxy address and the join times out.
-fn is_from_active_server(from: SocketAddr, target: Option<SocketAddr>) -> bool {
-    target == Some(from)
-}
-
-/// True when `packet` is AES-CBC + HMAC valid under `crypto`.
-fn datagram_matches_crypto(packet: &[u8], crypto: &ReservationCrypto) -> bool {
-    decrypt_datagram_with_candidates(packet, std::slice::from_ref(crypto))
-        .is_some_and(|(payload, _)| verify_hmac(&payload, crypto))
-}
-
-/// Whether a C2S datagram comes from the previous match's game socket and must
-/// not reach the new server. A packet that verifies under the newest reservation
-/// key is let through, which covers the OS handing the new socket the same port.
-fn is_stale_client_packet(
-    src: SocketAddr,
-    stale: Option<StaleClient>,
-    now: Instant,
-    packet: &[u8],
-    cryptos: &[ReservationCrypto],
-) -> bool {
-    let Some(stale) = stale else { return false };
-    if stale.addr != src || now.duration_since(stale.since) >= STALE_CLIENT_WINDOW {
-        return false;
-    }
-    !cryptos
-        .first()
-        .is_some_and(|newest| datagram_matches_crypto(packet, newest))
 }
 
 static PROXY_STATE: once_cell_or_lazy::LazyState = once_cell_or_lazy::LazyState::new();
@@ -222,7 +166,6 @@ mod once_cell_or_lazy {
                         local_port: AtomicU16::new(0),
                         target_server: RwLock::new(None),
                         client_endpoint: RwLock::new(None),
-                        stale_client: RwLock::new(None),
                         active_crypto: RwLock::new(Vec::new()),
                         running: AtomicBool::new(false),
                         c2s_alive: AtomicBool::new(false),
@@ -277,185 +220,66 @@ pub async fn ensure_udp_proxy() -> Result<u16, String> {
         "udp_proxy: started Rocket League match UDP proxy on 127.0.0.1:{bound_port}"
     ));
 
-    // Spawn bidirectional forwarding tasks
+    // The relay only forwards, rewrites the login name and records traffic.
     let state_c2s = state.clone();
     let cs_c2s = client_sock.clone();
     let us_c2s = upstream_sock.clone();
 
     tokio::spawn(async move {
         let mut buf = vec![0u8; 65535];
-        let mut c2s_pkt_count = 0u64;
-        let mut stale_dropped = 0u64;
         while state_c2s.running.load(Ordering::Relaxed) {
             match cs_c2s.recv_from(&mut buf).await {
                 Ok((len, src)) => {
-                    let stale = *state_c2s.stale_client.read().await;
-                    if stale.is_some() {
-                        let cryptos = state_c2s.active_crypto.read().await.clone();
-                        if is_stale_client_packet(src, stale, Instant::now(), &buf[..len], &cryptos) {
-                            stale_dropped += 1;
-                            if stale_dropped == 1 || stale_dropped % 200 == 0 {
-                                crate::applog::event(&format!(
-                                    "udp_proxy: dropped {stale_dropped} C2S from previous match socket {src}"
-                                ));
-                            }
-                            continue;
-                        }
-                    }
+                    *state_c2s.client_endpoint.write().await = Some(src);
 
-                    {
-                        let mut client_lock = state_c2s.client_endpoint.write().await;
-                        *client_lock = Some(src);
-                    }
-
-                    // Pure passthrough: forward the exact bytes, immediately.
-                    if UDP_PURE_PASSTHROUGH {
-                        if let Some(target) = *state_c2s.target_server.read().await {
-                            let _ = us_c2s.send_to(&buf[..len], target).await;
-                        }
+                    let Some(target) = *state_c2s.target_server.read().await else {
                         continue;
-                    }
+                    };
+                    let cryptos = state_c2s.active_crypto.read().await.clone();
+                    let encrypted = !cryptos.is_empty();
+                    let original = &buf[..len];
 
-                    // Forward to real game server (with C2S login bunch rewrite if spoofing name)
-                    let target_opt = *state_c2s.target_server.read().await;
-                    if let Some(target) = target_opt {
-                        let cryptos = state_c2s.active_crypto.read().await.clone();
-
-                        let encrypted = !cryptos.is_empty();
-                        let original = buf[..len].to_vec();
-
-                        if UDP_ANALYSIS_ONLY {
-                            // Decrypt a copy purely so the monitor/dump shows the
-                            // real payload, then forward the original datagram
-                            // byte-for-byte. Never patch or re-encrypt.
-                            let plaintext = if !cryptos.is_empty() {
-                                decrypt_datagram_payload(&original, &cryptos)
-                            } else {
-                                Some(original.clone())
-                            };
-                            let captured: &[u8] = plaintext.as_deref().unwrap_or(&original);
-                            record_udp_capture(
-                                "C2S",
-                                &format!("{target}"),
-                                encrypted,
-                                plaintext.is_some(),
-                                captured,
-                                &original,
-                            );
-
-                            c2s_pkt_count += 1;
-                            if c2s_pkt_count <= 5 || c2s_pkt_count % 120 == 0 {
-                                let (summary, decoded_info) =
-                                    decode_udp_packet_summary(captured, true);
-                                crate::proxy::record_network_event(
-                                    "UDP",
-                                    "OUTBOUND",
-                                    &format!("{target}"),
-                                    if plaintext.is_some() {
-                                        "C2S_DECRYPTED"
-                                    } else {
-                                        "C2S_ENCRYPTED"
-                                    },
-                                    &summary,
-                                    &decoded_info,
-                                    false,
-                                );
-                            }
-
-                            let _ = us_c2s.send_to(&original, target).await;
-                            continue;
+                    let (final_buf, plaintext, was_patched) = if encrypted {
+                        process_c2s_encrypted_datagram(original, &cryptos)
+                    } else {
+                        match active_spoof_name()
+                            .and_then(|name| crate::bitpatch::repoint_c2s_name(original, &name))
+                        {
+                            Some(patched) => (patched, None, true),
+                            None => (original.to_vec(), None, false),
                         }
+                    };
 
-                        let (final_buf, plaintext, was_patched) = if !cryptos.is_empty() {
-                            // Datagram proxying pipeline:
-                            // 1. Decrypt C2S datagram with AES-256-CBC (whole datagram,
-                            //    PKCS#7 padded; no trailing MAC in the current protocol)
-                            // 2. Patch plaintext bunch (?Name=...)
-                            // 3. Re-encrypt with the same reservation key
-                            process_c2s_encrypted_datagram(&buf[..len], &cryptos)
-                        } else {
-                            // Unencrypted fallback
-                            let unenc_orig = buf[..len].to_vec();
-                            let mut unenc_buf = unenc_orig.clone();
-                            let mut patched = false;
-                            if let Some(active_cfg) = crate::psynet::load_active_spoof_from_disk() {
-                                let spoof_name = if let Some(ref ns) = active_cfg.name_spoof {
-                                    if ns.enabled && !ns.display_name.trim().is_empty() {
-                                        Some(ns.display_name.trim())
-                                    } else {
-                                        None
-                                    }
-                                } else if !active_cfg.custom_name.trim().is_empty() {
-                                    Some(active_cfg.custom_name.trim())
-                                } else {
-                                    None
-                                };
-
-                                if let Some(name) = spoof_name {
-                                    if let Some(repointed) =
-                                        crate::bitpatch::repoint_c2s_name(&unenc_orig, name)
-                                    {
-                                        unenc_buf = repointed;
-                                        patched = true;
-                                    }
-                                }
-                            }
-                            (unenc_buf, None, patched)
-                        };
-
-                        // Capture the plaintext for the monitor/dump, never the ciphertext
-                        // when decryption succeeded.
-                        let captured: &[u8] = plaintext.as_deref().unwrap_or(&final_buf);
-                        record_udp_capture(
-                            "C2S",
+                    let captured: &[u8] = plaintext.as_deref().unwrap_or(&final_buf);
+                    record_udp_capture(
+                        "C2S",
+                        &format!("{target}"),
+                        encrypted,
+                        plaintext.is_some(),
+                        captured,
+                        original,
+                    );
+                    if was_patched {
+                        let (summary, decoded_info) = decode_udp_packet_summary(captured, true);
+                        crate::proxy::record_network_event(
+                            "UDP",
+                            "OUTBOUND",
                             &format!("{target}"),
-                            encrypted,
-                            plaintext.is_some(),
-                            captured,
-                            &buf[..len],
+                            "C2S_PATCHED",
+                            &summary,
+                            &decoded_info,
+                            true,
                         );
-
-                        c2s_pkt_count += 1;
-                        if was_patched || c2s_pkt_count <= 5 || c2s_pkt_count % 120 == 0 {
-                            let (summary, decoded_info) = decode_udp_packet_summary(captured, true);
-                            crate::proxy::record_network_event(
-                                "UDP",
-                                "OUTBOUND",
-                                &format!("{target}"),
-                                if was_patched {
-                                    "C2S_PATCHED"
-                                } else if plaintext.is_some() {
-                                    "C2S_DECRYPTED"
-                                } else if encrypted {
-                                    "C2S_ENCRYPTED"
-                                } else {
-                                    "C2S_PACKET"
-                                },
-                                &summary,
-                                &decoded_info,
-                                was_patched,
-                            );
-                        }
-
-                        let _ = us_c2s.send_to(&final_buf, target).await;
                     }
+
+                    let _ = us_c2s.send_to(&final_buf, target).await;
                 }
                 Err(e) => {
-                    // Do NOT leave `running` true with a dead task — that was
-                    // the bug that made every match after the first time out.
-                    // A transient WSAECONNRESET (10054) is common when the game
-                    // closes its socket at match end; retry a few times before
-                    // giving up, then mark the task dead so the next
-                    // reservation rebinds a fresh proxy.
+                    // WSAECONNRESET (10054) is routine when the game closes its
+                    // socket at match end; only a hard error kills the task, and
+                    // the next reservation then rebinds a fresh proxy.
                     crate::applog::event(&format!("udp_proxy: client recv error: {e}"));
-                    if matches!(
-                        e.kind(),
-                        std::io::ErrorKind::WouldBlock
-                            | std::io::ErrorKind::TimedOut
-                            | std::io::ErrorKind::Interrupted
-                            | std::io::ErrorKind::ConnectionReset
-                            | std::io::ErrorKind::ConnectionRefused
-                    ) {
+                    if is_transient_recv_error(&e) {
                         continue;
                     }
                     state_c2s.c2s_alive.store(false, Ordering::SeqCst);
@@ -472,115 +296,33 @@ pub async fn ensure_udp_proxy() -> Result<u16, String> {
 
     tokio::spawn(async move {
         let mut buf = vec![0u8; 65535];
-        let mut s2c_pkt_count = 0u64;
-        let mut stray_dropped = 0u64;
         while state_s2c.running.load(Ordering::Relaxed) {
             match us_s2c.recv_from(&mut buf).await {
                 Ok((len, from_server)) => {
-                    let target = *state_s2c.target_server.read().await;
-                    if !is_from_active_server(from_server, target) {
-                        stray_dropped += 1;
-                        if stray_dropped == 1 || stray_dropped % 500 == 0 {
-                            crate::applog::event(&format!(
-                                "udp_proxy: dropped {stray_dropped} S2C from {from_server} (active server {target:?})"
-                            ));
-                        }
-                        continue;
-                    }
-
-                    // Pure passthrough: forward the exact bytes immediately, but
-                    // still capture a decrypted view for the monitor/dump.
-                    if UDP_PURE_PASSTHROUGH {
-                        let cryptos = state_s2c.active_crypto.read().await.clone();
-                        let encrypted = !cryptos.is_empty();
-                        let plaintext = if encrypted {
-                            decrypt_datagram_payload(&buf[..len], &cryptos)
-                        } else {
-                            Some(buf[..len].to_vec())
-                        };
-                        let captured = plaintext.as_deref().unwrap_or(&buf[..len]);
-                        record_udp_capture(
-                            "S2C",
-                            &format!("{from_server}"),
-                            encrypted,
-                            plaintext.is_some(),
-                            captured,
-                            &buf[..len],
-                        );
-                        if let Some(client) = *state_s2c.client_endpoint.read().await {
-                            let _ = cs_s2c.send_to(&buf[..len], client).await;
-                        }
-                        continue;
-                    }
-
-                    s2c_pkt_count += 1;
-
+                    let original = &buf[..len];
                     let cryptos = state_s2c.active_crypto.read().await.clone();
                     let encrypted = !cryptos.is_empty();
-                    let plaintext = decrypt_datagram_payload(&buf[..len], &cryptos);
-                    let scanned = plaintext.as_deref().unwrap_or(&buf[..len]);
-
-                    // Capture the decrypted view for the monitor and dump. The original
-                    // ciphertext is still what gets forwarded to the client.
+                    let plaintext = if encrypted {
+                        decrypt_datagram_payload(original, &cryptos)
+                    } else {
+                        Some(original.to_vec())
+                    };
                     record_udp_capture(
                         "S2C",
                         &format!("{from_server}"),
                         encrypted,
                         plaintext.is_some(),
-                        scanned,
-                        &buf[..len],
+                        plaintext.as_deref().unwrap_or(original),
+                        original,
                     );
 
-                    // Never drop a whole datagram to hide a loadout reset: UE3 reliable
-                    // bunches share the packet stream, so dropping one can stall spawn
-                    // and leave the client stuck in spectator.
-                    let is_loadout_reset = payload_contains_loadout_reset(scanned);
-                    if is_loadout_reset {
-                        crate::applog::event("udp_proxy: server loadout reset observed (forwarded)");
-                        crate::proxy::record_network_event(
-                            "UDP",
-                            "INBOUND",
-                            &format!("{from_server}"),
-                            "LOADOUT_RESET_SEEN",
-                            "Server loadout reset observed and forwarded",
-                            &format_payload_hexdump(scanned, 2048),
-                            false,
-                        );
-                    } else if s2c_pkt_count <= 5 || s2c_pkt_count % 120 == 0 {
-                        let (summary, decoded_info) = decode_udp_packet_summary(scanned, false);
-                        crate::proxy::record_network_event(
-                            "UDP",
-                            "INBOUND",
-                            &format!("{from_server}"),
-                            if plaintext.is_some() {
-                                "S2C_DECRYPTED"
-                            } else if encrypted {
-                                "S2C_ENCRYPTED"
-                            } else {
-                                "S2C_PACKET"
-                            },
-                            &summary,
-                            &decoded_info,
-                            false,
-                        );
-                    }
-
-                    // Forward to client endpoint
-                    let client_opt = *state_s2c.client_endpoint.read().await;
-                    if let Some(client) = client_opt {
-                        let _ = cs_s2c.send_to(&buf[..len], client).await;
+                    if let Some(client) = *state_s2c.client_endpoint.read().await {
+                        let _ = cs_s2c.send_to(original, client).await;
                     }
                 }
                 Err(e) => {
                     crate::applog::event(&format!("udp_proxy: upstream recv error: {e}"));
-                    if matches!(
-                        e.kind(),
-                        std::io::ErrorKind::WouldBlock
-                            | std::io::ErrorKind::TimedOut
-                            | std::io::ErrorKind::Interrupted
-                            | std::io::ErrorKind::ConnectionReset
-                            | std::io::ErrorKind::ConnectionRefused
-                    ) {
+                    if is_transient_recv_error(&e) {
                         continue;
                     }
                     state_s2c.s2c_alive.store(false, Ordering::SeqCst);
@@ -592,6 +334,29 @@ pub async fn ensure_udp_proxy() -> Result<u16, String> {
     });
 
     Ok(bound_port)
+}
+
+fn is_transient_recv_error(e: &std::io::Error) -> bool {
+    matches!(
+        e.kind(),
+        std::io::ErrorKind::WouldBlock
+            | std::io::ErrorKind::TimedOut
+            | std::io::ErrorKind::Interrupted
+            | std::io::ErrorKind::ConnectionReset
+            | std::io::ErrorKind::ConnectionRefused
+    )
+}
+
+/// The display name to put in the C2S login URL, if a name spoof is active.
+fn active_spoof_name() -> Option<String> {
+    let cfg = crate::psynet::load_active_spoof_from_disk()?;
+    let name = match cfg.name_spoof {
+        Some(ns) if ns.enabled => ns.display_name,
+        Some(_) => return None,
+        None => cfg.custom_name,
+    };
+    let name = name.trim();
+    (!name.is_empty()).then(|| name.to_string())
 }
 
 /// Set active match reservation target address.
@@ -646,11 +411,8 @@ pub async fn set_active_reservation_with_crypto(
         changed
     };
     if target_changed {
-        let previous = state.client_endpoint.write().await.take();
-        *state.stale_client.write().await = previous.map(|addr| StaleClient {
-            addr,
-            since: Instant::now(),
-        });
+        let mut client_lock = state.client_endpoint.write().await;
+        *client_lock = None;
     }
     {
         let mut crypto_lock = state.active_crypto.write().await;
@@ -723,30 +485,16 @@ pub fn process_c2s_encrypted_datagram(
     let mut bunch = bunch_orig.clone();
     let mut was_patched = false;
 
-    if let Some(active_cfg) = crate::psynet::load_active_spoof_from_disk() {
-        let spoof_name = if let Some(ref ns) = active_cfg.name_spoof {
-            if ns.enabled && !ns.display_name.trim().is_empty() {
-                Some(ns.display_name.trim())
-            } else {
-                None
-            }
-        } else if !active_cfg.custom_name.trim().is_empty() {
-            Some(active_cfg.custom_name.trim())
-        } else {
-            None
-        };
-
-        if let Some(name) = spoof_name {
-            if let Some(patched) = crate::bitpatch::repoint_c2s_name(&bunch_orig, name) {
-                crate::applog::event(&format!(
-                    "udp_proxy: repointed C2S login name to '{}' ({} -> {} bytes)",
-                    name,
-                    bunch_orig.len(),
-                    patched.len()
-                ));
-                bunch = patched;
-                was_patched = true;
-            }
+    if let Some(name) = active_spoof_name() {
+        if let Some(patched) = crate::bitpatch::repoint_c2s_name(&bunch_orig, &name) {
+            crate::applog::event(&format!(
+                "udp_proxy: repointed C2S login name to '{}' ({} -> {} bytes)",
+                name,
+                bunch_orig.len(),
+                patched.len()
+            ));
+            bunch = patched;
+            was_patched = true;
         }
     }
 
@@ -950,50 +698,6 @@ pub fn decode_udp_packet_summary(buf: &[u8], is_c2s: bool) -> (String, String) {
     (summary, details)
 }
 
-/// Check whether a decrypted match payload carries a server-side loadout reset.
-/// Unreal bunches are bit-packed, so scan every byte alignment.
-fn payload_contains_loadout_reset(payload: &[u8]) -> bool {
-    const MARKERS: &[&[u8]] = &[
-        b"ServerSetLoadout",
-        b"ClientSetLoadout",
-        b"SetCustomLoadout",
-        b"SetLoadout",
-    ];
-
-    for &needle in MARKERS {
-        if payload.len() < needle.len() {
-            continue;
-        }
-        for shift in 0..8 {
-            if shift == 0 {
-                if payload.windows(needle.len()).any(|w| w == needle) {
-                    return true;
-                }
-                continue;
-            }
-            for i in 0..(payload.len() - 1) {
-                let mut matched = true;
-                for (b_idx, &nb) in needle.iter().enumerate() {
-                    let c_idx = i + b_idx;
-                    if c_idx + 1 >= payload.len() {
-                        matched = false;
-                        break;
-                    }
-                    let byte = (payload[c_idx] >> shift) | (payload[c_idx + 1] << (8 - shift));
-                    if byte != nb {
-                        matched = false;
-                        break;
-                    }
-                }
-                if matched {
-                    return true;
-                }
-            }
-        }
-    }
-    false
-}
-
 /// Get current bound local UDP proxy port if running.
 pub fn get_local_port() -> Option<u16> {
     let state = PROXY_STATE.get();
@@ -1105,23 +809,6 @@ mod tests {
     }
 
     #[test]
-    fn test_payload_contains_loadout_reset_at_multiple_alignments() {
-        let plain = b"prefix\x00ServerSetLoadout\x00suffix";
-        assert!(payload_contains_loadout_reset(plain));
-
-        // Bit-pack the marker at shift 3 to mimic UE bunch alignment.
-        let marker = b"ClientSetLoadout";
-        let mut packed = vec![0u8; marker.len() + 2];
-        for (i, &byte) in marker.iter().enumerate() {
-            packed[i] |= byte << 3;
-            packed[i + 1] |= byte >> 5;
-        }
-        assert!(payload_contains_loadout_reset(&packed));
-
-        assert!(!payload_contains_loadout_reset(b"NMT_Welcome\x00?Name=Player"));
-    }
-
-    #[test]
     fn test_login_name_patch_preserves_packet_structure() {
         // Real C2S login datagram from the capture (UE3 packet + 32-byte HMAC
         // trailer). The packet carries `?Name=2`; renaming must leave the
@@ -1171,47 +858,6 @@ mod tests {
         );
     }
 
-    fn signed_datagram(bunch: &[u8], crypto: &ReservationCrypto) -> Vec<u8> {
-        let signed = resign_datagram(bunch, crypto).unwrap();
-        encrypt_raw(&signed, crypto)
-    }
-
-    #[test]
-    fn test_previous_match_server_cannot_reach_new_connection() {
-        let old_server: SocketAddr = "18.168.38.27:15007".parse().unwrap();
-        let new_server: SocketAddr = "18.168.70.4:15068".parse().unwrap();
-        assert!(is_from_active_server(new_server, Some(new_server)));
-        assert!(!is_from_active_server(old_server, Some(new_server)));
-        assert!(!is_from_active_server(old_server, None));
-    }
-
-    #[test]
-    fn test_previous_match_socket_is_fenced_after_switch() {
-        let old_key = crypto_with(0x11, 0x22);
-        let new_key = crypto_with(0x33, 0x44);
-        let cryptos = vec![new_key.clone(), old_key.clone()];
-        let old_sock: SocketAddr = "127.0.0.1:60001".parse().unwrap();
-        let new_sock: SocketAddr = "127.0.0.1:60002".parse().unwrap();
-        let now = Instant::now();
-        let stale = Some(StaleClient { addr: old_sock, since: now });
-
-        let old_pkt = signed_datagram(b"old match bunch", &old_key);
-        let new_pkt = signed_datagram(b"new match bunch", &new_key);
-
-        assert!(is_stale_client_packet(old_sock, stale, now, &old_pkt, &cryptos));
-        assert!(!is_stale_client_packet(new_sock, stale, now, &old_pkt, &cryptos));
-        assert!(
-            !is_stale_client_packet(old_sock, stale, now, &new_pkt, &cryptos),
-            "a reused port speaking the new key must pass"
-        );
-        assert!(
-            !is_stale_client_packet(old_sock, stale, now + STALE_CLIENT_WINDOW, &old_pkt, &cryptos),
-            "fence expires"
-        );
-        assert!(!is_stale_client_packet(old_sock, None, now, &old_pkt, &cryptos));
-        assert!(is_stale_client_packet(old_sock, stale, now, b"plaintext", &[]));
-    }
-
     #[test]
     fn test_dead_forwarding_task_forces_restart() {
         // Reproduces the bug: after a match, a transient 10054 killed the C2S
@@ -1222,7 +868,6 @@ mod tests {
             local_port: AtomicU16::new(55557),
             target_server: RwLock::new(None),
             client_endpoint: RwLock::new(None),
-            stale_client: RwLock::new(None),
             active_crypto: RwLock::new(Vec::new()),
             running: AtomicBool::new(true),
             c2s_alive: AtomicBool::new(true),
@@ -1240,7 +885,6 @@ mod tests {
             local_port: AtomicU16::new(55557),
             target_server: RwLock::new(None),
             client_endpoint: RwLock::new(None),
-            stale_client: RwLock::new(None),
             active_crypto: RwLock::new(Vec::new()),
             running: AtomicBool::new(true), // the old bug: still true
             c2s_alive: AtomicBool::new(false),
