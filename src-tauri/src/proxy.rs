@@ -2395,7 +2395,13 @@ static PRODUCT_SERIES_MAP: std::sync::LazyLock<std::collections::HashMap<i32, i3
     map
 });
 
+static GRANTED_DROP_SERIES: std::sync::LazyLock<std::sync::RwLock<std::collections::HashMap<i32, i32>>> =
+    std::sync::LazyLock::new(|| std::sync::RwLock::new(std::collections::HashMap::new()));
+
 pub fn lookup_series_id_for_product(pid: i32) -> i32 {
+    if let Some(sid) = GRANTED_DROP_SERIES.read().ok().and_then(|m| m.get(&pid).copied()) {
+        return sid;
+    }
     PRODUCT_SERIES_MAP.get(&pid).copied().unwrap_or(0)
 }
 
@@ -2689,6 +2695,11 @@ fn generate_simulated_unlock_container_payload(body: &[u8]) -> Option<serde_json
     // the unboxing reveal sequence).
     if let Ok(mut set) = NOTIFIED_SPAWNED_ITEMS.write() {
         set.insert((dropped_pid, dropped_paint));
+    }
+    if dropped_series_id > 0 {
+        if let Ok(mut m) = GRANTED_DROP_SERIES.write() {
+            m.insert(dropped_pid, dropped_series_id);
+        }
     }
     let _ = register_spawned_items(&[(dropped_pid, dropped_paint)]);
     if let Some(crate_pid) = crate_pid_opt {
