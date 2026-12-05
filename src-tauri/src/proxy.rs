@@ -3138,6 +3138,23 @@ async fn handle_broker_request(
 
     // Equipped title recorded by the game with the loadout. A configured
     // custom title wins; otherwise the recorded one is echoed back.
+    // In-game settings for the TAGame hooks: one `KEY=VALUE` line per index.
+    if path_str == "/rlim/cfg" || path_str.starts_with("/rlim/cfg?") {
+        let query = req.uri().query().unwrap_or_default().to_string();
+        let line = query_param(&query, "k")
+            .and_then(|k| k.trim().parse::<usize>().ok())
+            .and_then(crate::rlim_cfg::line_for_index)
+            .unwrap_or_default();
+        return Ok(Response::builder()
+            .status(StatusCode::OK)
+            .header("Content-Type", "text/plain; charset=utf-8")
+            .header("Content-Length", line.len().to_string())
+            .header("Cache-Control", "no-store")
+            .header("Connection", "close")
+            .body(full_body(line.into_bytes()))
+            .unwrap());
+    }
+
     if path_str == "/rlim/lt" || path_str.starts_with("/rlim/lt?") {
         let query = req.uri().query().unwrap_or_default().to_string();
         if let Some(rec) = query_param(&query, "rec") {

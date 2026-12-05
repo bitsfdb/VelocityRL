@@ -4,20 +4,22 @@ use sha2::{Digest, Sha256};
 use std::{fs, io::Write, path::{Path, PathBuf}};
 
 const API: &str = "https://api.velocityrl.tech";
-const FILES: [&str; 2] = ["ProjectX.upk", "TAGame.upk"];
+const FILES: [&str; 4] = ["ProjectX.upk", "TAGame.upk", "GFX_Hud_SF.upk", "GFX_EndGameMenu_SF.upk"];
 static INSTALL: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 /// Channel for the RLIM hook build (loadout recorder, titles, avatars, name).
 /// Kept separate from `/v2/rl/prepatched/manifest`, which older apps read:
 /// their proxy lacks the `/rlim/lo?rec=` and `/rlim/lt` routes these files need.
-const MANIFEST_PATH: &str = "/v2/rl/prepatched/rlim/manifest";
+/// `rlim2` adds the two scoreboard movies (in-match MMR label). Older apps read
+/// `rlim`, whose manifest must keep exactly ProjectX.upk and TAGame.upk.
+const MANIFEST_PATH: &str = "/v2/rl/prepatched/rlim2/manifest";
 
 pub fn validate_manifest(m: &PrepatchedManifest, version: &str) -> Result<(), String> {
     if version.is_empty() || m.game_version.trim().is_empty() || version != m.game_version {
         return Err("Rocket League and API build versions must match exactly".into());
     }
     if m.files.len() != FILES.len() || FILES.iter().any(|name| !m.files.contains_key(*name)) {
-        return Err("API must publish a complete ProjectX.upk and TAGame.upk release".into());
+        return Err(format!("API must publish a complete release: {}", FILES.join(", ")));
     }
     for info in m.files.values() {
         if info.size == 0 || info.size > 4 * 1024 * 1024 * 1024 {
@@ -296,7 +298,9 @@ mod tests {
     fn manifest() -> PrepatchedManifest {
         serde_json::from_value(serde_json::json!({"game_version":"build-a", "files": {
             "TAGame.upk":{"sha256":"a".repeat(64),"size":42,"url":"/v2/rl/prepatched/TAGame.upk"},
-            "ProjectX.upk":{"sha256":"b".repeat(64),"size":42,"url":"/v2/rl/prepatched/ProjectX.upk"}
+            "ProjectX.upk":{"sha256":"b".repeat(64),"size":42,"url":"/v2/rl/prepatched/ProjectX.upk"},
+            "GFX_Hud_SF.upk":{"sha256":"c".repeat(64),"size":42,"url":"/v2/rl/prepatched/GFX_Hud_SF.upk"},
+            "GFX_EndGameMenu_SF.upk":{"sha256":"d".repeat(64),"size":42,"url":"/v2/rl/prepatched/GFX_EndGameMenu_SF.upk"}
         }})).unwrap()
     }
     #[test] fn rejects_mismatch_alias_and_incomplete_release() {

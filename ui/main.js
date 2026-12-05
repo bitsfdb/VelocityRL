@@ -9598,6 +9598,7 @@ async function startApp() {
         return;
     }
     installUiDiagnostics();
+    initRlimCfg().catch(() => {});
     setTimeout(() => {
         if (appLoading) {
             console.warn('App loading safety watchdog triggered — releasing overlay');
@@ -10138,3 +10139,122 @@ document.addEventListener('keydown', (e) => {
 }, true);
 
 
+
+// ---------------------------------------------------------------------------
+// MMR and Anonymize subtabs: settings the TAGame hooks read through /rlim/cfg.
+// ---------------------------------------------------------------------------
+const RLIM_LOOK_SLOTS = [
+    { index: 0, slot: 'Body', label: 'Car' },
+    { index: 1, slot: 'Decal', label: 'Decal' },
+    { index: 2, slot: 'Wheels', label: 'Wheels' },
+    { index: 3, slot: 'Rocket Boost', label: 'Boost' },
+    { index: 4, slot: 'Antenna', label: 'Antenna' },
+    { index: 5, slot: 'Topper', label: 'Topper' },
+    { index: 6, slot: 'Paint Finish', label: 'Paint finish' },
+    { index: 8, slot: 'Engine Audio', label: 'Engine sound' },
+    { index: 9, slot: 'Trail', label: 'Trail' },
+    { index: 10, slot: 'Goal Explosion', label: 'Goal explosion' },
+];
+const RLIM_DEFAULT_BODY = 23; // Octane, the game's default car
+let rlimCfg = {};
+let rlimItemsBySlot = null;
+
+async function rlimSave(changes) {
+    try {
+        rlimCfg = await invoke('set_rlim_cfg', { changes });
+    } catch (e) {
+        showToast?.(`Could not save: ${e}`, 'error');
+    }
+}
+
+async function rlimLoadItems() {
+    if (rlimItemsBySlot) return rlimItemsBySlot;
+    const items = await invoke('get_items').catch(() => []);
+    rlimItemsBySlot = {};
+    for (const it of items || []) {
+        (rlimItemsBySlot[it.slot] ||= []).push(it);
+    }
+    for (const list of Object.values(rlimItemsBySlot)) {
+        list.sort((a, b) => String(a.product).localeCompare(String(b.product)));
+    }
+    return rlimItemsBySlot;
+}
+
+function rlimLookKey(index) {
+    return `RLIM.AnonLook.v1.${index}`;
+}
+
+async function rlimRenderLook() {
+    const host = document.getElementById('rlim-anon-look');
+    if (!host) return;
+    const bySlot = await rlimLoadItems();
+    const bodyId = Number(rlimCfg[rlimLookKey(0)]) || RLIM_DEFAULT_BODY;
+    host.innerHTML = '';
+    for (const def of RLIM_LOOK_SLOTS) {
+        const row = document.createElement('div');
+        row.className = 'rlim-cfg-row';
+        const label = document.createElement('label');
+        label.className = 'rlim-cfg-label';
+        label.textContent = def.label;
+        const select = document.createElement('select');
+        select.className = 'catalog-dropdown';
+        select.dataset.lookIndex = String(def.index);
+        label.htmlFor = select.id = `rlim-look-${def.index}`;
+        select.add(new Option('Default', ''));
+        let options = bySlot[def.slot] || [];
+        if (def.slot === 'Decal') {
+            // Decals only fit one car; show the ones for the chosen car plus universal ones.
+            options = options.filter(it => !it.compatible_body_id || Number(it.compatible_body_id) === bodyId);
+        }
+        for (const it of options) select.add(new Option(it.product, String(it.id)));
+        select.value = rlimCfg[rlimLookKey(def.index)] || '';
+        if (select.value !== (rlimCfg[rlimLookKey(def.index)] || '')) select.value = '';
+        select.addEventListener('change', async () => {
+            const changes = { [rlimLookKey(def.index)]: select.value };
+            // A decal from the previous car would not fit the new one.
+            if (def.index === 0) changes[rlimLookKey(1)] = '';
+            await rlimSave(changes);
+            if (def.index === 0) rlimRenderLook();
+        });
+        row.append(label, select);
+        host.append(row);
+    }
+}
+
+function rlimSyncControls() {
+    const mmrOn = document.getElementById('rlim-mmr-enabled');
+    const mmrType = document.getElementById('rlim-mmr-type');
+    const anonOn = document.getElementById('rlim-anon-enabled');
+    const anonTarget = document.getElementById('rlim-anon-target');
+    if (mmrOn) mmrOn.checked = rlimCfg['RLIM.MMR.v1'] === '1';
+    if (mmrType) mmrType.value = rlimCfg['RLIM.MmrType.v1'] || '1';
+    const anon = rlimCfg['RLIM.AnonCars.v1'] || '0';
+    if (anonOn) anonOn.checked = anon !== '0';
+    if (anonTarget) anonTarget.value = anon !== '0' ? anon : (anonTarget.value || '3');
+}
+
+async function initRlimCfg() {
+    if (!document.getElementById('custom-mmr-pane')) return;
+    rlimCfg = await invoke('get_rlim_cfg').catch(() => ({}));
+    rlimSyncControls();
+    document.getElementById('rlim-mmr-enabled')?.addEventListener('change', e =>
+        rlimSave({ 'RLIM.MMR.v1': e.target.checked ? '1' : '0' }));
+    document.getElementById('rlim-mmr-type')?.addEventListener('change', e =>
+        rlimSave({ 'RLIM.MmrType.v1': e.target.value }));
+    const anonOn = document.getElementById('rlim-anon-enabled');
+    const anonTarget = document.getElementById('rlim-anon-target');
+    anonOn?.addEventListener('change', () =>
+        rlimSave({ 'RLIM.AnonCars.v1': anonOn.checked ? anonTarget.value : '0' }));
+    anonTarget?.addEventListener('change', () => {
+        if (anonOn?.checked) rlimSave({ 'RLIM.AnonCars.v1': anonTarget.value });
+    });
+    document.getElementById('rlim-anon-reset')?.addEventListener('click', async () => {
+        const changes = {};
+        for (const def of RLIM_LOOK_SLOTS) changes[rlimLookKey(def.index)] = '';
+        await rlimSave(changes);
+        rlimRenderLook();
+    });
+    // The item lists are large: build them the first time the subtab opens.
+    document.querySelector('.subtab-btn[data-subtab="custom-anon-pane"]')
+        ?.addEventListener('click', () => rlimRenderLook(), { once: true });
+}

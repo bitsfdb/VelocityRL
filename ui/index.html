@@ -473,6 +473,8 @@
                     <button type="button" class="subtab-btn" data-subtab="custom-titlescreen-pane">Title Screen</button>
                     <button type="button" class="subtab-btn" data-subtab="custom-credits-pane" data-i18n="custom.subtab_credits">Credits</button>
                     <button type="button" class="subtab-btn" data-subtab="custom-drops-pane">Drops & Crates</button>
+                     <button type="button" class="subtab-btn" data-subtab="custom-mmr-pane">MMR</button>
+                     <button type="button" class="subtab-btn" data-subtab="custom-anon-pane">Anonymize</button>
                 </div>
 
                 <div id="custom-names-pane" class="subtab-pane active">
@@ -699,6 +701,66 @@
                         <div class="swapper-controls">
                             <button id="credit-spoof-save-btn" class="action-btn" type="button" data-i18n="custom.save_credits">Save credits</button>
                         </div>
+                    </div>
+                </div>
+
+                <div id="custom-mmr-pane" class="subtab-pane">
+                    <h2 class="section-title">MMR</h2>
+                    <p class="section-desc">Shows every player's MMR on the scoreboards during and after the match, in every playlist. Private matches show 3v3 MMR. Only you see it.</p>
+                    <div class="card spoof-card rlim-cfg-card">
+                            <div class="swapper-header">
+                                <label class="switch-row" for="rlim-mmr-enabled">
+                                    <input type="checkbox" id="rlim-mmr-enabled" class="switch-input" role="switch">
+                                    <span class="switch-ui" aria-hidden="true">
+                                        <span class="switch-track"><span class="switch-thumb"></span></span>
+                                        <span class="switch-state"><span class="switch-state-on">On</span><span class="switch-state-off">Off</span></span>
+                                    </span>
+                                    <span class="switch-copy">
+                                        <span class="switch-title">Show MMR</span>
+                                        <span class="switch-desc">Applies within a few seconds, including mid-match.</span>
+                                    </span>
+                                </label>
+                            </div>
+                        <div class="rlim-cfg-row">
+                            <label for="rlim-mmr-type" class="rlim-cfg-label">Style</label>
+                            <select id="rlim-mmr-type" class="catalog-dropdown">
+                                <option value="1">BakkesMod: [1254] Name, then [1258 + 4] Name at the end</option>
+                                <option value="0">Psyonix: the game's own MMR label next to each player</option>
+                            </select>
+                        </div>
+                        <p class="rlim-cfg-note">BakkesMod style also shows on the "Scored by" card. Psyonix style shows on the scoreboards only.</p>
+                    </div>
+                </div>
+
+                <div id="custom-anon-pane" class="subtab-pane">
+                    <h2 class="section-title">Anonymize</h2>
+                    <p class="section-desc">Shows other players' cars with a plain look instead of their items. Only you see it; your own car never changes.</p>
+                    <div class="card spoof-card rlim-cfg-card">
+                            <div class="swapper-header">
+                                <label class="switch-row" for="rlim-anon-enabled">
+                                    <input type="checkbox" id="rlim-anon-enabled" class="switch-input" role="switch">
+                                    <span class="switch-ui" aria-hidden="true">
+                                        <span class="switch-track"><span class="switch-thumb"></span></span>
+                                        <span class="switch-state"><span class="switch-state-on">On</span><span class="switch-state-off">Off</span></span>
+                                    </span>
+                                    <span class="switch-copy">
+                                        <span class="switch-title">Anonymize cars</span>
+                                        <span class="switch-desc">Takes effect the next time cars spawn, such as after a goal.</span>
+                                    </span>
+                                </label>
+                            </div>
+                        <div class="rlim-cfg-row">
+                            <label for="rlim-anon-target" class="rlim-cfg-label">Which cars</label>
+                            <select id="rlim-anon-target" class="catalog-dropdown">
+                                <option value="3">Teammates and opponents</option>
+                                <option value="1">Teammates only</option>
+                                <option value="2">Opponents only</option>
+                            </select>
+                        </div>
+                        <h3 class="rlim-cfg-subtitle">Anonymized look</h3>
+                        <p class="rlim-cfg-note">"Default" keeps the game's default car (Octane in team colors). Pick items to change it.</p>
+                        <div id="rlim-anon-look" class="rlim-anon-look"></div>
+                        <button type="button" id="rlim-anon-reset" class="action-btn action-btn-secondary">Reset to default Octane</button>
                     </div>
                 </div>
 

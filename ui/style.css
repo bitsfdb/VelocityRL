@@ -4461,3 +4461,13 @@ select option {
   vertical-align: middle;
 }
 .rl-info:hover { color: var(--accent, #60a5fa); }
+
+/* MMR and Anonymize subtabs */
+.rlim-cfg-card { display: flex; flex-direction: column; gap: 12px; }
+.rlim-cfg-row { display: flex; align-items: center; gap: 12px; }
+.rlim-cfg-label { min-width: 120px; color: var(--text-secondary, #9aa0a6); font-size: 13px; }
+.rlim-cfg-row .catalog-dropdown { flex: 1; max-width: 420px; }
+.rlim-cfg-note { margin: 0; font-size: 12px; color: var(--text-secondary, #9aa0a6); }
+.rlim-cfg-subtitle { margin: 8px 0 0; font-size: 14px; font-weight: 600; }
+.rlim-anon-look { display: flex; flex-direction: column; gap: 8px; }
+#rlim-anon-reset { align-self: flex-start; }

@@ -28,6 +28,7 @@ pub mod proxy;
 pub mod features;
 pub mod savedata;
 mod bitpatch;
+mod rlim_cfg;
 pub mod udp_proxy;
 pub mod avatar;
 pub mod plugin_engine;
@@ -1624,6 +1625,16 @@ async fn acknowledge_repair(app: tauri::AppHandle) -> Result<(), String> {
     let mut state = load_integrity(&app);
     integrity::acknowledge_repair(Path::new(&config.game_dir), &mut state);
     save_integrity(&app, &state)
+}
+
+#[tauri::command]
+fn get_rlim_cfg() -> std::collections::BTreeMap<String, String> {
+    rlim_cfg::load()
+}
+
+#[tauri::command]
+fn set_rlim_cfg(changes: std::collections::BTreeMap<String, String>) -> Result<std::collections::BTreeMap<String, String>, String> {
+    rlim_cfg::save(&changes)
 }
 
 #[tauri::command]
@@ -4219,6 +4230,8 @@ pub fn run() {
             }
         })
         .invoke_handler(tauri::generate_handler![
+            get_rlim_cfg,
+            set_rlim_cfg,
             app_window_focus,
             app_window_minimize,
             app_window_toggle_maximize,
