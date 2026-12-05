@@ -9461,6 +9461,7 @@ document.addEventListener('contextmenu', (e) => e.preventDefault());
 function installUiDiagnostics() {
     let lastTick = performance.now();
     let heartbeatBusy = false;
+    let previousCallMs = 0;
     const log = message => invoke('append_launch_log', { message }).catch(() => {});
     setInterval(() => {
         const now = performance.now();
@@ -9468,8 +9469,11 @@ function installUiDiagnostics() {
         lastTick = now;
         if (heartbeatBusy) return;
         heartbeatBusy = true;
-        log(`ui heartbeat: elapsed=${elapsed}ms hidden=${document.hidden} focused=${document.hasFocus()}`)
-            .finally(() => { heartbeatBusy = false; });
+        log(`ui heartbeat: elapsed=${elapsed}ms previousCall=${previousCallMs}ms hidden=${document.hidden} focused=${document.hasFocus()}`)
+            .finally(() => {
+                previousCallMs = Math.round(performance.now() - now);
+                heartbeatBusy = false;
+            });
     }, 5000);
     window.addEventListener('error', event => log(`ui error: ${event.message} at ${event.filename}:${event.lineno}`));
     window.addEventListener('unhandledrejection', event => log(`ui rejection: ${String(event.reason?.stack || event.reason).slice(0, 2000)}`));

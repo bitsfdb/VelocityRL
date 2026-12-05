@@ -2224,8 +2224,7 @@ fn copy_to_clipboard(text: String) -> Result<(), String> {
 #[tauri::command]
 fn force_exit(_app: tauri::AppHandle) {
     applog::event("exit: force_exit invoked — killing proxy and exiting process");
-    psynet::kill_proxy_on_exit();
-    std::process::exit(0);
+    exit_app();
 }
 
 #[tauri::command]
@@ -3807,6 +3806,35 @@ pub(crate) fn webview2_browser_args() -> String {
     args
 }
 
+fn exit_app() -> ! {
+    psynet::kill_proxy_on_exit();
+    applog::mark_clean_exit();
+    std::process::exit(0);
+}
+
+/// Logs when the window thread, which delivers input and IPC, stops responding.
+fn spawn_window_thread_watchdog(app: tauri::AppHandle) {
+    const LIMIT: std::time::Duration = std::time::Duration::from_secs(5);
+    std::thread::spawn(move || loop {
+        std::thread::sleep(LIMIT);
+        let (tx, rx) = std::sync::mpsc::channel();
+        let asked = std::time::Instant::now();
+        if app.run_on_main_thread(move || { let _ = tx.send(()); }).is_err() {
+            break;
+        }
+        if rx.recv_timeout(LIMIT).is_err() {
+            applog::event("watchdog: window thread not responding for 5s");
+            if rx.recv().is_err() {
+                break;
+            }
+            applog::event(&format!(
+                "watchdog: window thread responded after {}s",
+                asked.elapsed().as_secs()
+            ));
+        }
+    });
+}
+
 pub fn run() {
     #[cfg(target_os = "linux")]
     {
@@ -3824,8 +3852,7 @@ pub fn run() {
 
             if argv.iter().any(|a| a == "--kill" || a == "-k" || a == "--exit" || a == "--quit") {
                 applog::event("single-instance: terminate request received — exiting");
-                psynet::kill_proxy_on_exit();
-                std::process::exit(0);
+                exit_app();
             }
 
             if let Some(win) = app.get_webview_window("main") {
@@ -3868,6 +3895,7 @@ pub fn run() {
         .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(psynet::PsyNetState::default())
         .setup(|app| {
+            spawn_window_thread_watchdog(app.handle().clone());
             crate::proxy::set_app_handle(app.handle().clone());
             let _ = tokio_rustls::rustls::crypto::ring::default_provider().install_default();
             let dir = applog::init(app.handle());
@@ -3908,6 +3936,7 @@ pub fn run() {
                 crate::proxy::stop_native_proxy(true);
                 psynet::set_system_proxy_enabled(false);
                 let _ = psynet::revert_config_hosts();
+                applog::mark_clean_exit();
                 std::process::exit(0);
             });
 
@@ -4069,8 +4098,7 @@ pub fn run() {
                                         }
                                     }
                                     "quit" => {
-                                        psynet::kill_proxy_on_exit();
-                                        std::process::exit(0);
+                                        exit_app();
                                     }
                                     _ => {}
                                 }
@@ -4098,6 +4126,9 @@ pub fn run() {
         })
         .on_window_event(|window, event| {
             match event {
+                tauri::WindowEvent::Focused(focused) if window.label() == "main" => {
+                    applog::event(&format!("window: focused={focused}"));
+                }
                 tauri::WindowEvent::CloseRequested { api, .. } => {
                     if window.label() == "main" {
                         let app_h = window.app_handle().clone();
@@ -4109,8 +4140,7 @@ pub fn run() {
                             let _ = window.hide();
                         } else {
                             applog::event("exit: main window close requested — terminating application");
-                            psynet::kill_proxy_on_exit();
-                            std::process::exit(0);
+                            exit_app();
                         }
                     } else if window.label() == "tracker_overlay" {
                         api.prevent_close();
@@ -4119,8 +4149,7 @@ pub fn run() {
                 }
                 tauri::WindowEvent::Destroyed => {
                     if window.label() == "main" {
-                        psynet::kill_proxy_on_exit();
-                        std::process::exit(0);
+                        exit_app();
                     }
                 }
                 _ => {}
