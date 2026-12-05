@@ -10156,69 +10156,183 @@ const RLIM_LOOK_SLOTS = [
     { index: 10, slot: 'Goal Explosion', label: 'Goal explosion' },
 ];
 const RLIM_DEFAULT_BODY = 23; // Octane, the game's default car
+const RLIM_LOOK_PAGE_SIZE = 48;
+const RLIM_MMR_TYPE_NOTES = {
+    '1': 'Shows [1254] Name during the match and [1258 + 4] Name at the end, on both scoreboards and the "Scored by" card.',
+    '0': "Shows the game's own MMR label and change next to each player, on both scoreboards.",
+};
 let rlimCfg = {};
 let rlimItemsBySlot = null;
+let rlimItemsById = null;
+let rlimLookSlot = 0;
+let rlimLookPage = 1;
+let rlimLookQuery = '';
 
 async function rlimSave(changes) {
     try {
         rlimCfg = await invoke('set_rlim_cfg', { changes });
     } catch (e) {
-        showToast?.(`Could not save: ${e}`, 'error');
+        showToast(`Could not save: ${e}`, 'error');
     }
 }
 
 async function rlimLoadItems() {
-    if (rlimItemsBySlot) return rlimItemsBySlot;
+    if (rlimItemsBySlot) return;
     const items = await invoke('get_items').catch(() => []);
     rlimItemsBySlot = {};
+    rlimItemsById = new Map();
     for (const it of items || []) {
         (rlimItemsBySlot[it.slot] ||= []).push(it);
+        rlimItemsById.set(String(it.id), it);
     }
     for (const list of Object.values(rlimItemsBySlot)) {
         list.sort((a, b) => String(a.product).localeCompare(String(b.product)));
     }
-    return rlimItemsBySlot;
 }
 
-function rlimLookKey(index) {
-    return `RLIM.AnonLook.v1.${index}`;
+const rlimLookKey = index => `RLIM.AnonLook.v1.${index}`;
+const rlimLookValue = index => rlimCfg[rlimLookKey(index)] || '';
+
+function rlimLookOptions(def) {
+    let options = rlimItemsBySlot?.[def.slot] || [];
+    if (def.slot === 'Decal') {
+        // Decals only fit one car: show the chosen car's decals plus universal ones.
+        const bodyId = Number(rlimLookValue(0)) || RLIM_DEFAULT_BODY;
+        options = options.filter(it => !it.compatible_body_id || Number(it.compatible_body_id) === bodyId);
+    }
+    const q = rlimLookQuery.trim().toLowerCase();
+    return q ? options.filter(it => String(it.product).toLowerCase().includes(q)) : options;
+}
+
+function rlimCardThumb(item) {
+    const img = item?.image_url || '';
+    if (!img) {
+        return '<div class="rlim-look-thumb-empty"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#555" stroke-width="1.5"><rect x="3" y="3" width="18" height="18" rx="2"></rect><circle cx="8.5" cy="8.5" r="1.5"></circle><polyline points="21 15 16 10 5 21"></polyline></svg></div>';
+    }
+    const fb = 'https://raw.githubusercontent.com/itemchanger/assets/main/assets/' + img.split('/').pop().replace('_t.png', '.png');
+    return `<img src="${escHtml(getCachedImageSrc(img))}" class="catalog-card-thumb" alt="" loading="lazy" onerror="if(this.dataset.fallback){this.style.opacity='0';}else{this.dataset.fallback='1';this.src='${escHtml(fb)}';}">`;
+}
+
+function rlimMakeCard({ id, name, meta, color, thumbHtml, selected, onPick }) {
+    const card = document.createElement('div');
+    card.className = `catalog-card${selected ? ' is-selected' : ''}`;
+    card.dataset.id = id;
+    card.tabIndex = 0;
+    card.setAttribute('role', 'button');
+    card.setAttribute('aria-pressed', String(selected));
+    card.setAttribute('aria-label', name);
+    card.innerHTML = `
+        <div class="catalog-card-check"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"></polyline></svg></div>
+        <div class="catalog-card-thumb-wrap">${thumbHtml}</div>
+        <div class="catalog-card-info">
+            <div class="catalog-card-name" title="${escHtml(name)}">${escHtml(name)}</div>
+            <div class="catalog-card-meta">
+                <span class="catalog-rarity-dot" style="background:${color};"></span>
+                <span class="catalog-rarity-label">${escHtml(meta)}</span>
+            </div>
+        </div>`;
+    card.addEventListener('click', onPick);
+    card.addEventListener('keydown', e => {
+        if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onPick(); }
+    });
+    return card;
+}
+
+function rlimRenderSlots() {
+    const host = document.getElementById('rlim-look-slots');
+    if (!host) return;
+    host.innerHTML = '';
+    for (const def of RLIM_LOOK_SLOTS) {
+        const picked = rlimItemsById?.get(rlimLookValue(def.index));
+        const chip = document.createElement('button');
+        chip.type = 'button';
+        chip.className = `rlim-look-slot${def.index === rlimLookSlot ? ' is-active' : ''}${picked ? ' is-set' : ''}`;
+        chip.setAttribute('role', 'tab');
+        chip.setAttribute('aria-selected', String(def.index === rlimLookSlot));
+        chip.innerHTML = `<span class="rlim-look-slot-label">${escHtml(def.label)}</span><span class="rlim-look-slot-value">${escHtml(picked ? picked.product : 'Default')}</span>`;
+        chip.addEventListener('click', () => {
+            rlimLookSlot = def.index;
+            rlimLookPage = 1;
+            rlimLookQuery = '';
+            const search = document.getElementById('rlim-look-search');
+            if (search) search.value = '';
+            rlimRenderLook();
+        });
+        host.append(chip);
+    }
+}
+
+function rlimRenderPagination(totalPages) {
+    const host = document.getElementById('rlim-look-pagination');
+    if (!host) return;
+    if (totalPages <= 1) { host.innerHTML = ''; return; }
+    const cur = rlimLookPage;
+    const btn = (page, label, extra = '') =>
+        `<button type="button" class="catalog-page-btn${extra}" data-page="${page}" ${page < 1 || page > totalPages ? 'disabled' : ''}>${label}</button>`;
+    let html = btn(cur - 1, '‹');
+    const pages = new Set([1, totalPages, cur - 1, cur, cur + 1].filter(p => p >= 1 && p <= totalPages));
+    let prev = 0;
+    for (const p of [...pages].sort((a, b) => a - b)) {
+        if (p - prev > 1) html += '<span class="catalog-page-ellipsis">…</span>';
+        html += btn(p, String(p), p === cur ? ' is-active' : '');
+        prev = p;
+    }
+    html += btn(cur + 1, '›');
+    host.innerHTML = html;
+    host.querySelectorAll('.catalog-page-btn[data-page]').forEach(b => b.addEventListener('click', () => {
+        rlimLookPage = Number(b.dataset.page);
+        rlimRenderGrid();
+    }));
+}
+
+function rlimRenderGrid() {
+    const grid = document.getElementById('rlim-look-grid');
+    const count = document.getElementById('rlim-look-count');
+    if (!grid) return;
+    const def = RLIM_LOOK_SLOTS.find(d => d.index === rlimLookSlot) || RLIM_LOOK_SLOTS[0];
+    const options = rlimLookOptions(def);
+    const totalPages = Math.max(1, Math.ceil(options.length / RLIM_LOOK_PAGE_SIZE));
+    rlimLookPage = Math.min(Math.max(1, rlimLookPage), totalPages);
+    const page = options.slice((rlimLookPage - 1) * RLIM_LOOK_PAGE_SIZE, rlimLookPage * RLIM_LOOK_PAGE_SIZE);
+    const current = rlimLookValue(def.index);
+    if (count) count.textContent = `${options.length.toLocaleString()} ${def.label.toLowerCase()} items`;
+
+    const pick = async value => {
+        const changes = { [rlimLookKey(def.index)]: value };
+        // A decal from the previous car would not fit the new one.
+        if (def.index === 0 && value !== current) changes[rlimLookKey(1)] = '';
+        await rlimSave(changes);
+        rlimRenderLook();
+    };
+
+    grid.innerHTML = '';
+    if (rlimLookPage === 1 && !rlimLookQuery.trim()) {
+        grid.append(rlimMakeCard({
+            id: 'default', name: 'Default', meta: def.index === 0 ? 'Octane' : 'Game default',
+            color: 'var(--muted)', selected: !current,
+            thumbHtml: '<div class="rlim-look-thumb-default">DEFAULT</div>',
+            onPick: () => pick(''),
+        }));
+    }
+    for (const it of page) {
+        const quality = it.quality || 'Common';
+        grid.append(rlimMakeCard({
+            id: String(it.id), name: it.product, meta: quality,
+            color: getRarityColor(quality), thumbHtml: rlimCardThumb(it),
+            selected: String(it.id) === current,
+            onPick: () => pick(String(it.id)),
+        }));
+    }
+    if (!page.length && rlimLookQuery.trim()) {
+        grid.insertAdjacentHTML('beforeend', '<div class="catalog-empty"><p>No items found.</p></div>');
+    }
+    rlimRenderPagination(totalPages);
 }
 
 async function rlimRenderLook() {
-    const host = document.getElementById('rlim-anon-look');
-    if (!host) return;
-    const bySlot = await rlimLoadItems();
-    const bodyId = Number(rlimCfg[rlimLookKey(0)]) || RLIM_DEFAULT_BODY;
-    host.innerHTML = '';
-    for (const def of RLIM_LOOK_SLOTS) {
-        const row = document.createElement('div');
-        row.className = 'rlim-cfg-row';
-        const label = document.createElement('label');
-        label.className = 'rlim-cfg-label';
-        label.textContent = def.label;
-        const select = document.createElement('select');
-        select.className = 'catalog-dropdown';
-        select.dataset.lookIndex = String(def.index);
-        label.htmlFor = select.id = `rlim-look-${def.index}`;
-        select.add(new Option('Default', ''));
-        let options = bySlot[def.slot] || [];
-        if (def.slot === 'Decal') {
-            // Decals only fit one car; show the ones for the chosen car plus universal ones.
-            options = options.filter(it => !it.compatible_body_id || Number(it.compatible_body_id) === bodyId);
-        }
-        for (const it of options) select.add(new Option(it.product, String(it.id)));
-        select.value = rlimCfg[rlimLookKey(def.index)] || '';
-        if (select.value !== (rlimCfg[rlimLookKey(def.index)] || '')) select.value = '';
-        select.addEventListener('change', async () => {
-            const changes = { [rlimLookKey(def.index)]: select.value };
-            // A decal from the previous car would not fit the new one.
-            if (def.index === 0) changes[rlimLookKey(1)] = '';
-            await rlimSave(changes);
-            if (def.index === 0) rlimRenderLook();
-        });
-        row.append(label, select);
-        host.append(row);
-    }
+    await rlimLoadItems();
+    rlimRenderSlots();
+    rlimRenderGrid();
 }
 
 function rlimSyncControls() {
@@ -10228,9 +10342,11 @@ function rlimSyncControls() {
     const anonTarget = document.getElementById('rlim-anon-target');
     if (mmrOn) mmrOn.checked = rlimCfg['RLIM.MMR.v1'] === '1';
     if (mmrType) mmrType.value = rlimCfg['RLIM.MmrType.v1'] || '1';
+    const note = document.getElementById('rlim-mmr-type-note');
+    if (note) note.textContent = RLIM_MMR_TYPE_NOTES[mmrType?.value || '1'];
     const anon = rlimCfg['RLIM.AnonCars.v1'] || '0';
     if (anonOn) anonOn.checked = anon !== '0';
-    if (anonTarget) anonTarget.value = anon !== '0' ? anon : (anonTarget.value || '3');
+    if (anonTarget && anon !== '0') anonTarget.value = anon;
 }
 
 async function initRlimCfg() {
@@ -10239,8 +10355,10 @@ async function initRlimCfg() {
     rlimSyncControls();
     document.getElementById('rlim-mmr-enabled')?.addEventListener('change', e =>
         rlimSave({ 'RLIM.MMR.v1': e.target.checked ? '1' : '0' }));
-    document.getElementById('rlim-mmr-type')?.addEventListener('change', e =>
-        rlimSave({ 'RLIM.MmrType.v1': e.target.value }));
+    document.getElementById('rlim-mmr-type')?.addEventListener('change', async e => {
+        await rlimSave({ 'RLIM.MmrType.v1': e.target.value });
+        rlimSyncControls();
+    });
     const anonOn = document.getElementById('rlim-anon-enabled');
     const anonTarget = document.getElementById('rlim-anon-target');
     anonOn?.addEventListener('change', () =>
@@ -10252,9 +10370,20 @@ async function initRlimCfg() {
         const changes = {};
         for (const def of RLIM_LOOK_SLOTS) changes[rlimLookKey(def.index)] = '';
         await rlimSave(changes);
+        rlimLookSlot = 0;
+        rlimLookPage = 1;
         rlimRenderLook();
     });
-    // The item lists are large: build them the first time the subtab opens.
+    let searchTimer;
+    document.getElementById('rlim-look-search')?.addEventListener('input', e => {
+        clearTimeout(searchTimer);
+        searchTimer = setTimeout(() => {
+            rlimLookQuery = e.target.value;
+            rlimLookPage = 1;
+            rlimRenderGrid();
+        }, 150);
+    });
+    // The item catalog is large: load it the first time the subtab opens.
     document.querySelector('.subtab-btn[data-subtab="custom-anon-pane"]')
         ?.addEventListener('click', () => rlimRenderLook(), { once: true });
 }

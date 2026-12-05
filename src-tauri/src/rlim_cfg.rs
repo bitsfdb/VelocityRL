@@ -1,12 +1,19 @@
 //! In-game settings for the TAGame hooks (MMR display, car anonymization).
 //!
-//! The hooks poll `/rlim/cfg?k=<index>` every few seconds and store each
-//! `KEY=VALUE` answer in the player's `UISavedValues`. The order of [`KEYS`]
-//! is part of that protocol: it must match `CFG_KEYS` in the hook generator
-//! (vrl_build_mmr/gen_hooks_mmr.py), which compiled the indices into TAGame.
+//! The hooks send a few `/rlim/cfg` requests every poll (about every 3 s) and
+//! store each `KEY=VALUE` answer in the player's `UISavedValues`. Each answer
+//! is the next setting the app changed, or else the next key in a rotation,
+//! so a restarted game picks up every setting within about 20 seconds.
 
 use std::collections::BTreeMap;
+use std::collections::VecDeque;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Mutex;
+
+/// Keys changed in the app that the game has not been sent yet, oldest first.
+static PENDING: Mutex<VecDeque<&'static str>> = Mutex::new(VecDeque::new());
+static ROTATION: AtomicUsize = AtomicUsize::new(0);
 
 pub const KEYS: [&str; 19] = [
     "RLIM.MMR.v1",
@@ -89,6 +96,12 @@ pub fn save(changes: &BTreeMap<String, String>) -> Result<BTreeMap<String, Strin
     for (k, v) in changes {
         all.insert(k.clone(), v.clone());
     }
+    if let Ok(mut pending) = PENDING.lock() {
+        for key in KEYS.iter().filter(|k| changes.contains_key(**k)) {
+            pending.retain(|p| p != key);
+            pending.push_back(key);
+        }
+    }
     let dir = crate::psynet::config_dir();
     std::fs::create_dir_all(&dir).map_err(|e| format!("Could not create {}: {e}", dir.display()))?;
     let json = serde_json::to_string_pretty(&all).map_err(|e| e.to_string())?;
@@ -97,11 +110,14 @@ pub fn save(changes: &BTreeMap<String, String>) -> Result<BTreeMap<String, Strin
     Ok(all)
 }
 
-/// The `KEY=VALUE` line for `/rlim/cfg?k=<index>`, or None for an unknown index.
-pub fn line_for_index(index: usize) -> Option<String> {
-    let key = KEYS.get(index)?;
+/// The next `KEY=VALUE` line for a `/rlim/cfg` request: a changed setting
+/// first, otherwise the next key in the rotation.
+pub fn next_line() -> String {
+    let key = PENDING.lock().ok().and_then(|mut p| p.pop_front()).unwrap_or_else(|| {
+        KEYS[ROTATION.fetch_add(1, Ordering::Relaxed) % KEYS.len()]
+    });
     let all = load();
-    Some(format!("{key}={}", all.get(*key).map(String::as_str).unwrap_or("")))
+    format!("{key}={}", all.get(key).map(String::as_str).unwrap_or(""))
 }
 
 #[cfg(test)]
@@ -126,5 +142,16 @@ mod tests {
         assert!(valid_value("RLIM.AnonLook.v1.0", "4284"));
         assert!(!valid_value("RLIM.AnonLook.v1.0", "12;RLIM.MMR.v1=1"));
         assert!(!valid_value("RLIM.Name.v1", "x"));
+    }
+
+    #[test]
+    fn changed_keys_are_sent_before_the_rotation() {
+        let mut q = PENDING.lock().unwrap();
+        q.clear();
+        q.push_back("RLIM.AnonCars.v1");
+        drop(q);
+        assert!(next_line().starts_with("RLIM.AnonCars.v1="));
+        let rotated = next_line();
+        assert!(KEYS.iter().any(|k| rotated.starts_with(&format!("{k}="))));
     }
 }

@@ -708,27 +708,31 @@
                     <h2 class="section-title">MMR</h2>
                     <p class="section-desc">Shows every player's MMR on the scoreboards during and after the match, in every playlist. Private matches show 3v3 MMR. Only you see it.</p>
                     <div class="card spoof-card rlim-cfg-card">
-                            <div class="swapper-header">
-                                <label class="switch-row" for="rlim-mmr-enabled">
-                                    <input type="checkbox" id="rlim-mmr-enabled" class="switch-input" role="switch">
-                                    <span class="switch-ui" aria-hidden="true">
-                                        <span class="switch-track"><span class="switch-thumb"></span></span>
-                                        <span class="switch-state"><span class="switch-state-on">On</span><span class="switch-state-off">Off</span></span>
-                                    </span>
-                                    <span class="switch-copy">
-                                        <span class="switch-title">Show MMR</span>
-                                        <span class="switch-desc">Applies within a few seconds, including mid-match.</span>
-                                    </span>
-                                </label>
-                            </div>
-                        <div class="rlim-cfg-row">
-                            <label for="rlim-mmr-type" class="rlim-cfg-label">Style</label>
-                            <select id="rlim-mmr-type" class="catalog-dropdown">
-                                <option value="1">BakkesMod: [1254] Name, then [1258 + 4] Name at the end</option>
-                                <option value="0">Psyonix: the game's own MMR label next to each player</option>
-                            </select>
+                        <div class="swapper-header">
+                            <label class="switch-row" for="rlim-mmr-enabled">
+                                <input type="checkbox" id="rlim-mmr-enabled" class="switch-input" role="switch">
+                                <span class="switch-ui" aria-hidden="true">
+                                    <span class="switch-track"><span class="switch-thumb"></span></span>
+                                    <span class="switch-state"><span class="switch-state-on">On</span><span class="switch-state-off">Off</span></span>
+                                </span>
+                                <span class="switch-copy">
+                                    <span class="switch-title">Show MMR</span>
+                                    <span class="switch-desc">Updates in game within about 5 seconds, even mid-match.</span>
+                                </span>
+                            </label>
                         </div>
-                        <p class="rlim-cfg-note">BakkesMod style also shows on the "Scored by" card. Psyonix style shows on the scoreboards only.</p>
+                        <div class="rlim-cfg-row">
+                            <span class="rlim-cfg-label">Style</span>
+                            <div class="catalog-select-wrap rlim-select-wrap">
+                                <svg class="catalog-toolbar-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"></rect><line x1="7" y1="9" x2="13" y2="9"></line><line x1="7" y1="14" x2="17" y2="14"></line></svg>
+                                <select id="rlim-mmr-type" class="catalog-dropdown" aria-label="Style">
+                                    <option value="1">BakkesMod: [1254] Name</option>
+                                    <option value="0">Psyonix: the game&#39;s MMR label</option>
+                                </select>
+                                <svg class="rlim-select-chevron" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"></polyline></svg>
+                            </div>
+                        </div>
+                        <p class="rlim-cfg-note" id="rlim-mmr-type-note"></p>
                     </div>
                 </div>
 
@@ -736,31 +740,53 @@
                     <h2 class="section-title">Anonymize</h2>
                     <p class="section-desc">Shows other players' cars with a plain look instead of their items. Only you see it; your own car never changes.</p>
                     <div class="card spoof-card rlim-cfg-card">
-                            <div class="swapper-header">
-                                <label class="switch-row" for="rlim-anon-enabled">
-                                    <input type="checkbox" id="rlim-anon-enabled" class="switch-input" role="switch">
-                                    <span class="switch-ui" aria-hidden="true">
-                                        <span class="switch-track"><span class="switch-thumb"></span></span>
-                                        <span class="switch-state"><span class="switch-state-on">On</span><span class="switch-state-off">Off</span></span>
-                                    </span>
-                                    <span class="switch-copy">
-                                        <span class="switch-title">Anonymize cars</span>
-                                        <span class="switch-desc">Takes effect the next time cars spawn, such as after a goal.</span>
-                                    </span>
-                                </label>
-                            </div>
-                        <div class="rlim-cfg-row">
-                            <label for="rlim-anon-target" class="rlim-cfg-label">Which cars</label>
-                            <select id="rlim-anon-target" class="catalog-dropdown">
-                                <option value="3">Teammates and opponents</option>
-                                <option value="1">Teammates only</option>
-                                <option value="2">Opponents only</option>
-                            </select>
+                        <div class="swapper-header">
+                            <label class="switch-row" for="rlim-anon-enabled">
+                                <input type="checkbox" id="rlim-anon-enabled" class="switch-input" role="switch">
+                                <span class="switch-ui" aria-hidden="true">
+                                    <span class="switch-track"><span class="switch-thumb"></span></span>
+                                    <span class="switch-state"><span class="switch-state-on">On</span><span class="switch-state-off">Off</span></span>
+                                </span>
+                                <span class="switch-copy">
+                                    <span class="switch-title">Anonymize cars</span>
+                                    <span class="switch-desc">Takes effect the next time cars spawn, such as after a goal.</span>
+                                </span>
+                            </label>
                         </div>
-                        <h3 class="rlim-cfg-subtitle">Anonymized look</h3>
-                        <p class="rlim-cfg-note">"Default" keeps the game's default car (Octane in team colors). Pick items to change it.</p>
-                        <div id="rlim-anon-look" class="rlim-anon-look"></div>
-                        <button type="button" id="rlim-anon-reset" class="action-btn action-btn-secondary">Reset to default Octane</button>
+                        <div class="rlim-cfg-row">
+                            <span class="rlim-cfg-label">Which cars</span>
+                            <div class="catalog-select-wrap rlim-select-wrap">
+                                <svg class="catalog-toolbar-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="9" cy="8" r="3"></circle><circle cx="17" cy="9" r="2.5"></circle><path d="M3 20c0-3.3 2.7-6 6-6s6 2.7 6 6"></path><path d="M15 14.5c3 0 6 1.8 6 5.5"></path></svg>
+                                <select id="rlim-anon-target" class="catalog-dropdown" aria-label="Which cars">
+                                    <option value="3">Teammates and opponents</option>
+                                    <option value="1">Teammates only</option>
+                                    <option value="2">Opponents only</option>
+                                </select>
+                                <svg class="rlim-select-chevron" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"></polyline></svg>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="card spoof-card rlim-cfg-card rlim-look-card">
+                        <div class="rlim-look-head">
+                            <div>
+                                <h3 class="rlim-cfg-subtitle">Anonymized look</h3>
+                                <p class="rlim-cfg-note">Pick a slot, then click an item. "Default" keeps the game's default (Octane in team colors).</p>
+                            </div>
+                            <button type="button" id="rlim-anon-reset" class="action-btn action-btn-secondary">Reset to default Octane</button>
+                        </div>
+                        <div id="rlim-look-slots" class="rlim-look-slots" role="tablist" aria-label="Loadout slot"></div>
+                        <div class="catalog-toolbar rlim-look-toolbar">
+                            <div class="catalog-search-wrap">
+                                <svg class="catalog-search-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line></svg>
+                                <input type="text" id="rlim-look-search" class="catalog-search-input" placeholder="Search items..." autocomplete="off" spellcheck="false">
+                            </div>
+                            <span id="rlim-look-count" class="catalog-hint-text"></span>
+                        </div>
+                        <div id="rlim-look-grid" class="catalog-grid rlim-look-grid"></div>
+                        <div class="catalog-bottom-bar rlim-look-bottom">
+                            <div id="rlim-look-pagination" class="catalog-pagination"></div>
+                        </div>
                     </div>
                 </div>
 

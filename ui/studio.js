@@ -150,14 +150,17 @@
         const last = segmentPositions.get(strip);
         const x = active.offsetLeft, width = active.offsetWidth;
         track.getAnimations().forEach(a => a.cancel());
+        // The strip wraps when it has many subtabs: follow the active button's row too.
+        const y = active.offsetTop;
         track.style.left = `${x}px`;
+        track.style.top = `${y}px`;
         track.style.width = `${width}px`;
         track.style.height = `${active.offsetHeight}px`;
         if (last && width) animate(track, [
-            { transform: `translateX(${last.x - x}px) scaleX(${last.width / width})` },
-            { transform: 'translateX(0) scaleX(1)' }
+            { transform: `translate(${last.x - x}px, ${last.y - y}px) scaleX(${last.width / width})` },
+            { transform: 'translate(0, 0) scaleX(1)' }
         ], { duration: 400, easing: 'cubic-bezier(.2, 1.25, .35, 1)' });
-        segmentPositions.set(strip, { x, width });
+        segmentPositions.set(strip, { x, y, width });
     }
     document.querySelectorAll('.subtab-strip').forEach(strip => new ResizeObserver(() => updateSegment(strip)).observe(strip));
 
