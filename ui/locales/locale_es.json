@@ -24,7 +24,9 @@
   "subtabs": {
     "swaps": "Swaps activos",
     "restore": "Restaurar",
-    "presets": "Presets"
+    "presets": "Presets",
+    "spawner": "Generador",
+    "swapper": "Intercambiador"
   },
   "categories": {
     "all": "Todo",
@@ -39,7 +41,8 @@
     "trails": "Rastros",
     "borders": "Bordes de avatar",
     "paint_finishes": "Pinturas",
-    "engine_audio": "Sonido del motor"
+    "engine_audio": "Sonido del motor",
+    "titles": "Títulos"
   },
   "swapper": {
     "owned_item": "Tu objeto",
@@ -51,7 +54,18 @@
     "coming_soon": "Próximamente",
     "paint_hint": "De momento no disponible: si cambias la pintura, el objeto se vuelve invisible en la partida. Lo arreglaremos en una futura actualización.",
     "swap_btn": "Hacer swap",
-    "rl_running_hint": "Tienes Rocket League abierto. Ciérralo antes de aplicar o restaurar nada."
+    "rl_running_hint": "Tienes Rocket League abierto. Ciérralo antes de aplicar o restaurar nada.",
+    "spawn_selected": "Generar selección",
+    "any_rarity": "Cualquier rareza",
+    "ctrl_hint": "Haz clic en los objetos para seleccionarlos. Se generan directamente en el inventario.",
+    "select_page": "Seleccionar página",
+    "select_category": "Seleccionar categoría",
+    "clear_selection": "Borrar selección",
+    "no_items_found": "No hay objetos que coincidan con tus filtros.",
+    "all_paints": "Pintura: todas las variantes",
+    "all_categories": "todas las categorías",
+    "category_selected": "Se seleccionaron {count} objetos de {category}.",
+    "category_empty": "No hay objetos en esta categoría para seleccionar."
   },
   "restore": {
     "title": "Restaurar / Deshacer",
@@ -150,7 +164,19 @@
     "why_steam_auth_title": "¿Por qué iniciar sesión con Steam?",
     "why_steam_auth_simple": "Steam limita cuántas veces se pueden consultar fotos de perfil sin iniciar sesión. Iniciar sesión permite que Rocket League cargue tu foto real de Steam siempre sin esperas ni fallos. VelocityRL no puede acceder a tus juegos, cambiar tu contraseña ni hacer nada con tu cuenta mediante este método de inicio de sesión.",
     "boost_hud_restore_orig": "Restaurar original",
-    "boost_hud_test": "Probar turbo"
+    "boost_hud_test": "Probar turbo",
+    "avatar_title": "Fotos de perfil personalizadas (PFP)",
+    "avatar_desc": "Usa tu propia foto de perfil para tu jugador local en marcadores, menús principales, pantallas de victoria y salas de grupo, con soporte para fotos de perfil de Steam.",
+    "avatar_enable_title": "Fotos de perfil personalizadas",
+    "avatar_enable_desc": "Aplica tu foto de perfil local personalizada en todos los menús y marcadores, con soporte para fotos de perfil de Steam",
+    "avatar_asset_path": "Ruta del recurso de la foto de perfil",
+    "avatar_asset_placeholder": "MyAvatar.AvatarTex (o textura UPK de CookedPCConsole)",
+    "avatar_asset_hint": "Ruta dentro de los archivos UPK de CookedPCConsole o de un paquete de foto de perfil personalizado.",
+    "avatar_image_file": "Imagen personalizada / PNG (opcional)",
+    "avatar_preview": "Vista previa de la foto de perfil",
+    "avatar_status_ready": "Listo para aplicar la foto de perfil",
+    "apply_avatar": "Aplicar PFP personalizada",
+    "restore_avatar": "Restaurar predeterminada"
   },
   "ranks": {
     "title": "Rangos falsos",
@@ -305,5 +331,11 @@
     "restore_success": "Restaurado correctamente",
     "preset_saved": "Preset guardado",
     "preset_applied": "Preset aplicado"
+  },
+  "spawn_warning": {
+    "title": "Aviso de generación masiva",
+    "message": "Tienes {current} objetos generados. Generar {count} más eleva tu total a {total}.\n\nMás de {limit} objetos generados en total puede provocar cierres inesperados (el juego o VelocityRL pueden congelarse o cerrarse).\n\nSi se cierra, por favor no envíes un reporte de error por ello.",
+    "ok": "Generar de todos modos",
+    "cancel": "Cancelar"
   }
 }

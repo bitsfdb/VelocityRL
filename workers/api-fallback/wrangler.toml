@@ -1,0 +1,12 @@
+# Mirrors the live vrl-api-fallback settings. SEED_SECRET is a Worker secret
+# (wrangler secret put SEED_SECRET); it is never stored here.
+name = "vrl-api-fallback"
+main = "index.js"
+compatibility_date = "2026-12-01"
+workers_dev = true
+preview_urls = false
+routes = [{ pattern = "api.velocityrl.tech/*", zone_name = "velocityrl.tech" }]
+
+[[r2_buckets]]
+binding = "FALLBACK_BUCKET"
+bucket_name = "vrl-api-fallback-artifacts"

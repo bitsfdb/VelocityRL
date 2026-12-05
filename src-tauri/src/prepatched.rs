@@ -7,6 +7,11 @@ const API: &str = "https://api.velocityrl.tech";
 const FILES: [&str; 2] = ["ProjectX.upk", "TAGame.upk"];
 static INSTALL: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
+/// Channel for the RLIM hook build (loadout recorder, titles, avatars, name).
+/// Kept separate from `/v2/rl/prepatched/manifest`, which older apps read:
+/// their proxy lacks the `/rlim/lo?rec=` and `/rlim/lt` routes these files need.
+const MANIFEST_PATH: &str = "/v2/rl/prepatched/rlim/manifest";
+
 pub fn validate_manifest(m: &PrepatchedManifest, version: &str) -> Result<(), String> {
     if version.is_empty() || m.game_version.trim().is_empty() || version != m.game_version {
         return Err("Rocket League and API build versions must match exactly".into());
@@ -43,9 +48,16 @@ struct Journal { version: String, files: Vec<String>, committed: bool }
 
 fn journal_path(stage: &Path) -> PathBuf { stage.join("transaction.json") }
 
-fn file_stamp(path: &Path) -> Result<(u64, std::time::SystemTime), String> {
-    let meta = fs::metadata(path).map_err(|e| e.to_string())?;
-    Ok((meta.len(), meta.modified().map_err(|e| e.to_string())?))
+type Stamp = Option<(u64, std::time::SystemTime)>;
+
+/// Size + mtime, or None when the file is missing (a deleted package is
+/// restored from the API rather than treated as an error).
+fn file_stamp(path: &Path) -> Result<Stamp, String> {
+    match fs::metadata(path) {
+        Ok(meta) => Ok(Some((meta.len(), meta.modified().map_err(|e| e.to_string())?))),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e.to_string()),
+    }
 }
 
 fn save_journal(stage: &Path, journal: &Journal) -> Result<(), String> {
@@ -94,8 +106,15 @@ async fn sync_with_force(app: Option<&tauri::AppHandle>, game: &Path, force: boo
     let _guard = INSTALL.lock().await;
     let app = app.cloned();
     let game = game.to_owned();
-    tauri::async_runtime::spawn_blocking(move || tauri::async_runtime::block_on(sync_inner(app.as_ref(), &game, force)))
-        .await.map_err(|e| format!("Prepatched worker failed: {e}"))?
+    crate::applog::event(&format!("prepatched: sync start (game={}, force={force})", game.display()));
+    let result = tauri::async_runtime::spawn_blocking(move || tauri::async_runtime::block_on(sync_inner(app.as_ref(), &game, force)))
+        .await.map_err(|e| format!("Prepatched worker failed: {e}")).and_then(|r| r);
+    match &result {
+        Ok(status) => crate::applog::event(&format!(
+            "prepatched: sync result {}", serde_json::to_string(status).unwrap_or_else(|_| "?".into()))),
+        Err(e) => crate::applog::event(&format!("prepatched: sync FAILED: {e}")),
+    }
+    result
 }
 
 async fn sync_inner(app: Option<&tauri::AppHandle>, game: &Path, force: bool) -> Result<PrepatchedSyncStatus, String> {
@@ -104,7 +123,9 @@ async fn sync_inner(app: Option<&tauri::AppHandle>, game: &Path, force: bool) ->
     if let Err(message) = crate::game_file_access::ensure_idle() {
         return Ok(PrepatchedSyncStatus::Deferred { message });
     }
-    let cooked = crate::upk::palette::resolve_cooked_dir(game).map_err(|e| e.to_string())?;
+    // Tolerates a missing TAGame.upk/ProjectX.upk: the install is still
+    // identified by its engine packages, and below by RocketLeague.exe's build.
+    let cooked = crate::detect_install_cooked_dir(game)?;
     let version = integrity::detect_local_game_version(game).filter(|v| !v.is_empty())
         .ok_or("Cannot identify Rocket League's installed build. No files were changed.")?;
     let stage = cooked.join(".velocity-prepatched");
@@ -112,12 +133,14 @@ async fn sync_inner(app: Option<&tauri::AppHandle>, game: &Path, force: bool) ->
         return Err("Prepatched staging directory must be a regular directory".into());
     }
     fs::create_dir_all(&stage).map_err(|e| format!("Cannot stage game files: {e}"))?;
+    crate::applog::event(&format!("prepatched: install {} build {version}", cooked.display()));
     recover(&cooked, &stage, &version)?;
     let client = reqwest::Client::builder().no_proxy()
         .redirect(reqwest::redirect::Policy::none())
         .connect_timeout(std::time::Duration::from_secs(10))
         .timeout(std::time::Duration::from_secs(300)).build().map_err(|e| e.to_string())?;
-    let response = client.get(format!("{API}/v2/rl/prepatched/manifest"))
+    crate::applog::event(&format!("prepatched: fetching manifest {API}{MANIFEST_PATH}"));
+    let response = client.get(format!("{API}{MANIFEST_PATH}"))
         .timeout(std::time::Duration::from_secs(15)).send().await
         .map_err(|e| format!("API unavailable; no new files installed. Retry when online: {e}"))?
         .error_for_status().map_err(|e| format!("Prepatched API error: {e}"))?;
@@ -130,6 +153,9 @@ async fn sync_inner(app: Option<&tauri::AppHandle>, game: &Path, force: bool) ->
         manifest_bytes.extend_from_slice(&chunk);
     }
     let manifest: PrepatchedManifest = serde_json::from_slice(&manifest_bytes).map_err(|e| format!("Invalid API manifest: {e}"))?;
+    crate::applog::event(&format!(
+        "prepatched: manifest ok ({} bytes, server build {}, local build {version})",
+        manifest_bytes.len(), manifest.game_version));
     // Keep the observed build for accurate mismatch reporting in Settings.
     fs::write(stage.join("verified-manifest.json"), &manifest_bytes).map_err(|e| e.to_string())?;
     if manifest.game_version != version {
@@ -144,12 +170,26 @@ async fn sync_inner(app: Option<&tauri::AppHandle>, game: &Path, force: bool) ->
     for name in FILES {
         let info = &manifest.files[name];
         let target = cooked.join(name);
-        // Never create a missing installation or follow package symlinks.
-        let meta = fs::symlink_metadata(&target).map_err(|e| format!("{name} missing or inaccessible: {e}. Verify game files in the launcher."))?;
-        if !meta.is_file() || meta.file_type().is_symlink() { return Err(format!("{name} must be a regular installed game file")); }
-        if !force && meta.len() == info.size && integrity::compute_file_sha256_cached(&target)
-            .is_some_and(|hash| hash.eq_ignore_ascii_case(&info.sha256)) { continue; }
+        // A missing package (e.g. deleted) is restored from the API; the install
+        // itself was verified above (engine packages + exact exe build match).
+        // Never follow package symlinks.
+        match fs::symlink_metadata(&target) {
+            Ok(meta) => {
+                if !meta.is_file() || meta.file_type().is_symlink() { return Err(format!("{name} must be a regular installed game file")); }
+                if !force && meta.len() == info.size && integrity::compute_file_sha256_cached(&target)
+                    .is_some_and(|hash| hash.eq_ignore_ascii_case(&info.sha256)) {
+                    crate::applog::event(&format!("prepatched: {name} up to date (sha256 matches)"));
+                    continue;
+                }
+                crate::applog::event(&format!("prepatched: {name} differs from API ({} bytes local), downloading", meta.len()));
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                crate::applog::event(&format!("prepatched: {name} missing, downloading"));
+            }
+            Err(e) => return Err(format!("{name} inaccessible: {e}. Close the game/launcher and retry.")),
+        }
         let staged = stage.join(format!("{name}.download"));
+        crate::applog::event(&format!("prepatched: GET {} ({} bytes)", info.url, info.size));
         let mut response = client.get(artifact_url(&info.url)?).send().await
             .map_err(|e| format!("Download failed for {name}: {e}"))?
             .error_for_status().map_err(|e| format!("Download failed for {name}: {e}"))?;
@@ -181,6 +221,7 @@ async fn sync_inner(app: Option<&tauri::AppHandle>, game: &Path, force: bool) ->
                 "percent": 100, "stage": "verifying"
             }));
         }
+        crate::applog::event(&format!("prepatched: {name} downloaded and verified ({received} bytes, sha256 ok)"));
         changed.push(name.to_string());
     }
     if changed.is_empty() {
@@ -217,8 +258,10 @@ async fn sync_inner(app: Option<&tauri::AppHandle>, game: &Path, force: bool) ->
     let result = (|| -> Result<(), String> {
         for name in &changed {
             crate::game_file_access::ensure_idle()?;
-            fs::rename(cooked.join(name), stage.join(format!("{name}.original")))
-                .map_err(|e| format!("Cannot move {name}: {e}. Close the game/launcher and retry."))?;
+            if cooked.join(name).exists() {
+                fs::rename(cooked.join(name), stage.join(format!("{name}.original")))
+                    .map_err(|e| format!("Cannot move {name}: {e}. Close the game/launcher and retry."))?;
+            }
             fs::rename(stage.join(format!("{name}.download")), cooked.join(name))
                 .map_err(|e| format!("Cannot install {name}: {e}"))?;
             integrity::invalidate_file_hash(&cooked.join(name));
@@ -227,10 +270,12 @@ async fn sync_inner(app: Option<&tauri::AppHandle>, game: &Path, force: bool) ->
         save_journal(&stage, &journal)
     })();
     if let Err(error) = result {
+        crate::applog::event(&format!("prepatched: install failed, rolling back: {error}"));
         recover(&cooked, &stage, &version).map_err(|recovery| format!("{error}. Recovery failed: {recovery}"))?;
         return Err(format!("{error}. Installation rolled back."));
     }
     recover(&cooked, &stage, &version)?;
+    crate::applog::event(&format!("prepatched: installed {}", changed.join(", ")));
     if let Some(app) = app {
         let _ = app.emit("prepatched-progress", serde_json::json!({
             "file": "game files", "downloaded": 0, "total": 0,
@@ -294,3 +339,4 @@ mod tests {
         fs::remove_dir_all(root).unwrap();
     }
 }
+

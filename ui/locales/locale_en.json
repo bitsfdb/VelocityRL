@@ -57,10 +57,14 @@
     "any_rarity": "Any rarity",
     "ctrl_hint": "Click items to select. Spawn directly into inventory.",
     "select_page": "Select Page",
+    "select_category": "Select Category",
     "clear_selection": "Clear Selection",
     "no_items_found": "No items found matching your filters.",
     "rl_running_hint": "Rocket League is running — close it before swapping or restoring.",
-    "all_paints": "Paint: All Variants"
+    "all_paints": "Paint: All Variants",
+    "all_categories": "all categories",
+    "category_selected": "Selected {count} items from {category}.",
+    "category_empty": "No items in this category to select."
   },
   "restore": {
     "title": "Restore / Revert",
@@ -326,5 +330,11 @@
     "restore_success": "Restore completed",
     "preset_saved": "Preset saved",
     "preset_applied": "Preset applied"
+  },
+  "spawn_warning": {
+    "title": "Large spawn warning",
+    "message": "You have {current} items spawned. Spawning {count} more brings your total to {total}.\n\nOver {limit} total spawns is prone to crashes (the game or VelocityRL may freeze or close).\n\nIf it crashes, please don't make a bug report for it.",
+    "ok": "Spawn anyway",
+    "cancel": "Cancel"
   }
 }

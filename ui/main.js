@@ -784,6 +784,16 @@ async function init() {
                 label = `${file} updated`;
             }
 
+            // Status bar: show "Patching files..." while prepatched files are
+            // downloaded/installed, then return to the normal "bitsfdb".
+            if (stage === 'completed') {
+                updateStatus('bitsfdb', false);
+                showProgress(false);
+            } else {
+                updateStatus(stage === 'downloading' ? `Patching files... ${percent}%` : 'Patching files...', false);
+                showProgress(true, percent);
+            }
+
             // Update app-loading overlay
             const loadingText = document.querySelector('.app-loading-text');
             if (loadingText && label) loadingText.textContent = label;
@@ -1285,13 +1295,11 @@ async function loadData() {
                     document.getElementById('settings-modal').classList.add('active');
                     return;
                 }
-                document.getElementById('game-dir').value = installs[0].path;
+                // First run: never save a guess silently; ask in Settings.
+                document.getElementById('settings-modal').classList.add('active');
                 if (installs.length === 1) {
-                    await invoke('save_config', { config: { ...config, game_dir: installs[0].path } }).catch(() => {});
-                    showToast(`Rocket League detected: ${installs[0].label}`, 'success');
-                    refreshPaletteStatus();
+                    showInstallConfirm(installs[0], []);
                 } else {
-                    document.getElementById('settings-modal').classList.add('active');
                     showInstallChooser(installs);
                 }
             });
@@ -1347,6 +1355,13 @@ async function loadData() {
                     await updateGamePatchStatusUI();
                 } catch (err) {
                     showToast('API file check failed: ' + err, 'error', 9000);
+                } finally {
+                    // A failed download sends no "completed" event; never leave
+                    // the status stuck on "Patching files...".
+                    if (statusText && statusText.textContent.startsWith('Patching files')) {
+                        updateStatus('bitsfdb', false);
+                        showProgress(false);
+                    }
                 }
             }
 
@@ -2077,6 +2092,11 @@ async function refreshSwapHistory() {
 
 const selectedCatalogItems = new Map();
 let catalogCategory = 'All';
+
+// More than this many total spawns (items + titles already spawned, plus the
+// new batch) is prone to crashes.
+const MASS_SPAWN_WARN_THRESHOLD = 1250;
+
 let catalogTitleCategory = 'All';
 let catalogSearchQuery = '';
 let catalogRarity = 'All';
@@ -2436,7 +2456,7 @@ function renderCatalogGridPage() {
                 ${paintBadgeHtml}
             </div>
             <div class="catalog-card-info">
-                <div class="catalog-card-name" title="${escHtml(name)}">${escHtml(name)}</div>
+                <div class="catalog-card-name" title="${escHtml(formatTitleText(name))}">${formatTitleHtml(name)}</div>
                 <div class="catalog-card-meta">
                     <span class="catalog-rarity-dot" style="background:${rarityCol};"></span>
                     <span class="catalog-rarity-label">${escHtml(item.titleCategory || quality)}</span>
@@ -2556,6 +2576,7 @@ function initCatalogGrid() {
     const paintSelect = document.getElementById('catalog-paint-select');
     const spawnBtn = document.getElementById('catalog-spawn-btn');
     const selectPageBtn = document.getElementById('catalog-select-page-btn');
+    const selectCategoryBtn = document.getElementById('catalog-select-category-btn');
     const clearSelBtn = document.getElementById('catalog-clear-sel-btn');
 
     if (catSelect) {
@@ -2630,27 +2651,49 @@ function initCatalogGrid() {
         updateCatalogPaintPreview();
     }
 
+    const selectCatalogItem = (item) => {
+        if (!item) return;
+        const id = item.titleId ? `title_${item.titleId}` : (item.id !== undefined ? item.id : item.ID);
+        selectedCatalogItems.set(id, {
+            id,
+            product: item.product || item.Product || 'Item',
+            slot: item.slot || item.Slot || 'Body',
+            quality: item.quality || item.Quality || 'Common',
+            image_url: item.image_url || item.src || '',
+            paint_id: itemIsPaintable(item) ? catalogPaintId : 0,
+            item,
+        });
+    };
+
     if (selectPageBtn) {
         selectPageBtn.addEventListener('click', () => {
             const filtered = getFilteredCatalogItems();
             const startIdx = (currentCatalogPage - 1) * CATALOG_PAGE_SIZE;
             const endIdx = Math.min(startIdx + CATALOG_PAGE_SIZE, filtered.length);
-            const pageItems = filtered.slice(startIdx, endIdx);
-            pageItems.forEach(item => {
-                if (!item) return;
-                const id = item.titleId ? `title_${item.titleId}` : (item.id !== undefined ? item.id : item.ID);
-                selectedCatalogItems.set(id, {
-                    id,
-                    product: item.product || item.Product || 'Item',
-                    slot: item.slot || item.Slot || 'Body',
-                    quality: item.quality || item.Quality || 'Common',
-                    image_url: item.image_url || item.src || '',
-                    paint_id: itemIsPaintable(item) ? catalogPaintId : 0,
-                    item,
-                });
-            });
+            filtered.slice(startIdx, endIdx).forEach(selectCatalogItem);
             updateCatalogSelectionUi();
             renderCatalogGridPage();
+        });
+    }
+
+    // Select every item in the current category (with the rarity and search
+    // filters applied), across all pages.
+    if (selectCategoryBtn) {
+        selectCategoryBtn.addEventListener('click', () => {
+            const filtered = getFilteredCatalogItems();
+            if (!filtered.length) {
+                showToast(t('swapper.category_empty', 'No items in this category to select.'), 'warning');
+                return;
+            }
+            filtered.forEach(selectCatalogItem);
+            updateCatalogSelectionUi();
+            renderCatalogGridPage();
+            const label = catalogCategory && catalogCategory !== 'All'
+                ? catalogCategory
+                : t('swapper.all_categories', 'all categories');
+            showToast(t('swapper.category_selected', 'Selected {count} items from {category}.')
+                .replace('{count}', filtered.length.toLocaleString())
+                .replace('{category}', escHtml(label)), 'success');
         });
     }
 
@@ -2691,6 +2734,25 @@ function initCatalogGrid() {
             }
 
             const totalCount = regularItemsToSpawn.length + titleItemsToSpawn.length;
+            const current = await invoke('get_spawn_total').then(r => Number(r?.total) || 0).catch(() => 0);
+            const newTotal = current + totalCount;
+            if (newTotal > MASS_SPAWN_WARN_THRESHOLD) {
+                const fmt = (str) => str
+                    .replace('{count}', totalCount.toLocaleString())
+                    .replace('{current}', current.toLocaleString())
+                    .replace('{total}', newTotal.toLocaleString())
+                    .replace('{limit}', MASS_SPAWN_WARN_THRESHOLD.toLocaleString());
+                const proceed = await appDialog({
+                    title: t('spawn_warning.title', 'Large spawn warning'),
+                    message: fmt(t('spawn_warning.message',
+                        'You have {current} items spawned. Spawning {count} more brings your total to {total}.\n\n'
+                        + 'Over {limit} total spawns is prone to crashes (the game or VelocityRL may freeze or close).\n\n'
+                        + "If it crashes, please don't make a bug report for it.")),
+                    okLabel: t('spawn_warning.ok', 'Spawn anyway'),
+                    cancelLabel: t('spawn_warning.cancel', 'Cancel'),
+                });
+                if (!proceed) return;
+            }
             updateStatus(`Spawning ${totalCount} items / titles...`, false);
             showProgress(true, 30);
             spawnBtn.disabled = true;
@@ -3482,14 +3544,62 @@ async function handleAutoDetect() {
     if (installs.length === 0) {
         showToast('Could not auto-detect Rocket League. Please browse manually.', 'error');
     } else if (installs.length === 1) {
-        document.getElementById('game-dir').value = installs[0].path;
-        const existing = await invoke('get_config').catch(() => ({}));
-        await invoke('save_config', { config: { ...existing, game_dir: installs[0].path } }).catch(() => {});
-        showToast(`${installs[0].label} install detected and saved`, 'success');
-        refreshPaletteStatus();
+        showInstallConfirm(installs[0], []);
     } else {
         showInstallChooser(installs);
     }
+}
+
+function installBuildText(install) {
+    return install.version ? `Build ${install.version}` : 'Build unknown';
+}
+
+async function saveDetectedInstall(install) {
+    document.getElementById('game-dir').value = install.path;
+    const existing = await invoke('get_config').catch(() => ({}));
+    await invoke('save_config', { config: { ...existing, game_dir: install.path } }).catch(() => {});
+    const container = document.getElementById('install-chooser');
+    container.innerHTML = '';
+    container.style.display = 'none';
+    showToast(`${install.label} install saved`, 'success');
+    refreshPaletteStatus();
+}
+
+// Ask before saving a detected install: detection can pick an outdated copy
+// (e.g. an old Steam install next to the Epic one you actually play).
+function showInstallConfirm(install, others) {
+    const container = document.getElementById('install-chooser');
+    container.innerHTML = '';
+    const label = document.createElement('p');
+    label.style.cssText = 'font-size:13px;color:var(--text-secondary);margin-bottom:8px;';
+    label.textContent = `Found a ${install.label} install. Was this correct?`;
+    container.appendChild(label);
+
+    const info = document.createElement('div');
+    info.className = 'chooser-btn';
+    info.style.cursor = 'default';
+    info.innerHTML = `<strong>${escHtml(install.label)} · ${escHtml(installBuildText(install))}</strong><span>${escHtml(install.path)}</span>`;
+    container.appendChild(info);
+
+    const row = document.createElement('div');
+    row.style.cssText = 'display:flex;gap:8px;margin-top:8px;';
+    const yes = document.createElement('button');
+    yes.className = 'chooser-btn';
+    yes.textContent = 'Yes, use this';
+    yes.onclick = () => saveDetectedInstall(install);
+    const no = document.createElement('button');
+    no.className = 'chooser-btn';
+    no.textContent = others.length ? 'No, show other installs' : 'No, browse manually';
+    no.onclick = () => {
+        container.innerHTML = '';
+        container.style.display = 'none';
+        if (others.length) showInstallChooser(others);
+        else handleBrowse();
+    };
+    row.appendChild(yes);
+    row.appendChild(no);
+    container.appendChild(row);
+    container.style.display = 'block';
 }
 
 function showInstallChooser(installs) {
@@ -3502,18 +3612,19 @@ function showInstallChooser(installs) {
     installs.forEach(install => {
         const btn = document.createElement('button');
         btn.className = 'chooser-btn';
-        btn.innerHTML = `<strong>${escHtml(install.label)}</strong><span>${escHtml(install.path)}</span>`;
-        btn.onclick = async () => {
-            document.getElementById('game-dir').value = install.path;
-            const existing = await invoke('get_config').catch(() => ({}));
-            await invoke('save_config', { config: { ...existing, game_dir: install.path } }).catch(() => {});
-            container.innerHTML = '';
-            container.style.display = 'none';
-            showToast(`${install.label} selected and saved`, 'success');
-            refreshPaletteStatus();
-        };
+        btn.innerHTML = `<strong>${escHtml(install.label)} · ${escHtml(installBuildText(install))}</strong><span>${escHtml(install.path)}</span>`;
+        btn.onclick = () => saveDetectedInstall(install);
         container.appendChild(btn);
     });
+    const browse = document.createElement('button');
+    browse.className = 'chooser-btn';
+    browse.textContent = 'None of these, browse manually';
+    browse.onclick = () => {
+        container.innerHTML = '';
+        container.style.display = 'none';
+        handleBrowse();
+    };
+    container.appendChild(browse);
     container.style.display = 'block';
 }
 

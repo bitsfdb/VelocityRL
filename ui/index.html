@@ -59,10 +59,6 @@
                 <svg class="nav-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="20" height="14" rx="2" ry="2"></rect><line x1="8" y1="21" x2="16" y2="21"></line><line x1="12" y1="17" x2="12" y2="21"></line></svg>
                 <span>Tracker Overlay</span>
             </div>
-            <div class="nav-item" data-tab="network-tab">
-                <svg class="nav-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"></circle><line x1="2" y1="12" x2="22" y2="12"></line><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"></path></svg>
-                <span>Network Monitor</span>
-            </div>
         </nav>
 
         <div class="sidebar-footer">
@@ -263,6 +259,7 @@
                         <div class="catalog-selection-actions">
                             <span id="catalog-selection-count" class="catalog-selection-count">0 items selected</span>
                             <button type="button" id="catalog-select-page-btn" class="catalog-text-btn" data-i18n="swapper.select_page">Select Page</button>
+                            <button type="button" id="catalog-select-category-btn" class="catalog-text-btn" data-i18n="swapper.select_category" title="Select every item in this category (current rarity and search filters apply)">Select Category</button>
                             <button type="button" id="catalog-clear-sel-btn" class="catalog-text-btn" style="display:none;" data-i18n="swapper.clear_selection">Clear Selection</button>
                         </div>
                     </div>
@@ -1019,71 +1016,6 @@
                 </div>
             </div>
 
-            <div id="network-tab" class="tab-content">
-                <div class="net-header">
-                    <div>
-                        <h2 class="section-title">Network Monitor</h2>
-                        <p class="section-desc">Traffic routed through the local proxy and match relay.</p>
-                    </div>
-                    <div class="net-actions">
-                        <span id="net-status-pill" class="net-pill">
-                            <span class="net-pill-dot"></span>
-                            <span id="net-status-text">Proxy Ready</span>
-                        </span>
-                        <button type="button" id="net-dump-btn" class="net-btn">Dump</button>
-                        <button type="button" id="net-bunches-btn" class="net-btn">Capture Bunches</button>
-                        <button type="button" id="net-clear-btn" class="net-btn">Clear</button>
-                    </div>
-                </div>
-
-                <div class="net-summary">
-                    <div class="net-summary-item"><span class="net-summary-label">Broker</span> <strong id="net-stat-broker" class="net-summary-value">127.0.0.1:443</strong></div>
-                    <div class="net-summary-item"><span class="net-summary-label">Match Relay</span> <strong id="net-stat-udp" class="net-summary-value">Auto</strong></div>
-                    <div class="net-summary-item"><span class="net-summary-label">Entries</span> <strong id="net-stat-count" class="net-summary-value">0</strong></div>
-                    <div class="net-summary-item"><span class="net-summary-label">ProjectX</span> <strong id="net-stat-patch" class="net-summary-value">Checking</strong></div>
-                    <div class="net-summary-item"><span class="net-summary-label">TAGame</span> <strong id="net-stat-tagame" class="net-summary-value">Checking</strong></div>
-                </div>
-
-                <div class="net-toolbar">
-                    <input type="text" id="net-search-input" class="net-search" placeholder="Search traffic">
-                    <div class="net-filters">
-                        <button type="button" class="net-btn net-filter-btn active" data-filter="all">All</button>
-                        <button type="button" class="net-btn net-filter-btn" data-filter="UDP">UDP</button>
-                        <button type="button" class="net-btn net-filter-btn" data-filter="HTTP">HTTP</button>
-                        <button type="button" class="net-btn net-filter-btn" data-filter="WS">WebSocket</button>
-                        <button type="button" class="net-btn net-filter-btn" data-filter="intercepted">Modified</button>
-                    </div>
-                </div>
-
-                <div class="net-layout">
-                    <div class="table-wrap card spoof-card net-table-wrap">
-                        <table class="net-table">
-                            <thead>
-                                <tr>
-                                    <th style="width:78px;">Protocol</th>
-                                    <th style="width:70px;">Time</th>
-                                    <th>Endpoint</th>
-                                    <th>Description</th>
-                                    <th style="width:70px;">Status</th>
-                                </tr>
-                            </thead>
-                            <tbody id="net-events-tbody">
-                                <tr><td colspan="5" class="net-empty">No traffic captured yet.</td></tr>
-                            </tbody>
-                        </table>
-                    </div>
-
-                    <div class="detail-pane card spoof-card net-detail">
-                        <div class="net-detail-header">
-                            <div id="net-detail-title" class="net-detail-title">Select an entry</div>
-                            <div id="net-detail-proto" class="net-detail-meta">No selection</div>
-                        </div>
-                        <div id="net-detail-body" style="flex:1; overflow-y:auto;">
-                            <p class="net-muted" style="font-size:12px;">Select an entry to view its metadata and payload.</p>
-                        </div>
-                    </div>
-                </div>
-            </div>
         </main>
 
         <footer class="status-bar">
@@ -1128,6 +1060,7 @@
                         <div id="browse-dir" class="path-btn"><span data-i18n="settings.browse">Browse</span></div>
                     </div>
                 </div>
+                <div id="install-chooser" style="display:none;margin-top:10px;"></div>
             </div>
             <div class="settings-group" style="margin-top:14px;">
                 <label class="switch-row" for="launch-on-startup">
@@ -1390,10 +1323,10 @@
                 <div id="steam-info-close" class="close-modal-btn">×</div>
             </div>
             <div class="modal-body" style="padding: 14px 0; color: #cbd5e1; font-size: 13px; line-height: 1.6;">
-                <p style="margin-bottom: 12px;">Rocket League retrieves your profile picture from a linked PlayStation, Xbox, or Steam account.</p>
-                <p style="margin-bottom: 12px;">VelocityRL runs a tiny local relay on your own PC and hands the game your chosen picture instead. We never touch your account, password, or Epic Games login — nothing is stored online and nothing is sent to us.</p>
+                <p style="margin-bottom: 12px;">Rocket League gets profile pictures from linked PlayStation, Xbox, or Steam accounts.</p>
+                <p style="margin-bottom: 12px;">VelocityRL needs you to log in with Steam to load Steam avatars. Without logging in, about half of the avatars won't load.</p>
                 <div style="padding: 10px 12px; background: rgba(75, 153, 247, 0.1); border-left: 3px solid var(--accent, #4b99f7); border-radius: 6px; font-size: 12px; color: #93c5fd; margin-bottom: 12px;">
-                    <strong>100% Local & Safe:</strong> Nothing is stored online and nothing is sent to external servers. It only changes what your own game shows on your screen.
+                    <strong>Your account stays yours:</strong> VelocityRL cannot see your password or do anything with your account.
                 </div>
             </div>
             <div class="modal-actions" style="margin-top: 14px; display: flex; justify-content: flex-end;">

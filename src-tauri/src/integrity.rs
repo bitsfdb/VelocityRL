@@ -462,7 +462,9 @@ pub fn compute_file_sha256_cached(path: &Path) -> Option<String> {
 }
 
 pub fn resolve_rl_exe(game_dir: &Path) -> Option<PathBuf> {
-    if let Ok(cooked) = palette::resolve_cooked_dir(game_dir) {
+    // detect_install_cooked_dir also works when TAGame.upk is missing, so the
+    // build can still be read to restore it from the prepatched API.
+    if let Ok(cooked) = crate::detect_install_cooked_dir(game_dir) {
         if let Some(parent2) = cooked.parent().and_then(|p| p.parent()) {
             let candidate = parent2.join("Binaries").join("Win64").join("RocketLeague.exe");
             if candidate.is_file() {

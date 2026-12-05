@@ -23,7 +23,9 @@
   "subtabs": {
     "swaps": "Échanges",
     "restore": "Restaurer",
-    "presets": "Préréglages"
+    "presets": "Préréglages",
+    "spawner": "Générateur",
+    "swapper": "Échangeur"
   },
   "categories": {
     "all": "Tous les objets",
@@ -38,7 +40,8 @@
     "trails": "Traînées",
     "borders": "Bordures d'avatar",
     "paint_finishes": "Finitions de peinture",
-    "engine_audio": "Bruits de moteur"
+    "engine_audio": "Bruits de moteur",
+    "titles": "Titres"
   },
   "swapper": {
     "owned_item": "Objet possédé",
@@ -50,7 +53,18 @@
     "coming_soon": "Bientôt disponible",
     "paint_hint": "Sélectionnez une couleur de peinture à appliquer à l'élément cible.",
     "swap_btn": "Échanger les objets",
-    "rl_running_hint": "Rocket League est en cours d'exécution — fermez-le avant d'effectuer un échange ou une restauration."
+    "rl_running_hint": "Rocket League est en cours d'exécution — fermez-le avant d'effectuer un échange ou une restauration.",
+    "spawn_selected": "Générer la sélection",
+    "any_rarity": "Toutes raretés",
+    "ctrl_hint": "Cliquez sur les objets pour les sélectionner. Ils sont ajoutés directement à l'inventaire.",
+    "select_page": "Sélectionner la page",
+    "select_category": "Sélectionner la catégorie",
+    "clear_selection": "Effacer la sélection",
+    "no_items_found": "Aucun objet ne correspond à vos filtres.",
+    "all_paints": "Peinture : toutes les variantes",
+    "all_categories": "toutes les catégories",
+    "category_selected": "{count} objets sélectionnés dans {category}.",
+    "category_empty": "Aucun objet à sélectionner dans cette catégorie."
   },
   "restore": {
     "title": "Restaurer / Rétablir",
@@ -316,5 +330,11 @@
     "restore_success": "Restauration terminée",
     "preset_saved": "Préréglage enregistré",
     "preset_applied": "Préréglage appliqué"
+  },
+  "spawn_warning": {
+    "title": "Avertissement : génération massive",
+    "message": "Vous avez {current} objets générés. En générer {count} de plus porte votre total à {total}.\n\nAu-delà de {limit} objets générés au total, des plantages sont fréquents (le jeu ou VelocityRL peut se figer ou se fermer).\n\nEn cas de plantage, merci de ne pas faire de rapport de bug pour cela.",
+    "ok": "Générer quand même",
+    "cancel": "Annuler"
   }
 }

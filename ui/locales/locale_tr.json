@@ -23,7 +23,9 @@
   "subtabs": {
     "swaps": "Değişimler",
     "restore": "Geri Yükle",
-    "presets": "Ön Ayarlar"
+    "presets": "Ön Ayarlar",
+    "spawner": "Oluşturucu",
+    "swapper": "Değiştirici"
   },
   "categories": {
     "all": "Tüm Öğeler",
@@ -38,7 +40,8 @@
     "trails": "İzler",
     "borders": "Avatar Kenarlıkları",
     "paint_finishes": "Boya Kaplamaları",
-    "engine_audio": "Motor Sesi"
+    "engine_audio": "Motor Sesi",
+    "titles": "Unvanlar"
   },
   "swapper": {
     "owned_item": "Sahip Olunan Öğe",
@@ -50,7 +53,18 @@
     "coming_soon": "Yakında",
     "paint_hint": "Kullanılamıyor — boya değişimleri öğelerin oyunda görünmez olmasına neden olur. Sonraki güncellemede gelecek.",
     "swap_btn": "Öğeleri Değiştir",
-    "rl_running_hint": "Rocket League çalışıyor — değiştirmeden veya geri yüklemeden önce oyunu kapatın."
+    "rl_running_hint": "Rocket League çalışıyor — değiştirmeden veya geri yüklemeden önce oyunu kapatın.",
+    "spawn_selected": "Seçilenleri Oluştur",
+    "any_rarity": "Tüm nadirlikler",
+    "ctrl_hint": "Seçmek için eşyalara tıkla. Doğrudan envantere eklenir.",
+    "select_page": "Sayfayı Seç",
+    "select_category": "Kategoriyi Seç",
+    "clear_selection": "Seçimi Temizle",
+    "no_items_found": "Filtrelerinle eşleşen eşya bulunamadı.",
+    "all_paints": "Boya: Tüm Varyantlar",
+    "all_categories": "tüm kategoriler",
+    "category_selected": "{category} kategorisinden {count} eşya seçildi.",
+    "category_empty": "Bu kategoride seçilecek eşya yok."
   },
   "restore": {
     "title": "Geri Yükle / Eskiye Döndür",
@@ -317,5 +331,11 @@
     "restore_success": "Geri yükleme tamamlandı",
     "preset_saved": "Ön ayar kaydedildi",
     "preset_applied": "Ön ayar uygulandı"
+  },
+  "spawn_warning": {
+    "title": "Büyük oluşturma uyarısı",
+    "message": "Şu anda {current} oluşturulmuş eşyan var. {count} tane daha oluşturmak toplamını {total} yapar.\n\nToplamda {limit} üzeri oluşturma çökmelere yatkındır (oyun veya VelocityRL donabilir ya da kapanabilir).\n\nÇökerse lütfen bunun için hata raporu oluşturma.",
+    "ok": "Yine de oluştur",
+    "cancel": "İptal"
   }
 }

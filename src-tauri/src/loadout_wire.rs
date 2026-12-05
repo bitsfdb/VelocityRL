@@ -281,6 +281,33 @@ pub fn key_to_digits(key: &str) -> Option<String> {
     Some(encode_digits(&records))
 }
 
+/// Parse the `D...` decimal format recorded by the game (inverse of
+/// `encode_digits`). Each record is 13 digits: team, index+100,
+/// product+100000, paint+100. Returns None on any malformed record.
+pub fn decode_digits(wire: &str) -> Option<Vec<WireRecord>> {
+    let body = wire.strip_prefix('D')?;
+    if body.len() % 13 != 0 || !body.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let mut records = Vec::with_capacity(body.len() / 13);
+    for rec in body.as_bytes().chunks(13) {
+        let rec = std::str::from_utf8(rec).ok()?;
+        let team: u32 = rec[0..1].parse().ok()?;
+        let index = rec[1..4].parse::<u32>().ok()?.checked_sub(100)?;
+        let product = rec[4..10].parse::<u32>().ok()?.checked_sub(100_000)?;
+        let paint = rec[10..13].parse::<u32>().ok()?.checked_sub(100)?;
+        if team > 1 || index > 99 || product == 0 || paint > 29 {
+            return None;
+        }
+        let mut attributes = Vec::new();
+        if paint > 0 {
+            attributes.push(("Painted".to_string(), paint.to_string()));
+        }
+        records.push(WireRecord { team, index, product, attributes });
+    }
+    Some(records)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -311,6 +338,23 @@ mod tests {
         assert_eq!(rec[3].product, 3763);
         assert_eq!(rec[3].paint(), 1);
         assert!(encode_digits(&rec).starts_with("D01001042841290101109"));
+    }
+
+    #[test]
+    fn digits_roundtrip_and_rejects_garbage() {
+        // team0 slot0 4284 paint29 | team1 slot0 21661 paint11 | team0 slot21 3036 (title)
+        let wire = concat!("D", "0100104284129", "1100121661111", "0121103036100");
+        let rec = decode_digits(wire).unwrap();
+        assert_eq!(rec.len(), 3);
+        assert_eq!((rec[0].team, rec[0].index, rec[0].product, rec[0].paint()), (0, 0, 4284, 29));
+        assert_eq!((rec[1].team, rec[1].index, rec[1].product, rec[1].paint()), (1, 0, 21661, 11));
+        assert_eq!((rec[2].index, rec[2].product), (21, 3036));
+        assert_eq!(encode_digits(&rec), wire);
+        assert!(decode_digits("D").unwrap().is_empty());
+        assert!(decode_digits("D01001042841").is_none()); // truncated
+        assert!(decode_digits("D2100104284129").is_none()); // team 2
+        assert!(decode_digits("D0100100000129").is_none()); // product 0
+        assert!(decode_digits("X0100104284129").is_none());
     }
 
     #[test]

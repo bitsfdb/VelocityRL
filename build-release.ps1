@@ -80,6 +80,18 @@ Write-Host "    Build Secret derived successfully."
 if (Test-Path ".\.signing\build-release.ps1") {
     & .\.signing\build-release.ps1
 } else {
-    Write-Host "==> Running npm run tauri build..."
-    npm run tauri build
+    Write-Host "==> Running npm run tauri build -- --no-sign..."
+    npm run tauri build -- --no-sign
+    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+    $tauriKey = Join-Path $PSScriptRoot "tauri.key"
+    if (Test-Path $tauriKey) {
+        Write-Host "==> Signing release bundles with tauri.key..."
+        $bundles = Get-ChildItem -Path (Join-Path $PSScriptRoot "src-tauri\target\release\bundle") -Recurse -File |
+            Where-Object { ($_.Extension -eq ".exe" -or $_.Extension -eq ".msi") -and $_.Name -like "*$version*" }
+        foreach ($b in $bundles) {
+            Write-Host "    Signing $($b.Name)..."
+            npm run tauri -- signer sign -f $tauriKey '--password=' $b.FullName
+        }
+    }
 }

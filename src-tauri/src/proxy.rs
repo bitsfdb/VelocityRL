@@ -390,6 +390,18 @@ fn build_intercept_http_client() -> reqwest::Client {
 
 static LEARNED_PLAYER_ID: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
 static LEARNED_REAL_NAME: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+/// Loadout wire the game recorded on its last freeplay/match join (verified).
+static RECORDED_LOADOUT: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+/// Title the game recorded with that loadout.
+static RECORDED_TITLE: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+
+/// Value of `name` in a raw `a=1&b=2` query string, percent-decoded.
+fn query_param(query: &str, name: &str) -> Option<String> {
+    query.split('&').find_map(|part| {
+        let (k, v) = part.split_once('=')?;
+        k.eq_ignore_ascii_case(name).then(|| crate::loadout_wire::percent_decode(v))
+    })
+}
 
 pub fn get_learned_player_id() -> Option<String> {
     let mut lock = LEARNED_PLAYER_ID.lock().unwrap();
@@ -2846,17 +2858,22 @@ async fn handle_broker_request(
             Some(c) => Some(c),
             None => get_spoof_config().await,
         };
-        let name = spoof_cfg
-            .as_ref()
-            .and_then(|c| c.name_spoof.as_ref())
-            .filter(|ns| ns.enabled && !ns.display_name.trim().is_empty())
-            .map(|ns| ns.display_name.trim().to_string())
-            .or_else(|| {
-                spoof_cfg.as_ref()
-                    .filter(|c| !c.custom_name.trim().is_empty())
-                    .map(|c| c.custom_name.trim().to_string())
-            })
-            .unwrap_or_default();
+        let name_spoof = spoof_cfg.as_ref().and_then(|c| c.name_spoof.as_ref());
+        // Spoofing switched off: answer with the real name so the hook restores it.
+        let name = if name_spoof.is_some_and(|ns| !ns.enabled) {
+            get_learned_real_name()
+        } else {
+            name_spoof
+                .map(|ns| ns.display_name.trim().to_string())
+                .filter(|n| !n.is_empty())
+                .or_else(|| {
+                    spoof_cfg.as_ref()
+                        .map(|c| c.custom_name.trim().to_string())
+                        .filter(|n| !n.is_empty())
+                })
+                .or_else(get_learned_real_name)
+        }
+        .unwrap_or_default();
         crate::applog::event(&format!("broker: {path_str} queried -> responding '{name}' for GFxData_LocalPlayer_TA::ChangeName hook"));
         return Ok(Response::builder()
             .status(StatusCode::OK)
@@ -3108,7 +3125,34 @@ async fn handle_broker_request(
             .unwrap());
     }
 
-    // B1 preset key -> decimal loadout records for the in-game listener.
+    // Equipped title recorded by the game with the loadout. A configured
+    // custom title wins; otherwise the recorded one is echoed back.
+    if path_str == "/rlim/lt" || path_str.starts_with("/rlim/lt?") {
+        let query = req.uri().query().unwrap_or_default().to_string();
+        if let Some(rec) = query_param(&query, "rec") {
+            let rec = rec.trim().to_string();
+            let stored = if rec.is_empty() || rec.eq_ignore_ascii_case("None") { None } else { Some(rec) };
+            crate::applog::event(&format!("broker: recorded title {:?}", stored));
+            *RECORDED_TITLE.lock().unwrap() = stored;
+        }
+        let (configured, _) = configured_title();
+        let title = if !configured.is_empty() {
+            configured
+        } else {
+            RECORDED_TITLE.lock().unwrap().clone().unwrap_or_default()
+        };
+        return Ok(Response::builder()
+            .status(StatusCode::OK)
+            .header("Content-Type", "text/plain; charset=utf-8")
+            .header("Content-Length", title.len().to_string())
+            .header("Cache-Control", "no-store")
+            .header("Connection", "close")
+            .body(full_body(title.into_bytes()))
+            .unwrap());
+    }
+
+    // Recorded loadout (D wire) for the in-game listener, or another
+    // player's B1 preset key converted to decimal records.
     if path_str == "/rlim/lo" || path_str.starts_with("/rlim/lo?") {
         let query = req.uri().query().unwrap_or_default().to_string();
         let body_bytes = match req.body_mut().collect().await {
@@ -3116,48 +3160,41 @@ async fn handle_broker_request(
             Err(_) => Vec::new(),
         };
         let body_text = String::from_utf8_lossy(&body_bytes).into_owned();
-        let key = crate::loadout_wire::find_key(&query, &body_text);
 
-        let digits = key
-            .as_deref()
-            .and_then(crate::loadout_wire::key_to_digits)
-            .unwrap_or_else(|| {
-                let mut slots: Vec<(u32, Vec<(String, String)>)> =
-                    vec![(0, Vec::new()); crate::presets::COSMETIC_SLOTS_COUNT + 7];
-
-                for rule in load_active_swap_rules(None) {
-                    let idx = crate::presets::upk_slot_index_from_str(&rule.slot) as usize;
-                    if idx < slots.len() && rule.wanted_id > 0 {
-                        let mut attrs = Vec::new();
-                        if rule.paint_id > 0 {
-                            attrs.push(("Painted".to_string(), rule.paint_id.to_string()));
-                        }
-                        slots[idx] = (rule.wanted_id as u32, attrs);
-                    }
+        let digits = if let Some(rec) = query_param(&query, "rec") {
+            // The game recorded its live loadout as it joined freeplay/a match.
+            // Verify it decodes and re-encodes to the exact same wire, then
+            // serve it back unchanged.
+            match crate::loadout_wire::decode_digits(&rec) {
+                Some(records) if crate::loadout_wire::encode_digits(&records) == rec => {
+                    let wire = rec.clone();
+                    crate::applog::event(&format!(
+                        "broker: recorded loadout verified ({} records)",
+                        records.len()
+                    ));
+                    *RECORDED_LOADOUT.lock().unwrap() = Some(wire.clone());
+                    wire
                 }
-                let mut spawned = load_active_spawned_items(None);
-                for (product, paint) in spawned.drain(..) {
-                    if product <= 0 || slots.iter().any(|(p, _)| *p == product as u32) {
-                        continue;
-                    }
-                    if let Some(slot) = slots.iter_mut().find(|(p, _)| *p == 0) {
-                        let mut attrs = Vec::new();
-                        if paint > 0 {
-                            attrs.push(("Painted".to_string(), paint.to_string()));
-                        }
-                        *slot = (product as u32, attrs);
-                    }
+                _ => {
+                    crate::applog::event(&format!(
+                        "broker: rejected recorded loadout, failed to decode/verify: {}",
+                        &rec[..rec.len().min(96)]
+                    ));
+                    return Ok(Response::builder()
+                        .status(StatusCode::BAD_REQUEST)
+                        .header("Content-Type", "text/plain")
+                        .header("Cache-Control", "no-store")
+                        .body(full_body(b"bad loadout wire".to_vec()))
+                        .unwrap());
                 }
-
-                let title = equipped_title_id();
-                if !title.is_empty() && !slots.is_empty() {
-                    slots[0].1.push(("TitleId".to_string(), title));
-                }
-
-                let encoded = crate::loadout_wire::encode_loadout(&slots, 1);
-                crate::applog::event(&format!("broker: {path_str} rebuilt loadout key {encoded}"));
-                crate::loadout_wire::key_to_digits(&encoded).unwrap_or_else(|| "D".to_string())
-            });
+            }
+        } else if let Some(key) = crate::loadout_wire::find_key(&query, &body_text) {
+            // Another player's B1 key.
+            crate::loadout_wire::key_to_digits(&key).unwrap_or_default()
+        } else {
+            // No recording yet: empty body, the game keeps what it has.
+            RECORDED_LOADOUT.lock().unwrap().clone().unwrap_or_default()
+        };
 
         crate::applog::event(&format!(
             "broker: {path_str} -> {}... ({} bytes)",
@@ -6598,6 +6635,8 @@ pub fn patch_products_config(body: &[u8]) -> (Vec<u8>, bool) {
         ("SaveGameManager_TA", "bEnableSaving", "True"),
         ("SaveGameManager_TA", "bDisableSaveOSS", "False"),
         ("UIConfig_TA", "bCrateRouletteEnabled", "False"),
+        // Psyonix turned the in-game friends list off server-side; force it on.
+        ("UIConfig_TA", "bPsyNetFriendListEnabled", "True"),
         ("GameplaySettingsSave_TA", "bQuickDropOpening", "True"),
         ("GFxData_Playlist_TA", "MaximumRankDisparity", "100"),
         ("GFxData_Playlist_TA", "bUndersizedPartyWithRankDisparity", "False"),
@@ -6711,6 +6750,10 @@ pub fn patch_products_config(body: &[u8]) -> (Vec<u8>, bool) {
             obj_changed = true;
         }
 
+        if force_json_value_true(&mut obj_str, "bPsyNetFriendListEnabled") {
+            obj_changed = true;
+        }
+
         if obj_changed {
             let mut next = Vec::with_capacity(out.len() + 64);
             next.extend_from_slice(&out[..start]);
@@ -6722,6 +6765,65 @@ pub fn patch_products_config(body: &[u8]) -> (Vec<u8>, bool) {
     }
 
     (out, any_changed)
+}
+
+/// Set `"key": <value>` in a JSON object's text to true. Replaces exactly the
+/// value after the key's colon, keeping its style: the config uses both
+/// `false` and the string `"false"`. Inserts the key if it is missing.
+/// Returns whether anything changed.
+fn force_json_value_true(obj: &mut String, key: &str) -> bool {
+    let needle = format!("\"{key}\"");
+    let Some(pos) = obj.find(&needle) else {
+        return match obj.rfind('}') {
+            Some(last_brace) => {
+                obj.insert_str(last_brace, &format!(",\"{key}\":true"));
+                true
+            }
+            None => false,
+        };
+    };
+    let after_key = pos + needle.len();
+    let Some(colon) = obj[after_key..].find(':') else { return false };
+    let mut vstart = after_key + colon + 1;
+    vstart += obj[vstart..].len() - obj[vstart..].trim_start().len();
+    let rest = &obj[vstart..];
+    let (vend, replacement) = if rest.starts_with('"') {
+        match rest[1..].find('"') {
+            Some(q) => (vstart + q + 2, "\"true\""),
+            None => return false,
+        }
+    } else {
+        let len = rest
+            .find(|c: char| c == ',' || c == '}' || c.is_whitespace())
+            .unwrap_or(rest.len());
+        (vstart + len, "true")
+    };
+    if obj[vstart..vend].eq_ignore_ascii_case(replacement) {
+        return false;
+    }
+    obj.replace_range(vstart..vend, replacement);
+    true
+}
+
+#[cfg(test)]
+mod force_json_value_true_tests {
+    use super::force_json_value_true;
+
+    #[test]
+    fn handles_string_bool_and_missing() {
+        let mut s = r#"{"a":1,"bPsyNetFriendListEnabled":"false","b":true}"#.to_string();
+        assert!(force_json_value_true(&mut s, "bPsyNetFriendListEnabled"));
+        assert_eq!(s, r#"{"a":1,"bPsyNetFriendListEnabled":"true","b":true}"#);
+        assert!(!force_json_value_true(&mut s, "bPsyNetFriendListEnabled"));
+
+        let mut s = r#"{"bPsyNetFriendListEnabled": false, "x":"false"}"#.to_string();
+        assert!(force_json_value_true(&mut s, "bPsyNetFriendListEnabled"));
+        assert_eq!(s, r#"{"bPsyNetFriendListEnabled": true, "x":"false"}"#);
+
+        let mut s = r#"{"a":1}"#.to_string();
+        assert!(force_json_value_true(&mut s, "bPsyNetFriendListEnabled"));
+        assert_eq!(s, r#"{"a":1,"bPsyNetFriendListEnabled":true}"#);
+    }
 }
 
 fn patch_palette(body: &[u8]) -> (Vec<u8>, bool) {
@@ -7708,6 +7810,15 @@ pub fn clear_all_swap_files() {
         }
     }
     notify_inventory_updated();
+}
+
+/// Number of distinct (product, paint) items currently spawned.
+pub fn dynamic_spawned_count() -> usize {
+    ensure_spawned_items_loaded();
+    DYNAMIC_SPAWNED_ITEMS
+        .read()
+        .map(|g| g.iter().filter(|&&(pid, _)| pid > 0).collect::<std::collections::HashSet<_>>().len())
+        .unwrap_or(0)
 }
 
 pub fn clear_dynamic_spawned_items() {
@@ -10177,3 +10288,4 @@ mod tests {
 #[cfg(test)]
 #[path = "runtime_regression_tests.rs"]
 mod runtime_regression_tests;
+

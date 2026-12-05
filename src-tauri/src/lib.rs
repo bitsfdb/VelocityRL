@@ -1970,6 +1970,19 @@ async fn clear_spawned_items(app: tauri::AppHandle) -> Result<(), String> {
     Ok(())
 }
 
+/// Current total spawns: spawned items (distinct product + paint) and titles.
+/// The UI warns when a spawn would take this over 1250.
+#[tauri::command]
+async fn get_spawn_total() -> Result<serde_json::Value, String> {
+    tauri::async_runtime::spawn_blocking(|| {
+        let items = crate::proxy::dynamic_spawned_count();
+        let titles = crate::psynet::load_spawned_titles().len();
+        serde_json::json!({ "items": items, "titles": titles, "total": items + titles })
+    })
+    .await
+    .map_err(|e| format!("Spawn count failed: {e}"))
+}
+
 #[tauri::command]
 async fn spawn_titles(title_ids: Vec<String>) -> Result<usize, String> {
     let ids = crate::psynet::clean_title_ids(&title_ids);
@@ -3130,6 +3143,23 @@ async fn export_diagnostics(app: tauri::AppHandle) -> Result<String, String> {
         }
     }
 
+    // Network capture (monitor events, UDP datagrams, pcap), same as the
+    // Network Monitor dump, so it is collected even when the tab is hidden.
+    match network_dump::capture_files() {
+        Ok(files) => {
+            for (name, bytes) in files {
+                if zip.start_file(format!("network/{name}"), opts).is_ok() {
+                    let _ = zip.write_all(&bytes);
+                }
+            }
+        }
+        Err(e) => {
+            if zip.start_file("network/ERROR.txt", opts).is_ok() {
+                let _ = zip.write_all(e.as_bytes());
+            }
+        }
+    }
+
     if let Ok(cfg) = psynet::get_psynet_config_json().await {
         if zip.start_file("psynet_config.json", opts).is_ok() {
             let _ = zip.write_all(cfg.as_bytes());
@@ -3202,6 +3232,30 @@ async fn report_diagnostic(payload: serde_json::Value) -> Result<(), String> {
 struct DetectedInstall {
     label: String,
     path: String,
+    /// Game build (e.g. 261031.63733.533021), empty if unknown. Lets the UI
+    /// tell an outdated install apart from the current one.
+    version: String,
+}
+
+/// Like `resolve_cooked_dir`, but also recognises an install whose TAGame.upk
+/// is missing (e.g. mid-repair, before the prepatched files are downloaded),
+/// as long as its CookedPCConsole still holds the engine packages.
+pub(crate) fn detect_install_cooked_dir(p: &Path) -> Result<PathBuf, String> {
+    if let Ok(cooked) = upk::palette::resolve_cooked_dir(p) {
+        return Ok(cooked);
+    }
+    let base = if p.is_file() { p.parent().unwrap_or(p) } else { p };
+    let mut dir = Some(base);
+    for _ in 0..5 {
+        let Some(d) = dir else { break };
+        for cand in [d.to_path_buf(), d.join("CookedPCConsole"), d.join("TAGame").join("CookedPCConsole")] {
+            if cand.join("Engine.upk").is_file() || cand.join("Core.upk").is_file() {
+                return Ok(cand);
+            }
+        }
+        dir = d.parent();
+    }
+    Err(format!("no Rocket League install at {}", p.display()))
 }
 
 #[tauri::command]
@@ -3210,7 +3264,8 @@ async fn detect_game_dir() -> Result<Vec<DetectedInstall>, String> {
 
     let add_unique = |list: &mut Vec<DetectedInstall>, label: &str, path: String| {
         if !list.iter().any(|e| e.path.eq_ignore_ascii_case(&path)) {
-            list.push(DetectedInstall { label: label.to_string(), path });
+            let version = integrity::detect_local_game_version(Path::new(&path)).unwrap_or_default();
+            list.push(DetectedInstall { label: label.to_string(), path, version });
         }
     };
 
@@ -3222,7 +3277,7 @@ async fn detect_game_dir() -> Result<Vec<DetectedInstall>, String> {
         // 1. Check running Rocket League process first
         if let Some((_, pid)) = crate::psynet::rocket_league_process() {
             if let Some(exe_path) = crate::winprobe::process_path(pid) {
-                if let Ok(cooked) = upk::palette::resolve_cooked_dir(&exe_path) {
+                if let Ok(cooked) = detect_install_cooked_dir(&exe_path) {
                     add_unique(&mut results, "Running Rocket League", cooked.to_string_lossy().into_owned());
                 }
             }
@@ -3262,7 +3317,7 @@ async fn detect_game_dir() -> Result<Vec<DetectedInstall>, String> {
             for lib in library_paths {
                 for folder in &["rocketleague", "Rocket League"] {
                     let candidate = lib.join("common").join(folder);
-                    if let Ok(cooked) = upk::palette::resolve_cooked_dir(&candidate) {
+                    if let Ok(cooked) = detect_install_cooked_dir(&candidate) {
                         add_unique(&mut results, "Steam", cooked.to_string_lossy().into_owned());
                     }
                 }
@@ -3286,7 +3341,7 @@ async fn detect_game_dir() -> Result<Vec<DetectedInstall>, String> {
                             if is_match {
                                 if let Ok(loc) = sub.get_value::<String, _>("InstallLocation") {
                                     if !loc.is_empty() {
-                                        if let Ok(cooked) = upk::palette::resolve_cooked_dir(Path::new(&loc)) {
+                                        if let Ok(cooked) = detect_install_cooked_dir(Path::new(&loc)) {
                                             let label = if subkey_name.contains("252950") || loc.to_lowercase().contains("steam") {
                                                 "Steam"
                                             } else {
@@ -3340,7 +3395,7 @@ async fn detect_game_dir() -> Result<Vec<DetectedInstall>, String> {
                                         .map_or(false, |s| s.to_lowercase().contains("rocket league"));
                                 if is_rl {
                                     if let Some(loc) = json.get("InstallLocation").and_then(|v| v.as_str()) {
-                                        if let Ok(cooked) = upk::palette::resolve_cooked_dir(Path::new(loc)) {
+                                        if let Ok(cooked) = detect_install_cooked_dir(Path::new(loc)) {
                                             add_unique(&mut results, "Epic Games", cooked.to_string_lossy().into_owned());
                                         }
                                     }
@@ -3358,7 +3413,7 @@ async fn detect_game_dir() -> Result<Vec<DetectedInstall>, String> {
         // 1. Check currently running Rocket League process via /proc
         if let Some((pid, _)) = crate::winprobe::find_process_any(&["rocketleague.exe", "rocketleague"]) {
             if let Some(exe_path) = crate::winprobe::process_path(pid) {
-                if let Ok(cooked) = upk::palette::resolve_cooked_dir(&exe_path) {
+                if let Ok(cooked) = detect_install_cooked_dir(&exe_path) {
                     add_unique(&mut results, "Running Rocket League", cooked.to_string_lossy().into_owned());
                 }
             }
@@ -3504,6 +3559,14 @@ async fn detect_game_dir() -> Result<Vec<DetectedInstall>, String> {
             }
         }
     }
+
+    // A running game stays first; otherwise newest build first, so an old
+    // leftover install (e.g. a stale Steam copy) never outranks the current one.
+    // Versions are fixed-width digits, so string order is build order.
+    results.sort_by(|a, b| {
+        let running = |i: &DetectedInstall| i.label.starts_with("Running");
+        running(b).cmp(&running(a)).then_with(|| b.version.cmp(&a.version))
+    });
 
     Ok(results)
 }
@@ -4280,6 +4343,7 @@ pub fn run() {
             get_network_event,
             clear_network_events,
             dump_network_capture,
+            get_spawn_total,
             capture_bunches,
             get_network_status,
         ])

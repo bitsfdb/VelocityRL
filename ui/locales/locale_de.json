@@ -23,7 +23,9 @@
   "subtabs": {
     "swaps": "Swaps",
     "restore": "Wiederherstellen",
-    "presets": "Voreinstellungen"
+    "presets": "Voreinstellungen",
+    "spawner": "Spawner",
+    "swapper": "Swapper"
   },
   "categories": {
     "all": "Alle Gegenstände",
@@ -38,7 +40,8 @@
     "trails": "Spuren",
     "borders": "Avatar-Rahmen",
     "paint_finishes": "Lackierungen",
-    "engine_audio": "Motorsound"
+    "engine_audio": "Motorsound",
+    "titles": "Titel"
   },
   "swapper": {
     "owned_item": "Eigener Gegenstand",
@@ -50,7 +53,18 @@
     "coming_soon": "Demnächst verfügbar",
     "paint_hint": "Nicht verfügbar — Farb-Swaps führen im Spiel zur Unsichtbarkeit. Folgt in einem späteren Update.",
     "swap_btn": "Gegenstände tauschen",
-    "rl_running_hint": "Rocket League läuft — bitte vor dem Tauschen oder Wiederherstellen schließen."
+    "rl_running_hint": "Rocket League läuft — bitte vor dem Tauschen oder Wiederherstellen schließen.",
+    "spawn_selected": "Auswahl spawnen",
+    "any_rarity": "Jede Seltenheit",
+    "ctrl_hint": "Klicke auf Gegenstände, um sie auszuwählen. Direkt ins Inventar spawnen.",
+    "select_page": "Seite auswählen",
+    "select_category": "Kategorie auswählen",
+    "clear_selection": "Auswahl aufheben",
+    "no_items_found": "Keine Gegenstände passen zu deinen Filtern.",
+    "all_paints": "Lackierung: Alle Varianten",
+    "all_categories": "allen Kategorien",
+    "category_selected": "{count} Gegenstände aus {category} ausgewählt.",
+    "category_empty": "In dieser Kategorie gibt es keine Gegenstände zum Auswählen."
   },
   "restore": {
     "title": "Wiederherstellen / Zurücksetzen",
@@ -149,7 +163,19 @@
     "why_steam_auth_title": "Warum mit Steam anmelden?",
     "why_steam_auth_simple": "Steam begrenzt, wie oft Profilbilder ohne Anmeldung abgerufen werden können. Durch die Anmeldung lädt Rocket League dein echtes Steam-Bild jederzeit ohne Verzögerung. VelocityRL kann über diese Anmeldemethode weder auf deine Spiele zugreifen, noch dein Passwort ändern oder irgendetwas mit deinem Konto tun.",
     "boost_hud_restore_orig": "Original wiederherstellen",
-    "boost_hud_test": "Boost testen"
+    "boost_hud_test": "Boost testen",
+    "avatar_title": "Eigene Profilbilder (PFP)",
+    "avatar_desc": "Setze dein eigenes Profilbild für deinen lokalen Spieler in Anzeigetafeln, Hauptmenüs, Siegerbildschirmen und Party-Lobbys, mit Unterstützung für Steam-Profilbilder.",
+    "avatar_enable_title": "Eigene Profilbilder",
+    "avatar_enable_desc": "Setzt dein eigenes lokales Profilbild in allen Menüs und Anzeigetafeln, mit Unterstützung für Steam-Profilbilder",
+    "avatar_asset_path": "Asset-Pfad des Profilbilds",
+    "avatar_asset_placeholder": "MyAvatar.AvatarTex (oder Textur aus einer CookedPCConsole-UPK)",
+    "avatar_asset_hint": "Pfad in CookedPCConsole-UPK-Dateien oder einem eigenen Profilbild-Paket.",
+    "avatar_image_file": "Eigenes Bild / PNG (optional)",
+    "avatar_preview": "Profilbild-Vorschau",
+    "avatar_status_ready": "Bereit, das Profilbild anzuwenden",
+    "apply_avatar": "Eigenes PFP anwenden",
+    "restore_avatar": "Standard wiederherstellen"
   },
   "ranks": {
     "title": "Fake Ranks",
@@ -304,5 +330,11 @@
     "restore_success": "Wiederherstellung abgeschlossen",
     "preset_saved": "Preset gespeichert",
     "preset_applied": "Preset angewendet"
+  },
+  "spawn_warning": {
+    "title": "Warnung: Großer Spawn",
+    "message": "Du hast {current} Gegenstände gespawnt. Wenn du {count} weitere spawnst, sind es insgesamt {total}.\n\nÜber {limit} Spawns insgesamt führen leicht zu Abstürzen (das Spiel oder VelocityRL kann einfrieren oder sich schließen).\n\nFalls es abstürzt, erstelle bitte keinen Fehlerbericht dafür.",
+    "ok": "Trotzdem spawnen",
+    "cancel": "Abbrechen"
   }
 }

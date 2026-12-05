@@ -35,12 +35,19 @@ pub fn dump_network_capture(app: &tauri::AppHandle) -> Result<String, String> {
         .map_err(|e| format!("Could not resolve an output directory: {e}"))?;
     let out_dir = base_dir.join(format!("velocityrl-network-{stamp}"));
     fs::create_dir_all(&out_dir).map_err(|e| format!("Could not create dump folder: {e}"))?;
+    for (name, bytes) in capture_files()? {
+        fs::write(out_dir.join(name), bytes).map_err(|e| format!("Could not write {name}: {e}"))?;
+    }
+    Ok(out_dir.to_string_lossy().to_string())
+}
 
+/// The current network capture as named files: monitor events, UDP datagrams,
+/// a Wireshark pcap and a README. Used by the network dump and by the
+/// diagnostics export, so the capture is available even without the tab.
+pub fn capture_files() -> Result<Vec<(&'static str, Vec<u8>)>, String> {
     let events = crate::proxy::get_network_events();
     let events_json = serde_json::to_vec_pretty(&events)
         .map_err(|e| format!("Could not serialize network events: {e}"))?;
-    fs::write(out_dir.join("network-events.json"), events_json)
-        .map_err(|e| format!("Could not write network-events.json: {e}"))?;
 
     let packets = crate::udp_proxy::get_udp_capture();
     let dump_packets: Vec<DumpPacket> = packets
@@ -57,11 +64,6 @@ pub fn dump_network_capture(app: &tauri::AppHandle) -> Result<String, String> {
         .collect();
     let packets_json = serde_json::to_vec_pretty(&dump_packets)
         .map_err(|e| format!("Could not serialize UDP packets: {e}"))?;
-    fs::write(out_dir.join("udp-packets.json"), packets_json)
-        .map_err(|e| format!("Could not write udp-packets.json: {e}"))?;
-
-    fs::write(out_dir.join("udp-capture.pcap"), build_pcap(&packets))
-        .map_err(|e| format!("Could not write udp-capture.pcap: {e}"))?;
 
     let readme = format!(
         "VelocityRL network dump\n\
@@ -80,10 +82,13 @@ pub fn dump_network_capture(app: &tauri::AppHandle) -> Result<String, String> {
         events.len(),
         packets.len()
     );
-    fs::write(out_dir.join("README.txt"), readme)
-        .map_err(|e| format!("Could not write README.txt: {e}"))?;
 
-    Ok(out_dir.to_string_lossy().to_string())
+    Ok(vec![
+        ("network-events.json", events_json),
+        ("udp-packets.json", packets_json),
+        ("udp-capture.pcap", build_pcap(&packets)),
+        ("README.txt", readme.into_bytes()),
+    ])
 }
 
 fn build_pcap(packets: &[crate::udp_proxy::UdpCaptureEntry]) -> Vec<u8> {

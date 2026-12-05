@@ -23,7 +23,9 @@
   "subtabs": {
     "swaps": "Trocas",
     "restore": "Restaurar",
-    "presets": "Predefinições"
+    "presets": "Predefinições",
+    "spawner": "Gerador",
+    "swapper": "Trocador"
   },
   "categories": {
     "all": "Todos os Itens",
@@ -38,7 +40,8 @@
     "trails": "Rastros",
     "borders": "Bordas de avatar",
     "paint_finishes": "Pinturas",
-    "engine_audio": "Áudio do motor"
+    "engine_audio": "Áudio do motor",
+    "titles": "Títulos"
   },
   "swapper": {
     "owned_item": "Item Possuído",
@@ -50,7 +53,18 @@
     "coming_soon": "Em breve",
     "paint_hint": "Indisponível — trocas de pintura tornam os itens invisíveis no jogo. Chegará em uma atualização futura.",
     "swap_btn": "Trocar Itens",
-    "rl_running_hint": "O Rocket League está em execução — feche-o antes de trocar ou restaurar."
+    "rl_running_hint": "O Rocket League está em execução — feche-o antes de trocar ou restaurar.",
+    "spawn_selected": "Gerar selecionados",
+    "any_rarity": "Qualquer raridade",
+    "ctrl_hint": "Clique nos itens para selecioná-los. Eles são gerados direto no inventário.",
+    "select_page": "Selecionar página",
+    "select_category": "Selecionar categoria",
+    "clear_selection": "Limpar seleção",
+    "no_items_found": "Nenhum item corresponde aos seus filtros.",
+    "all_paints": "Pintura: todas as variantes",
+    "all_categories": "todas as categorias",
+    "category_selected": "{count} itens selecionados de {category}.",
+    "category_empty": "Não há itens nesta categoria para selecionar."
   },
   "restore": {
     "title": "Restaurar / Reverter",
@@ -137,7 +151,31 @@
     "why_steam_auth_title": "Por que entrar com o Steam?",
     "why_steam_auth_simple": "A Steam limita quantas vezes qualquer pessoa pode verificar fotos de perfil sem fazer login. Fazer login permite que o Rocket League carregue sua foto real da Steam sempre sem atrasos. O VelocityRL não pode acessar seus jogos, alterar sua senha nem fazer nada com sua conta usando este método de login.",
     "boost_hud_restore_orig": "Restaurar original",
-    "boost_hud_test": "Testar turbo"
+    "boost_hud_test": "Testar turbo",
+    "avatar_title": "Fotos de perfil personalizadas (PFP)",
+    "avatar_desc": "Use sua própria foto de perfil para o seu jogador local em placares, menus principais, telas de vitória e salas de grupo, com suporte a fotos de perfil da Steam.",
+    "avatar_enable_title": "Fotos de perfil personalizadas",
+    "avatar_enable_desc": "Aplica sua foto de perfil local personalizada em todos os menus e placares, com suporte a fotos de perfil da Steam",
+    "avatar_asset_path": "Caminho do recurso da foto de perfil",
+    "avatar_asset_placeholder": "MyAvatar.AvatarTex (ou textura UPK do CookedPCConsole)",
+    "avatar_asset_hint": "Caminho dentro dos arquivos UPK do CookedPCConsole ou de um pacote de foto de perfil personalizado.",
+    "avatar_image_file": "Imagem personalizada / PNG (opcional)",
+    "avatar_preview": "Prévia da foto de perfil",
+    "avatar_status_ready": "Pronto para aplicar a foto de perfil",
+    "apply_avatar": "Aplicar PFP personalizada",
+    "restore_avatar": "Restaurar padrão",
+    "subtab_leaderboard": "Classificação",
+    "real_name": "Nome original / atual",
+    "real_name_placeholder": "Digite seu nome atual no jogo (ex.: Zen)...",
+    "leaderboard_title": "Classificação",
+    "leaderboard_desc": "Falsifique sua colocação e ranque nas classificações globais do jogo.",
+    "leaderboard_spoof_title": "Falsificação de classificação",
+    "leaderboard_spoof_desc": "Insere sua posição nas consultas de classificação do jogo",
+    "leaderboard_sync_title": "Sincronizar com ranques e MMR falsos",
+    "leaderboard_sync_desc": "Calcula automaticamente a colocação a partir da sua configuração ativa de ranques falsos",
+    "leaderboard_rank": "Ranque / colocação personalizados",
+    "leaderboard_mmr": "MMR de classificação personalizado",
+    "save_leaderboard": "Salvar classificação"
   },
   "ranks": {
     "title": "Ranks Falsos",
@@ -292,5 +330,11 @@
     "restore_success": "Restauração concluída",
     "preset_saved": "Preset salvo",
     "preset_applied": "Preset aplicado"
+  },
+  "spawn_warning": {
+    "title": "Aviso de geração em massa",
+    "message": "Você tem {current} itens gerados. Gerar mais {count} eleva seu total para {total}.\n\nMais de {limit} itens gerados no total costuma causar travamentos (o jogo ou o VelocityRL pode congelar ou fechar).\n\nSe travar, por favor não envie um relatório de bug sobre isso.",
+    "ok": "Gerar mesmo assim",
+    "cancel": "Cancelar"
   }
 }
