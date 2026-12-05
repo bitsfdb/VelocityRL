@@ -7511,9 +7511,36 @@ static NOTIFIED_SPAWNED_ITEMS: std::sync::LazyLock<std::sync::RwLock<std::collec
 static NOTIFIED_TITLE_IDS: std::sync::LazyLock<std::sync::RwLock<std::collections::HashSet<String>>> =
     std::sync::LazyLock::new(|| std::sync::RwLock::new(std::collections::HashSet::new()));
 
+/// Set once the game's product sync has passed through on the current
+/// connection. Until then the reconcilers wait: that sync already delivers every
+/// spawned item and title, and pushing reward frames first makes the game spend
+/// seconds on popups while its startup requests (playlists, skill) time out.
+static PRODUCTS_SYNCED_SINCE_CONNECT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static CLIENT_WS_CONNECTED_AT: std::sync::Mutex<Option<std::time::Instant>> = std::sync::Mutex::new(None);
+/// Only one reconcile pass at a time; overlapping passes each pushed the same set.
+static RECONCILE_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+/// Largest reward frame the reconcilers send at once; the rest follow on later passes.
+const RECONCILE_MAX_PER_PUSH: usize = 40;
+const RECONCILE_SYNC_GRACE: std::time::Duration = std::time::Duration::from_secs(60);
+
+fn reconcile_allowed() -> bool {
+    if PRODUCTS_SYNCED_SINCE_CONNECT.load(std::sync::atomic::Ordering::SeqCst) {
+        return true;
+    }
+    CLIENT_WS_CONNECTED_AT
+        .lock()
+        .ok()
+        .and_then(|g| *g)
+        .is_some_and(|t| t.elapsed() >= RECONCILE_SYNC_GRACE)
+}
+
 pub fn register_client_ws_sender(sender: tokio::sync::mpsc::UnboundedSender<tokio_tungstenite::tungstenite::Message>) {
     if let Ok(mut g) = CLIENT_WS_SENDER.write() {
         *g = Some(sender);
+    }
+    PRODUCTS_SYNCED_SINCE_CONNECT.store(false, std::sync::atomic::Ordering::SeqCst);
+    if let Ok(mut t) = CLIENT_WS_CONNECTED_AT.lock() {
+        *t = Some(std::time::Instant::now());
     }
     // Do NOT clear NOTIFIED_SPAWNED_ITEMS on reconnect: WebSocket reconnects during gameplay
     // must not re-dispatch duplicate RewardResult frames for items the game already possesses.
@@ -7541,9 +7568,10 @@ pub fn has_active_client_ws() -> bool {
 }
 
 pub async fn reconcile_spawned_inventory() {
-    if !has_active_client_ws() {
+    if !has_active_client_ws() || !reconcile_allowed() {
         return;
     }
+    let Ok(_running) = RECONCILE_LOCK.try_lock() else { return };
     // Only reconcile items from DYNAMIC_SPAWNED_ITEMS (items spawned or unboxed in current/persisted profile).
     // Swapped donor items (where owned_id != wanted_id) must NEVER be pushed as standalone reward drops!
     let all_spawned: Vec<(i32, i32)> = {
@@ -7559,7 +7587,11 @@ pub async fn reconcile_spawned_inventory() {
 
     let missing: Vec<(i32, i32)> = {
         let notified = NOTIFIED_SPAWNED_ITEMS.read().unwrap_or_else(|e| e.into_inner());
-        all_spawned.into_iter().filter(|item| item.0 > 0 && !notified.contains(item)).collect()
+        all_spawned
+            .into_iter()
+            .filter(|item| item.0 > 0 && !notified.contains(item))
+            .take(RECONCILE_MAX_PER_PUSH)
+            .collect()
     };
 
     if !missing.is_empty() {
@@ -7578,16 +7610,21 @@ pub async fn reconcile_spawned_inventory() {
 /// reconcile_spawned_inventory so titles appear live and survive WS reconnects
 /// instead of only after the next full product sync (i.e. after a match).
 pub async fn reconcile_spawned_titles() {
-    if !has_active_client_ws() {
+    if !has_active_client_ws() || !reconcile_allowed() {
         return;
     }
+    let Ok(_running) = RECONCILE_LOCK.try_lock() else { return };
     let owned = crate::psynet::load_spawned_titles();
     if owned.is_empty() {
         return;
     }
     let missing: Vec<String> = {
         let notified = NOTIFIED_TITLE_IDS.read().unwrap_or_else(|e| e.into_inner());
-        owned.into_iter().filter(|t| !notified.contains(t)).collect()
+        owned
+            .into_iter()
+            .filter(|t| !notified.contains(t))
+            .take(RECONCILE_MAX_PER_PUSH)
+            .collect()
     };
     if missing.is_empty() {
         return;
@@ -8606,7 +8643,15 @@ pub fn patch_player_products_json(
     body: &[u8],
     items: &[(i32, i32)],
 ) -> (Vec<u8>, bool) {
-    patch_player_products_json_with_titles(body, items, &spawned_title_ids())
+    let titles = spawned_title_ids();
+    let result = patch_player_products_json_with_titles(body, items, &titles);
+    // The full product list now carries every spawned title, so the game has
+    // them all: the reconciler must not push them again as reward frames.
+    if let Ok(mut notified) = NOTIFIED_TITLE_IDS.write() {
+        notified.extend(titles);
+    }
+    PRODUCTS_SYNCED_SINCE_CONNECT.store(true, std::sync::atomic::Ordering::SeqCst);
+    result
 }
 
 pub fn patch_player_products_json_with_titles(
