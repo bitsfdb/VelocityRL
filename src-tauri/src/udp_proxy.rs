@@ -158,6 +158,7 @@ pub fn record_udp_capture(
         payload: payload.to_vec(),
         raw_wire: raw_wire.to_vec(),
     };
+    record_join_capture(&entry);
 
     if let Ok(mut lock) = UDP_CAPTURE.lock() {
         let deque = lock.get_or_insert_with(|| std::collections::VecDeque::with_capacity(1024));
@@ -174,6 +175,32 @@ pub fn record_udp_capture(
         deque.push_back(entry);
         UDP_CAPTURE_BYTES.store(total, Ordering::Relaxed);
     }
+}
+
+/// The first datagrams of the current match, kept even after the rolling
+/// capture above has dropped them. Join-time RPCs (loadout, title, team)
+/// are sent once in this window and are otherwise lost within seconds.
+const MAX_JOIN_CAPTURE_PACKETS: usize = 3000;
+
+static JOIN_CAPTURE: std::sync::Mutex<Vec<UdpCaptureEntry>> = std::sync::Mutex::new(Vec::new());
+
+fn record_join_capture(entry: &UdpCaptureEntry) {
+    if let Ok(mut join) = JOIN_CAPTURE.lock() {
+        if join.len() < MAX_JOIN_CAPTURE_PACKETS {
+            join.push(entry.clone());
+        }
+    }
+}
+
+/// Start a new join window; called when the match server changes.
+fn reset_join_capture() {
+    if let Ok(mut join) = JOIN_CAPTURE.lock() {
+        join.clear();
+    }
+}
+
+pub fn get_join_capture() -> Vec<UdpCaptureEntry> {
+    JOIN_CAPTURE.lock().map(|j| j.clone()).unwrap_or_default()
 }
 
 pub fn get_udp_capture() -> Vec<UdpCaptureEntry> {
@@ -473,6 +500,7 @@ pub async fn set_active_reservation_with_crypto(
         changed
     };
     if target_changed {
+        reset_join_capture();
         let previous = state.client_endpoint.write().await.take();
         let mut stale = state.stale_client.write().await;
         *stale = next_stale_client(previous, *stale, Instant::now());

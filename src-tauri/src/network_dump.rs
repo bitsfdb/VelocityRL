@@ -49,21 +49,26 @@ pub fn capture_files() -> Result<Vec<(&'static str, Vec<u8>)>, String> {
     let events_json = serde_json::to_vec_pretty(&events)
         .map_err(|e| format!("Could not serialize network events: {e}"))?;
 
+    let to_json = |packets: &[crate::udp_proxy::UdpCaptureEntry]| {
+        let dump_packets: Vec<DumpPacket> = packets
+            .iter()
+            .map(|packet| DumpPacket {
+                timestamp: packet.timestamp.clone(),
+                direction: packet.direction.clone(),
+                endpoint: packet.endpoint.clone(),
+                encrypted: packet.encrypted,
+                decrypted: packet.decrypted,
+                payload_b64: base64::engine::general_purpose::STANDARD.encode(&packet.payload),
+                raw_wire_b64: base64::engine::general_purpose::STANDARD.encode(&packet.raw_wire),
+            })
+            .collect();
+        serde_json::to_vec_pretty(&dump_packets)
+            .map_err(|e| format!("Could not serialize UDP packets: {e}"))
+    };
     let packets = crate::udp_proxy::get_udp_capture();
-    let dump_packets: Vec<DumpPacket> = packets
-        .iter()
-        .map(|packet| DumpPacket {
-            timestamp: packet.timestamp.clone(),
-            direction: packet.direction.clone(),
-            endpoint: packet.endpoint.clone(),
-            encrypted: packet.encrypted,
-            decrypted: packet.decrypted,
-            payload_b64: base64::engine::general_purpose::STANDARD.encode(&packet.payload),
-            raw_wire_b64: base64::engine::general_purpose::STANDARD.encode(&packet.raw_wire),
-        })
-        .collect();
-    let packets_json = serde_json::to_vec_pretty(&dump_packets)
-        .map_err(|e| format!("Could not serialize UDP packets: {e}"))?;
+    let packets_json = to_json(&packets)?;
+    let join_packets = crate::udp_proxy::get_join_capture();
+    let join_json = to_json(&join_packets)?;
 
     let readme = format!(
         "VelocityRL network dump\n\
@@ -75,17 +80,22 @@ pub fn capture_files() -> Result<Vec<(&'static str, Vec<u8>)>, String> {
          udp-packets.json\n\
          \x20 One object per datagram. payload_b64 is decrypted plaintext when\n\
          \x20 decrypted=true, otherwise the raw wire bytes.\n\n\
+         udp-join-packets.json\n\
+         \x20 Same format: the first {} datagrams of the current match (join,\n\
+         \x20 loadout and title RPCs), kept after the rolling capture drops them.\n\n\
          udp-capture.pcap\n\
          \x20 Wireshark-compatible capture with synthetic Ethernet/IPv4/UDP\n\
          \x20 headers. The UDP payload is the decrypted data when available.\n",
         chrono::Utc::now().to_rfc3339(),
         events.len(),
-        packets.len()
+        packets.len(),
+        join_packets.len()
     );
 
     Ok(vec![
         ("network-events.json", events_json),
         ("udp-packets.json", packets_json),
+        ("udp-join-packets.json", join_json),
         ("udp-capture.pcap", build_pcap(&packets)),
         ("README.txt", readme.into_bytes()),
     ])
