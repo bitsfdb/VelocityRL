@@ -705,7 +705,7 @@
                 </div>
 
                 <div id="custom-mmr-pane" class="subtab-pane">
-                    <h2 class="section-title">MMR</h2>
+                    <h2 class="section-title rlim-mmr-title"><img src="assets/mmr_icon.png" class="rlim-mmr-icon" alt="" aria-hidden="true">MMR</h2>
                     <p class="section-desc">Shows every player's MMR on the scoreboards during and after the match, in every playlist. Private matches show 3v3 MMR. Only you see it.</p>
                     <div class="card spoof-card rlim-cfg-card">
                         <div class="swapper-header">
@@ -730,6 +730,7 @@
                 </div>
 
                 <div id="custom-anon-pane" class="subtab-pane">
+                    <div id="rlim-anon-main">
                     <h2 class="section-title">Anonymize</h2>
                     <p class="section-desc">Shows other players' cars with a plain look instead of their items. Only you see it; your own car never changes.</p>
                     <div class="card spoof-card rlim-cfg-card">
@@ -756,20 +757,52 @@
                         <div class="rlim-look-head">
                             <div>
                                 <h3 class="rlim-cfg-subtitle">Anonymized look</h3>
-                                <p class="rlim-cfg-note">Pick a slot, then click an item. "Default" keeps the game's default (Octane in team colors).</p>
+                                <p class="rlim-cfg-note">Click a slot to choose its item. "Default" keeps the game's default (Octane in team colors).</p>
                             </div>
                             <button type="button" id="rlim-anon-reset" class="action-btn action-btn-secondary">Reset to default Octane</button>
                         </div>
-                        <div id="rlim-look-slots" class="rlim-look-slots" role="tablist" aria-label="Loadout slot"></div>
-                        <div class="catalog-toolbar rlim-look-toolbar">
+                        <div id="rlim-look-slots" class="catalog-grid rlim-look-slots"></div>
+                    </div>
+                    </div>
+
+                    <div id="rlim-look-page" class="rlim-look-page" hidden>
+                        <div class="rlim-look-page-head">
+                            <button type="button" id="rlim-look-back" class="action-btn action-btn-secondary rlim-look-back">
+                                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="15 18 9 12 15 6"></polyline></svg>
+                                Back
+                            </button>
+                            <div>
+                                <h2 class="section-title" id="rlim-look-page-title">Choose a car</h2>
+                                <p class="section-desc" id="rlim-look-page-desc">Pick the item anonymized cars use for this slot.</p>
+                            </div>
+                        </div>
+                        <div class="catalog-toolbar">
                             <div class="catalog-search-wrap">
                                 <svg class="catalog-search-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line></svg>
                                 <input type="text" id="rlim-look-search" class="catalog-search-input" placeholder="Search items..." autocomplete="off" spellcheck="false">
                             </div>
+                            <div class="catalog-select-wrap">
+                                <svg class="catalog-toolbar-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3"></polygon></svg>
+                                <select id="rlim-look-rarity" class="catalog-dropdown" aria-label="Filter by rarity">
+                                    <option value="All">Any rarity</option>
+                                    <option value="Common">Common</option>
+                                    <option value="Uncommon">Uncommon</option>
+                                    <option value="Rare">Rare</option>
+                                    <option value="Very Rare">Very Rare</option>
+                                    <option value="Import">Import</option>
+                                    <option value="Exotic">Exotic</option>
+                                    <option value="Black Market">Black Market</option>
+                                    <option value="Limited">Limited</option>
+                                    <option value="Premium">Premium</option>
+                                </select>
+                            </div>
+                        </div>
+                        <div class="catalog-subbar">
+                            <span class="catalog-hint-text">Click an item to use it for this slot.</span>
                             <span id="rlim-look-count" class="catalog-hint-text"></span>
                         </div>
-                        <div id="rlim-look-grid" class="catalog-grid rlim-look-grid"></div>
-                        <div class="catalog-bottom-bar rlim-look-bottom">
+                        <div id="rlim-look-grid" class="catalog-grid"></div>
+                        <div class="catalog-bottom-bar">
                             <div id="rlim-look-pagination" class="catalog-pagination"></div>
                         </div>
                     </div>

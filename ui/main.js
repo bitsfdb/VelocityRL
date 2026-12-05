@@ -10144,29 +10144,51 @@ document.addEventListener('keydown', (e) => {
 // MMR and Anonymize subtabs: settings the TAGame hooks read through /rlim/cfg.
 // ---------------------------------------------------------------------------
 const RLIM_LOOK_SLOTS = [
-    { index: 0, slot: 'Body', label: 'Car' },
-    { index: 1, slot: 'Decal', label: 'Decal' },
-    { index: 2, slot: 'Wheels', label: 'Wheels' },
-    { index: 3, slot: 'Rocket Boost', label: 'Boost' },
-    { index: 4, slot: 'Antenna', label: 'Antenna' },
-    { index: 5, slot: 'Topper', label: 'Topper' },
-    { index: 6, slot: 'Paint Finish', label: 'Paint finish' },
-    { index: 8, slot: 'Engine Audio', label: 'Engine sound' },
-    { index: 9, slot: 'Trail', label: 'Trail' },
-    { index: 10, slot: 'Goal Explosion', label: 'Goal explosion' },
+    { index: 0, slot: 'Body', label: 'Car', noun: 'car' },
+    { index: 1, slot: 'Decal', label: 'Decal', noun: 'decal' },
+    { index: 2, slot: 'Wheels', label: 'Wheels', noun: 'wheels' },
+    { index: 3, slot: 'Rocket Boost', label: 'Boost', noun: 'boost' },
+    { index: 4, slot: 'Antenna', label: 'Antenna', noun: 'antenna' },
+    { index: 5, slot: 'Topper', label: 'Topper', noun: 'topper' },
+    { index: 6, slot: 'Paint Finish', label: 'Paint finish', noun: 'paint finish' },
+    { index: 8, slot: 'Engine Audio', label: 'Engine sound', noun: 'engine sound' },
+    { index: 9, slot: 'Trail', label: 'Trail', noun: 'trail' },
+    { index: 10, slot: 'Goal Explosion', label: 'Goal explosion', noun: 'goal explosion' },
 ];
 const RLIM_DEFAULT_BODY = 23; // Octane, the game's default car
-const RLIM_LOOK_PAGE_SIZE = 48;
 const RLIM_MMR_TYPE_NOTES = {
     '1': 'Shows [1254] Name during the match and [1258 + 4] Name at the end, on both scoreboards and the "Scored by" card.',
     '0': "Shows the game's own MMR label and change next to each player, on both scoreboards.",
 };
+const RLIM_TEAM = '#3ccf6e', RLIM_OPPONENT = '#ff4d4d', RLIM_PLAIN = '#6f747d';
+const RLIM_CAR_SVG = color => `<svg width="38" height="22" viewBox="0 0 34 20" aria-hidden="true"><path d="M3 14 L6 8 Q8 5 12 5 L21 5 Q25 5 28 9 L31 12 Q32 14 30 15 L4 15 Q2 15 3 14 Z" fill="${color}"/><circle cx="9" cy="15.5" r="3" fill="#1c1c1f" stroke="${color}" stroke-width="1.5"/><circle cx="25" cy="15.5" r="3" fill="#1c1c1f" stroke="${color}" stroke-width="1.5"/></svg>`;
+const RLIM_CARS = (team, opp) => `<div class="rlim-preview rlim-preview-cars"><div class="rlim-car">${RLIM_CAR_SVG(team)}<span>Team</span></div><div class="rlim-car">${RLIM_CAR_SVG(opp)}<span>Opponent</span></div></div>`;
+const RLIM_CHOICES = {
+    'rlim-mmr-type-grid': {
+        key: 'RLIM.MmrType.v1', fallback: '1',
+        options: [
+            { value: '1', name: 'BakkesMod', meta: 'In the name', thumb:
+                `<div class="rlim-preview"><div class="rlim-preview-row"><b>[1254]</b> Zentity</div><div class="rlim-preview-row"><b>[1258 + 4]</b> Zentity</div><span class="rlim-preview-cap">During · after the match</span></div>` },
+            { value: '0', name: 'Psyonix', meta: "Game's own label", thumb:
+                `<div class="rlim-preview"><div class="rlim-preview-row rlim-preview-split"><span><b class="rlim-gold">+4</b> 1258</span><span>Zentity</span></div><span class="rlim-preview-cap">Next to each player</span></div>` },
+        ],
+    },
+    'rlim-anon-target-grid': {
+        key: 'RLIM.AnonCars.v1', fallback: '3',
+        options: [
+            { value: '3', name: 'Everyone', meta: 'Teammates and opponents', thumb: RLIM_CARS(RLIM_PLAIN, RLIM_PLAIN) },
+            { value: '1', name: 'Teammates', meta: 'Only your team', thumb: RLIM_CARS(RLIM_PLAIN, RLIM_OPPONENT) },
+            { value: '2', name: 'Opponents', meta: 'Only the other team', thumb: RLIM_CARS(RLIM_TEAM, RLIM_PLAIN) },
+        ],
+    },
+};
 let rlimCfg = {};
-let rlimItemsBySlot = null;
-let rlimItemsById = null;
+let rlimAnonTarget = '3';
+let rlimFallbackItems = null;
 let rlimLookSlot = 0;
 let rlimLookPage = 1;
 let rlimLookQuery = '';
+let rlimLookRarity = 'All';
 
 async function rlimSave(changes) {
     try {
@@ -10176,50 +10198,41 @@ async function rlimSave(changes) {
     }
 }
 
-async function rlimLoadItems() {
-    if (rlimItemsBySlot) return;
-    const items = await invoke('get_items').catch(() => []);
-    rlimItemsBySlot = {};
-    rlimItemsById = new Map();
-    for (const it of items || []) {
-        (rlimItemsBySlot[it.slot] ||= []).push(it);
-        rlimItemsById.set(String(it.id), it);
+// The spawner's item list already has working thumbnail URLs; use it. Before it
+// has loaded, fall back to the bundled list and build the thumbnail URLs here.
+async function rlimItems() {
+    if (Array.isArray(items) && items.length) return items;
+    if (!rlimFallbackItems) {
+        const raw = await invoke('get_items').catch(() => []);
+        rlimFallbackItems = (raw || []).map(it => {
+            const src = it.image_url || '';
+            const url = !src || /^https?:/.test(src) ? src : `${API_BASE}/thumbnails/${src.split('/').pop()}`;
+            return { ...it, image_url: url };
+        });
     }
-    for (const list of Object.values(rlimItemsBySlot)) {
-        list.sort((a, b) => String(a.product).localeCompare(String(b.product)));
-    }
+    return rlimFallbackItems;
 }
 
 const rlimLookKey = index => `RLIM.AnonLook.v1.${index}`;
 const rlimLookValue = index => rlimCfg[rlimLookKey(index)] || '';
+const rlimSlotDef = () => RLIM_LOOK_SLOTS.find(d => d.index === rlimLookSlot) || RLIM_LOOK_SLOTS[0];
 
-function rlimLookOptions(def) {
-    let options = rlimItemsBySlot?.[def.slot] || [];
-    if (def.slot === 'Decal') {
-        // Decals only fit one car: show the chosen car's decals plus universal ones.
-        const bodyId = Number(rlimLookValue(0)) || RLIM_DEFAULT_BODY;
-        options = options.filter(it => !it.compatible_body_id || Number(it.compatible_body_id) === bodyId);
-    }
-    const q = rlimLookQuery.trim().toLowerCase();
-    return q ? options.filter(it => String(it.product).toLowerCase().includes(q)) : options;
-}
-
-function rlimCardThumb(item) {
-    const img = item?.image_url || '';
+function rlimItemThumb(item) {
+    const img = item?.image_url || item?.src || '';
     if (!img) {
-        return '<div class="rlim-look-thumb-empty"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#555" stroke-width="1.5"><rect x="3" y="3" width="18" height="18" rx="2"></rect><circle cx="8.5" cy="8.5" r="1.5"></circle><polyline points="21 15 16 10 5 21"></polyline></svg></div>';
+        return '<div class="rlim-thumb-empty"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#555" stroke-width="1.5"><rect x="3" y="3" width="18" height="18" rx="2"></rect><circle cx="8.5" cy="8.5" r="1.5"></circle><polyline points="21 15 16 10 5 21"></polyline></svg></div>';
     }
     const fb = 'https://raw.githubusercontent.com/itemchanger/assets/main/assets/' + img.split('/').pop().replace('_t.png', '.png');
     return `<img src="${escHtml(getCachedImageSrc(img))}" class="catalog-card-thumb" alt="" loading="lazy" onerror="if(this.dataset.fallback){this.style.opacity='0';}else{this.dataset.fallback='1';this.src='${escHtml(fb)}';}">`;
 }
 
-function rlimMakeCard({ id, name, meta, color, thumbHtml, selected, onPick }) {
+function rlimMakeCard({ id, name, meta, color, thumbHtml, selected, onPick, role = 'button' }) {
     const card = document.createElement('div');
     card.className = `catalog-card${selected ? ' is-selected' : ''}`;
     card.dataset.id = id;
     card.tabIndex = 0;
-    card.setAttribute('role', 'button');
-    card.setAttribute('aria-pressed', String(selected));
+    card.setAttribute('role', role);
+    card.setAttribute(role === 'radio' ? 'aria-checked' : 'aria-pressed', String(selected));
     card.setAttribute('aria-label', name);
     card.innerHTML = `
         <div class="catalog-card-check"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"></polyline></svg></div>
@@ -10238,132 +10251,10 @@ function rlimMakeCard({ id, name, meta, color, thumbHtml, selected, onPick }) {
     return card;
 }
 
-function rlimRenderSlots() {
-    const host = document.getElementById('rlim-look-slots');
-    if (!host) return;
-    host.innerHTML = '';
-    for (const def of RLIM_LOOK_SLOTS) {
-        const picked = rlimItemsById?.get(rlimLookValue(def.index));
-        const chip = document.createElement('button');
-        chip.type = 'button';
-        chip.className = `rlim-look-slot${def.index === rlimLookSlot ? ' is-active' : ''}${picked ? ' is-set' : ''}`;
-        chip.setAttribute('role', 'tab');
-        chip.setAttribute('aria-selected', String(def.index === rlimLookSlot));
-        chip.innerHTML = `<span class="rlim-look-slot-label">${escHtml(def.label)}</span><span class="rlim-look-slot-value">${escHtml(picked ? picked.product : 'Default')}</span>`;
-        chip.addEventListener('click', () => {
-            rlimLookSlot = def.index;
-            rlimLookPage = 1;
-            rlimLookQuery = '';
-            const search = document.getElementById('rlim-look-search');
-            if (search) search.value = '';
-            rlimRenderLook();
-        });
-        host.append(chip);
-    }
-}
-
-function rlimRenderPagination(totalPages) {
-    const host = document.getElementById('rlim-look-pagination');
-    if (!host) return;
-    if (totalPages <= 1) { host.innerHTML = ''; return; }
-    const cur = rlimLookPage;
-    const btn = (page, label, extra = '') =>
-        `<button type="button" class="catalog-page-btn${extra}" data-page="${page}" ${page < 1 || page > totalPages ? 'disabled' : ''}>${label}</button>`;
-    let html = btn(cur - 1, '‹');
-    const pages = new Set([1, totalPages, cur - 1, cur, cur + 1].filter(p => p >= 1 && p <= totalPages));
-    let prev = 0;
-    for (const p of [...pages].sort((a, b) => a - b)) {
-        if (p - prev > 1) html += '<span class="catalog-page-ellipsis">…</span>';
-        html += btn(p, String(p), p === cur ? ' is-active' : '');
-        prev = p;
-    }
-    html += btn(cur + 1, '›');
-    host.innerHTML = html;
-    host.querySelectorAll('.catalog-page-btn[data-page]').forEach(b => b.addEventListener('click', () => {
-        rlimLookPage = Number(b.dataset.page);
-        rlimRenderGrid();
-    }));
-}
-
-function rlimRenderGrid() {
-    const grid = document.getElementById('rlim-look-grid');
-    const count = document.getElementById('rlim-look-count');
-    if (!grid) return;
-    const def = RLIM_LOOK_SLOTS.find(d => d.index === rlimLookSlot) || RLIM_LOOK_SLOTS[0];
-    const options = rlimLookOptions(def);
-    const totalPages = Math.max(1, Math.ceil(options.length / RLIM_LOOK_PAGE_SIZE));
-    rlimLookPage = Math.min(Math.max(1, rlimLookPage), totalPages);
-    const page = options.slice((rlimLookPage - 1) * RLIM_LOOK_PAGE_SIZE, rlimLookPage * RLIM_LOOK_PAGE_SIZE);
-    const current = rlimLookValue(def.index);
-    if (count) count.textContent = `${options.length.toLocaleString()} ${def.label.toLowerCase()} items`;
-
-    const pick = async value => {
-        const changes = { [rlimLookKey(def.index)]: value };
-        // A decal from the previous car would not fit the new one.
-        if (def.index === 0 && value !== current) changes[rlimLookKey(1)] = '';
-        await rlimSave(changes);
-        rlimRenderLook();
-    };
-
-    grid.innerHTML = '';
-    if (rlimLookPage === 1 && !rlimLookQuery.trim()) {
-        grid.append(rlimMakeCard({
-            id: 'default', name: 'Default', meta: def.index === 0 ? 'Octane' : 'Game default',
-            color: 'var(--muted)', selected: !current,
-            thumbHtml: '<div class="rlim-look-thumb-default">DEFAULT</div>',
-            onPick: () => pick(''),
-        }));
-    }
-    for (const it of page) {
-        const quality = it.quality || 'Common';
-        grid.append(rlimMakeCard({
-            id: String(it.id), name: it.product, meta: quality,
-            color: getRarityColor(quality), thumbHtml: rlimCardThumb(it),
-            selected: String(it.id) === current,
-            onPick: () => pick(String(it.id)),
-        }));
-    }
-    if (!page.length && rlimLookQuery.trim()) {
-        grid.insertAdjacentHTML('beforeend', '<div class="catalog-empty"><p>No items found.</p></div>');
-    }
-    rlimRenderPagination(totalPages);
-}
-
-async function rlimRenderLook() {
-    await rlimLoadItems();
-    rlimRenderSlots();
-    rlimRenderGrid();
-}
-
-const RLIM_CAR_SVG = color => `<svg width="34" height="20" viewBox="0 0 34 20" aria-hidden="true"><path d="M3 14 L6 8 Q8 5 12 5 L21 5 Q25 5 28 9 L31 12 Q32 14 30 15 L4 15 Q2 15 3 14 Z" fill="${color}"/><circle cx="9" cy="15.5" r="3" fill="#1c1c1f" stroke="${color}" stroke-width="1.5"/><circle cx="25" cy="15.5" r="3" fill="#1c1c1f" stroke="${color}" stroke-width="1.5"/></svg>`;
-const RLIM_BLUE = '#3d8bff', RLIM_ORANGE = '#ff8a2b', RLIM_PLAIN = '#7d828c';
-const RLIM_CHOICES = {
-    'rlim-mmr-type-grid': {
-        key: 'RLIM.MmrType.v1', fallback: '1',
-        options: [
-            { value: '1', name: 'BakkesMod', meta: 'In the name', thumb:
-                `<div class="rlim-preview"><div class="rlim-preview-row"><b>[1254]</b> Zentity</div><div class="rlim-preview-row"><b>[1258 + 4]</b> Zentity</div><span class="rlim-preview-cap">During · after the match</span></div>` },
-            { value: '0', name: 'Psyonix', meta: "Game's own label", thumb:
-                `<div class="rlim-preview"><div class="rlim-preview-row rlim-preview-split"><span>Zentity</span><span><b class="rlim-gold">+4</b> 1258</span></div><span class="rlim-preview-cap">Next to each player</span></div>` },
-        ],
-    },
-    'rlim-anon-target-grid': {
-        key: 'RLIM.AnonCars.v1', fallback: '3',
-        options: [
-            { value: '3', name: 'Everyone', meta: 'Teammates and opponents', thumb:
-                `<div class="rlim-preview rlim-preview-cars">${RLIM_CAR_SVG(RLIM_PLAIN)}${RLIM_CAR_SVG(RLIM_PLAIN)}</div>` },
-            { value: '1', name: 'Teammates', meta: 'Only your team', thumb:
-                `<div class="rlim-preview rlim-preview-cars">${RLIM_CAR_SVG(RLIM_PLAIN)}${RLIM_CAR_SVG(RLIM_ORANGE)}</div>` },
-            { value: '2', name: 'Opponents', meta: 'Only the other team', thumb:
-                `<div class="rlim-preview rlim-preview-cars">${RLIM_CAR_SVG(RLIM_BLUE)}${RLIM_CAR_SVG(RLIM_PLAIN)}</div>` },
-        ],
-    },
-};
-let rlimAnonTarget = '3';
-
+// --- Choice cards (MMR style, which cars) ---------------------------------
 function rlimChoiceValue(gridId) {
-    const def = RLIM_CHOICES[gridId];
     if (gridId === 'rlim-anon-target-grid') return rlimAnonTarget;
+    const def = RLIM_CHOICES[gridId];
     return rlimCfg[def.key] || def.fallback;
 }
 
@@ -10374,8 +10265,8 @@ function rlimRenderChoices(gridId) {
     const current = rlimChoiceValue(gridId);
     grid.innerHTML = '';
     for (const opt of def.options) {
-        const card = rlimMakeCard({
-            id: opt.value, name: opt.name, meta: opt.meta, color: 'var(--muted)',
+        grid.append(rlimMakeCard({
+            id: opt.value, name: opt.name, meta: opt.meta, color: 'var(--muted)', role: 'radio',
             thumbHtml: opt.thumb, selected: opt.value === current,
             onPick: async () => {
                 if (gridId === 'rlim-anon-target-grid') {
@@ -10386,11 +10277,135 @@ function rlimRenderChoices(gridId) {
                 }
                 rlimSyncControls();
             },
-        });
-        card.setAttribute('role', 'radio');
-        card.setAttribute('aria-checked', String(opt.value === current));
-        grid.append(card);
+        }));
     }
+}
+
+// --- Anonymized look: slot tiles and the per-slot item page ----------------
+async function rlimRenderSlots() {
+    const host = document.getElementById('rlim-look-slots');
+    if (!host) return;
+    const list = await rlimItems();
+    const byId = new Map(list.map(it => [String(it.id), it]));
+    host.innerHTML = '';
+    for (const def of RLIM_LOOK_SLOTS) {
+        const picked = byId.get(rlimLookValue(def.index));
+        host.append(rlimMakeCard({
+            id: `slot-${def.index}`, name: def.label,
+            meta: picked ? picked.product : 'Default',
+            color: picked ? getRarityColor(picked.quality || 'Common') : 'var(--muted)',
+            thumbHtml: picked ? rlimItemThumb(picked) : `<div class="rlim-thumb-default">${escHtml(def.label.toUpperCase())}</div>`,
+            selected: !!picked,
+            onPick: () => rlimOpenLookPage(def.index),
+        }));
+    }
+}
+
+function rlimShowLookPage(show) {
+    const main = document.getElementById('rlim-anon-main');
+    const page = document.getElementById('rlim-look-page');
+    if (main) main.hidden = show;
+    if (page) page.hidden = !show;
+    document.querySelector('main')?.scrollTo?.({ top: 0 });
+}
+
+function rlimOpenLookPage(index) {
+    rlimLookSlot = index;
+    rlimLookPage = 1;
+    rlimLookQuery = '';
+    rlimLookRarity = 'All';
+    const def = rlimSlotDef();
+    const search = document.getElementById('rlim-look-search');
+    const rarity = document.getElementById('rlim-look-rarity');
+    if (search) search.value = '';
+    if (rarity) rarity.value = 'All';
+    const title = document.getElementById('rlim-look-page-title');
+    const desc = document.getElementById('rlim-look-page-desc');
+    if (title) title.textContent = `Choose a ${def.noun}`;
+    if (desc) desc.textContent = `Anonymized cars use this ${def.noun}. "Default" keeps the game's default.`;
+    rlimShowLookPage(true);
+    rlimRenderLookGrid();
+}
+
+async function rlimLookOptions(def) {
+    let options = (await rlimItems()).filter(it => (it.slot || it.Slot) === def.slot);
+    if (def.slot === 'Decal') {
+        // Decals only fit one car: show the chosen car's decals plus universal ones.
+        const bodyId = Number(rlimLookValue(0)) || RLIM_DEFAULT_BODY;
+        options = options.filter(it => !it.compatible_body_id || Number(it.compatible_body_id) === bodyId);
+    }
+    if (rlimLookRarity !== 'All') options = options.filter(it => (it.quality || 'Common') === rlimLookRarity);
+    const q = rlimLookQuery.trim().toLowerCase();
+    if (q) options = options.filter(it => String(it.product).toLowerCase().includes(q));
+    return options.sort((a, b) => String(a.product).localeCompare(String(b.product)));
+}
+
+function rlimRenderPagination(totalPages) {
+    const host = document.getElementById('rlim-look-pagination');
+    if (!host) return;
+    if (totalPages <= 1) { host.innerHTML = ''; return; }
+    const cur = rlimLookPage;
+    const btn = (page, label, extra = '') =>
+        `<button type="button" class="catalog-page-btn${extra}" data-page="${page}" ${page < 1 || page > totalPages ? 'disabled' : ''}>${label}</button>`;
+    let html = btn(cur - 1, '‹');
+    let prev = 0;
+    for (const p of [...new Set([1, totalPages, cur - 1, cur, cur + 1])].filter(p => p >= 1 && p <= totalPages).sort((a, b) => a - b)) {
+        if (p - prev > 1) html += '<span class="catalog-page-ellipsis">…</span>';
+        html += btn(p, String(p), p === cur ? ' is-active' : '');
+        prev = p;
+    }
+    host.innerHTML = html + btn(cur + 1, '›');
+    host.querySelectorAll('.catalog-page-btn[data-page]').forEach(b => b.addEventListener('click', () => {
+        rlimLookPage = Number(b.dataset.page);
+        rlimRenderLookGrid();
+        document.getElementById('rlim-look-page')?.scrollIntoView({ block: 'start' });
+    }));
+}
+
+async function rlimRenderLookGrid() {
+    const grid = document.getElementById('rlim-look-grid');
+    const count = document.getElementById('rlim-look-count');
+    if (!grid) return;
+    const def = rlimSlotDef();
+    const options = await rlimLookOptions(def);
+    const totalPages = Math.max(1, Math.ceil(options.length / CATALOG_PAGE_SIZE));
+    rlimLookPage = Math.min(Math.max(1, rlimLookPage), totalPages);
+    const start = (rlimLookPage - 1) * CATALOG_PAGE_SIZE;
+    const page = options.slice(start, start + CATALOG_PAGE_SIZE);
+    const current = rlimLookValue(def.index);
+    if (count) {
+        count.textContent = options.length
+            ? `${(start + 1).toLocaleString()}–${(start + page.length).toLocaleString()} of ${options.length.toLocaleString()} items`
+            : '0 items found';
+    }
+    const pick = async value => {
+        const changes = { [rlimLookKey(def.index)]: value };
+        // A decal from the previous car would not fit the new one.
+        if (def.index === 0 && value !== current) changes[rlimLookKey(1)] = '';
+        await rlimSave(changes);
+        rlimRenderLookGrid();
+    };
+    grid.innerHTML = '';
+    const filtered = rlimLookQuery.trim() || rlimLookRarity !== 'All';
+    if (rlimLookPage === 1 && !filtered) {
+        grid.append(rlimMakeCard({
+            id: 'default', name: 'Default', meta: def.index === 0 ? 'Octane' : 'Game default',
+            color: 'var(--muted)', selected: !current,
+            thumbHtml: '<div class="rlim-thumb-default">DEFAULT</div>',
+            onPick: () => pick(''),
+        }));
+    }
+    for (const it of page) {
+        const quality = it.quality || 'Common';
+        grid.append(rlimMakeCard({
+            id: String(it.id), name: it.product, meta: quality,
+            color: getRarityColor(quality), thumbHtml: rlimItemThumb(it),
+            selected: String(it.id) === current,
+            onPick: () => pick(String(it.id)),
+        }));
+    }
+    if (!page.length) grid.insertAdjacentHTML('beforeend', '<div class="catalog-empty"><p>No items found matching your filters.</p></div>');
+    rlimRenderPagination(totalPages);
 }
 
 function rlimSyncControls() {
@@ -10421,9 +10436,11 @@ async function initRlimCfg() {
         const changes = {};
         for (const def of RLIM_LOOK_SLOTS) changes[rlimLookKey(def.index)] = '';
         await rlimSave(changes);
-        rlimLookSlot = 0;
-        rlimLookPage = 1;
-        rlimRenderLook();
+        rlimRenderSlots();
+    });
+    document.getElementById('rlim-look-back')?.addEventListener('click', () => {
+        rlimShowLookPage(false);
+        rlimRenderSlots();
     });
     let searchTimer;
     document.getElementById('rlim-look-search')?.addEventListener('input', e => {
@@ -10431,10 +10448,15 @@ async function initRlimCfg() {
         searchTimer = setTimeout(() => {
             rlimLookQuery = e.target.value;
             rlimLookPage = 1;
-            rlimRenderGrid();
+            rlimRenderLookGrid();
         }, 150);
     });
-    // The item catalog is large: load it the first time the subtab opens.
+    document.getElementById('rlim-look-rarity')?.addEventListener('change', e => {
+        rlimLookRarity = e.target.value;
+        rlimLookPage = 1;
+        rlimRenderLookGrid();
+    });
+    // Opening the subtab always starts on its settings view.
     document.querySelector('.subtab-btn[data-subtab="custom-anon-pane"]')
-        ?.addEventListener('click', () => rlimRenderLook(), { once: true });
+        ?.addEventListener('click', () => { rlimShowLookPage(false); rlimRenderSlots(); });
 }
