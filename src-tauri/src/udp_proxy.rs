@@ -27,7 +27,7 @@ const MAX_CRYPTO_CANDIDATES: usize = 4;
 
 /// How long the previous match's game socket is fenced off after a new
 /// reservation. The old connection is torn down within the join countdown.
-const STALE_CLIENT_WINDOW: Duration = Duration::from_secs(15);
+const STALE_CLIENT_WINDOW: Duration = Duration::from_secs(5);
 
 /// Modern Rocket League UDP Match Security Session Keys
 #[derive(Clone, Debug)]
