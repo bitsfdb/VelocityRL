@@ -12,11 +12,12 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Mutex;
 
 /// Keys changed in the app that the game has not been sent yet, oldest first.
-static PENDING: Mutex<VecDeque<&'static str>> = Mutex::new(VecDeque::new());
+static PENDING: Mutex<VecDeque<String>> = Mutex::new(VecDeque::new());
 static ROTATION: AtomicUsize = AtomicUsize::new(0);
 
-pub const KEYS: [&str; 18] = [
+pub const KEYS: [&str; 19] = [
     "RLIM.MMR.v1",
+    "RLIM.MMRSource.v1",
     "RLIM.AnonCars.v1",
     "RLIM.AnonLook.v1.0",
     "RLIM.AnonLook.v1.1",
@@ -39,6 +40,8 @@ pub const KEYS: [&str; 18] = [
 fn default_for(key: &str) -> &'static str {
     match key {
         "RLIM.MMR.v1" => "0",
+        // "0" = real MMR, "1" = Fake Ranks MMR for the local player's own row.
+        "RLIM.MMRSource.v1" => "1",
         "RLIM.AnonCars.v1" => "0",
         _ => "",
     }
@@ -48,6 +51,7 @@ fn default_for(key: &str) -> &'static str {
 fn valid_value(key: &str, value: &str) -> bool {
     match key {
         "RLIM.MMR.v1" => matches!(value, "0" | "1"),
+        "RLIM.MMRSource.v1" => matches!(value, "0" | "1"),
         "RLIM.AnonCars.v1" => matches!(value, "0" | "1" | "2" | "3"),
         k if k.starts_with("RLIM.AnonLook.v1.") => {
             value.is_empty() || (value.len() <= 7 && value.bytes().all(|b| b.is_ascii_digit()))
@@ -96,7 +100,7 @@ pub fn save(changes: &BTreeMap<String, String>) -> Result<BTreeMap<String, Strin
     if let Ok(mut pending) = PENDING.lock() {
         for key in KEYS.iter().filter(|k| changes.contains_key(**k)) {
             pending.retain(|p| p != key);
-            pending.push_back(key);
+            pending.push_back(key.to_string());
         }
     }
     let dir = crate::psynet::config_dir();
@@ -107,14 +111,56 @@ pub fn save(changes: &BTreeMap<String, String>) -> Result<BTreeMap<String, Strin
     Ok(all)
 }
 
+/// The local player's real skill per playlist, from the proxy's real_skill.json:
+/// `RLIM.RealMu.<playlist>` and `RLIM.RealPrevMu.<playlist>`. The hooks use them
+/// when the MMR source is "Real" and Fake Ranks change the game's own values.
+fn real_skill_lines() -> Vec<(String, String)> {
+    let Ok(text) = std::fs::read_to_string(crate::psynet::config_dir().join("real_skill.json")) else {
+        return Vec::new();
+    };
+    let Ok(v) = serde_json::from_str::<serde_json::Value>(&text) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for e in v.get("skills").and_then(|s| s.as_array()).into_iter().flatten() {
+        let Some(pl) = e.get("playlist").and_then(|p| p.as_i64()) else { continue };
+        if let Some(mu) = e.get("mu").and_then(|m| m.as_f64()) {
+            out.push((format!("RLIM.RealMu.{pl}"), format!("{mu:.4}")));
+        }
+        let prev = e.get("prev_mu").and_then(|m| m.as_f64()).map(|m| format!("{m:.4}")).unwrap_or_default();
+        out.push((format!("RLIM.RealPrevMu.{pl}"), prev));
+    }
+    out
+}
+
+/// Queue the real-skill keys so the game gets new values right away.
+pub fn real_skill_changed() {
+    if let Ok(mut pending) = PENDING.lock() {
+        for (key, _) in real_skill_lines() {
+            if !pending.contains(&key) {
+                pending.push_back(key);
+            }
+        }
+    }
+}
+
 /// The next `KEY=VALUE` line for a `/rlim/cfg` request: a changed setting
-/// first, otherwise the next key in the rotation.
+/// first, otherwise the next key in the rotation (settings, then real skill).
 pub fn next_line() -> String {
-    let key = PENDING.lock().ok().and_then(|mut p| p.pop_front()).unwrap_or_else(|| {
-        KEYS[ROTATION.fetch_add(1, Ordering::Relaxed) % KEYS.len()]
-    });
     let all = load();
-    format!("{key}={}", all.get(key).map(String::as_str).unwrap_or(""))
+    let real = real_skill_lines();
+    let lookup = |key: &str| -> String {
+        all.get(key).cloned()
+            .or_else(|| real.iter().find(|(k, _)| k == key).map(|(_, v)| v.clone()))
+            .unwrap_or_default()
+    };
+    if let Some(key) = PENDING.lock().ok().and_then(|mut p| p.pop_front()) {
+        return format!("{key}={}", lookup(&key));
+    }
+    let total = KEYS.len() + real.len();
+    let i = ROTATION.fetch_add(1, Ordering::Relaxed) % total.max(1);
+    let key = if i < KEYS.len() { KEYS[i].to_string() } else { real[i - KEYS.len()].0.clone() };
+    format!("{key}={}", lookup(&key))
 }
 
 #[cfg(test)]
@@ -124,9 +170,10 @@ mod tests {
     #[test]
     fn keys_match_hook_protocol_order() {
         assert_eq!(KEYS[0], "RLIM.MMR.v1");
-        assert_eq!(KEYS[1], "RLIM.AnonCars.v1");
+        assert_eq!(KEYS[1], "RLIM.MMRSource.v1");
+        assert_eq!(KEYS[2], "RLIM.AnonCars.v1");
         for s in 0..16 {
-            assert_eq!(KEYS[2 + s], format!("RLIM.AnonLook.v1.{s}"));
+            assert_eq!(KEYS[3 + s], format!("RLIM.AnonLook.v1.{s}"));
         }
     }
 
@@ -144,7 +191,7 @@ mod tests {
     fn changed_keys_are_sent_before_the_rotation() {
         let mut q = PENDING.lock().unwrap();
         q.clear();
-        q.push_back("RLIM.AnonCars.v1");
+        q.push_back("RLIM.AnonCars.v1".to_string());
         drop(q);
         assert!(next_line().starts_with("RLIM.AnonCars.v1="));
         let rotated = next_line();

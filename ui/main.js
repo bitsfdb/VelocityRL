@@ -10178,6 +10178,15 @@ const RLIM_CARS = (team, opp) => {
     return `<div class="rlim-preview rlim-preview-cars">${car(team, 'Team')}${car(opp, 'Opponent')}</div>`;
 };
 const RLIM_CHOICES = {
+    'rlim-mmr-source-grid': {
+        key: 'RLIM.MMRSource.v1', fallback: '1',
+        options: [
+            { value: '0', name: 'Real MMR', meta: 'From Psyonix', thumb:
+                `<div class="rlim-preview"><div class="rlim-preview-row"><b>[999]</b> You</div><span class="rlim-preview-cap">Your actual rating</span></div>` },
+            { value: '1', name: 'Fake Ranks MMR', meta: 'From Fake Ranks', thumb:
+                `<div class="rlim-preview"><div class="rlim-preview-row"><b class="rlim-gold">[1898]</b> You</div><span class="rlim-preview-cap">What you set in Fake Ranks</span></div>` },
+        ],
+    },
     'rlim-anon-target-grid': {
         key: 'RLIM.AnonCars.v1', fallback: '3',
         options: [
@@ -10434,6 +10443,7 @@ function rlimSyncControls() {
     const anon = rlimCfg['RLIM.AnonCars.v1'] || '0';
     if (anonOn) anonOn.checked = anon !== '0';
     if (anon !== '0') rlimAnonTarget = anon;
+    rlimRenderChoices('rlim-mmr-source-grid');
     rlimRenderChoices('rlim-anon-target-grid');
 }
 

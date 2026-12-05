@@ -4317,6 +4317,29 @@ async fn patch_ws_frame_text(text: &str, from_server: bool) -> (String, bool) {
     (text.to_string(), false)
 }
 
+/// PsyRequestID -> PlayerID of outgoing Skills/GetPlayerSkill requests. With MMR
+/// on, the game asks for every player's skill, so replies must be told apart:
+/// only the local player's reply may be saved as "real skill" or get fake ranks.
+static SKILL_REQUEST_PLAYERS: std::sync::LazyLock<std::sync::Mutex<std::collections::HashMap<String, String>>> =
+    std::sync::LazyLock::new(|| std::sync::Mutex::new(std::collections::HashMap::new()));
+
+/// PsyRequestID -> PsyService of outgoing requests. Replies only carry
+/// PsyResponseID, so this is how a reply is matched to the service it answers.
+static REQUEST_SERVICES: std::sync::LazyLock<std::sync::Mutex<std::collections::HashMap<String, String>>> =
+    std::sync::LazyLock::new(|| std::sync::Mutex::new(std::collections::HashMap::new()));
+
+/// Whether a PsyNet player ID ("Epic|<id>|0", "Steam|<id>|0", ...) is the local
+/// player. Compares the account-ID part; with no learned ID yet, assumes it is.
+fn is_local_player_id(player_id: &str) -> bool {
+    fn account_part(id: &str) -> String {
+        id.split('|').max_by_key(|p| p.len()).unwrap_or("").trim().to_ascii_lowercase()
+    }
+    match get_learned_player_id() {
+        Some(me) if !account_part(&me).is_empty() => account_part(&me) == account_part(player_id),
+        _ => true,
+    }
+}
+
 static PENDING_UNLOCK_REQUESTS: std::sync::LazyLock<std::sync::Mutex<std::collections::HashMap<String, Vec<u8>>>> =
     std::sync::LazyLock::new(|| std::sync::Mutex::new(std::collections::HashMap::new()));
 
@@ -4336,6 +4359,21 @@ pub async fn patch_ws_frame_binary(frame: &[u8], from_server: bool) -> (Vec<u8>,
     let resp_id = get_ws_header_value(headers_part, "PsyResponseID");
 
     let svc = get_ws_header_value(headers_part, "PsyService");
+    if !from_server && !req_id.is_empty() && !svc.is_empty() {
+        if let Ok(mut m) = REQUEST_SERVICES.lock() {
+            if m.len() > 1024 {
+                m.clear();
+            }
+            m.insert(req_id.clone(), svc.to_ascii_lowercase());
+        }
+    }
+    // The service this frame belongs to: its own header, or for a reply the
+    // service of the request it answers ("" when unknown).
+    let answered_svc = if svc.is_empty() && from_server && !resp_id.is_empty() {
+        REQUEST_SERVICES.lock().ok().and_then(|mut m| m.remove(&resp_id)).unwrap_or_default()
+    } else {
+        String::new()
+    };
     let svc_lower = svc.to_ascii_lowercase();
     let is_skill = svc_lower.contains("getplayerskill")
         || svc_lower.contains("getplayerskills")
@@ -4344,7 +4382,28 @@ pub async fn patch_ws_frame_binary(frame: &[u8], from_server: bool) -> (Vec<u8>,
         || (find_bytes(body_part, b"\"Mu\"").is_some()
             && (find_bytes(body_part, b"\"Tier\"").is_some() || find_bytes(body_part, b"\"Playlist\"").is_some()));
 
-    if is_skill {
+    if !from_server && svc_lower.contains("getplayerskill") && !req_id.is_empty() {
+        if let Ok(v) = serde_json::from_slice::<serde_json::Value>(body_part) {
+            if let Some(pid) = v.get("PlayerID").and_then(|p| p.as_str()) {
+                if let Ok(mut m) = SKILL_REQUEST_PLAYERS.lock() {
+                    if m.len() > 512 {
+                        m.clear();
+                    }
+                    m.insert(req_id.clone(), pid.to_string());
+                }
+            }
+        }
+    }
+    // A reply to a skill request for another player: leave it untouched.
+    let skill_for_other_player = from_server
+        && !resp_id.is_empty()
+        && SKILL_REQUEST_PLAYERS
+            .lock()
+            .ok()
+            .and_then(|mut m| m.remove(&resp_id))
+            .is_some_and(|pid| !is_local_player_id(&pid));
+
+    if is_skill && !skill_for_other_player {
         extract_and_save_real_skills(body_part);
     }
 
@@ -4450,9 +4509,20 @@ pub async fn patch_ws_frame_binary(frame: &[u8], from_server: bool) -> (Vec<u8>,
         || (find_bytes(body_part, b"\"ProductID\"").is_some()
             && find_bytes(body_part, b"\"InstanceID\"").is_some());
 
-    if is_products {
+    // Spawned items and titles belong only in the full inventory lists. Adding
+    // them to claims (ClaimEntitlements) or match rewards (RewardResult) made the
+    // game process ~300 "new" products at launch and after every match (10+ s).
+    let product_svc = if answered_svc.is_empty() { svc_lower.clone() } else { answered_svc.clone() };
+    let is_inventory_list = product_svc.contains("getplayerproducts")
+        || product_svc.contains("getuserproducts")
+        || product_svc.contains("getloadoutproducts")
+        || (product_svc.is_empty() && find_bytes(body_part, b"\"ProductData\"").is_some());
+    let is_claim_or_reward = ["reward", "claimentitlement", "drop", "unlockcontainer", "tradein", "purchase", "ecom"]
+        .iter()
+        .any(|k| product_svc.contains(k));
+    if is_products && !is_claim_or_reward {
         let spawned_items = load_active_spawned_items(cfg_opt.as_ref());
-        if !spawned_items.is_empty() || !spawned_title_ids().is_empty() {
+        if is_inventory_list && (!spawned_items.is_empty() || !spawned_title_ids().is_empty()) {
             let (new_body, changed) = patch_player_products_json(&current_body, &spawned_items);
             if changed {
                 current_body = new_body;
@@ -4480,7 +4550,7 @@ pub async fn patch_ws_frame_binary(frame: &[u8], from_server: bool) -> (Vec<u8>,
         }
     }
 
-    if is_skill {
+    if is_skill && !skill_for_other_player {
         if let Some(fr) = cfg_opt.as_ref().and_then(|c| c.fake_ranks.as_ref()) {
             if fr.enabled {
                 let (new_body, changed) = patch_get_player_skill_json(&current_body, fr);
@@ -5045,6 +5115,11 @@ fn patch_get_player_skill_json(
         }
     } else if let Some(players_arr) = result_obj.get_mut("Players").and_then(|p| p.as_array_mut()) {
         for player_val in players_arr {
+            // Fake ranks are the local player's; other players keep their real skill.
+            let pid = player_val.get("PlayerID").and_then(|p| p.as_str()).unwrap_or("").to_string();
+            if !pid.is_empty() && !is_local_player_id(&pid) {
+                continue;
+            }
             if let Some(skills_arr) = player_val.get_mut("Skills").and_then(|s| s.as_array_mut()) {
                 for skill_val in skills_arr {
                     let pl = get_playlist_id(skill_val);
@@ -5361,6 +5436,10 @@ struct RealSkillEntry {
     display_mmr: i32,
     tier: i32,
     division: i32,
+    /// Mu before it last changed (the real value before the last match), used
+    /// for the MMR change shown with "Real" source while Fake Ranks are on.
+    #[serde(default)]
+    prev_mu: Option<f64>,
 }
 
 #[derive(Debug, serde::Serialize, serde::Deserialize)]
@@ -5375,9 +5454,14 @@ fn extract_and_save_real_skills(body: &[u8]) {
     let result_obj = root.get("Result").unwrap_or(&root);
     let skills_opt = result_obj.get("Skills").and_then(|s| s.as_array())
         .or_else(|| {
+            // Multi-player replies: only the local player's entry is "real skill".
             result_obj.get("Players")
                 .and_then(|p| p.as_array())
-                .and_then(|arr| arr.first())
+                .and_then(|arr| {
+                    arr.iter().find(|p| {
+                        p.get("PlayerID").and_then(|v| v.as_str()).is_some_and(is_local_player_id)
+                    })
+                })
                 .and_then(|p0| p0.get("Skills"))
                 .and_then(|s| s.as_array())
         });
@@ -5385,6 +5469,14 @@ fn extract_and_save_real_skills(body: &[u8]) {
     let Some(skills_arr) = skills_opt else {
         return;
     };
+
+    let dir = crate::psynet::config_dir();
+    let path = dir.join("real_skill.json");
+    let previous: std::collections::HashMap<i32, (f64, Option<f64>)> = std::fs::read_to_string(&path)
+        .ok()
+        .and_then(|t| serde_json::from_str::<RealSkillFile>(&t).ok())
+        .map(|f| f.skills.into_iter().map(|e| (e.playlist, (e.mu, e.prev_mu))).collect())
+        .unwrap_or_default();
 
     let mut entries = Vec::new();
     for s in skills_arr {
@@ -5395,13 +5487,20 @@ fn extract_and_save_real_skills(body: &[u8]) {
         let tier = s.get("Tier").and_then(|v| v.as_i64()).unwrap_or(0) as i32;
         let div = s.get("Division").and_then(|v| v.as_i64()).unwrap_or(0) as i32;
 
+        let mu_rounded = (mu * 10000.0).round() / 10000.0;
+        let prev_mu = match previous.get(&pl) {
+            Some((old_mu, _)) if (old_mu - mu_rounded).abs() > 1e-6 => Some(*old_mu),
+            Some((_, old_prev)) => *old_prev,
+            None => None,
+        };
         entries.push(RealSkillEntry {
             playlist: pl,
-            mu: (mu * 10000.0).round() / 10000.0,
+            mu: mu_rounded,
             sigma: (sigma * 10000.0).round() / 10000.0,
             display_mmr: disp.round() as i32,
             tier,
             division: div,
+            prev_mu,
         });
     }
 
@@ -5414,9 +5513,8 @@ fn extract_and_save_real_skills(body: &[u8]) {
         return;
     };
 
-    let dir = crate::psynet::config_dir();
-    let path = dir.join("real_skill.json");
     let _ = std::fs::write(&path, json_str);
+    crate::rlim_cfg::real_skill_changed();
     crate::applog::event(&format!(
         "proxy: saved {} playlists to real_skill.json",
         file_data.skills.len()
