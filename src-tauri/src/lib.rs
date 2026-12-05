@@ -22,7 +22,6 @@ mod loadout_wire;
 pub mod psynet;
 pub mod upk;
 pub mod workshop;
-pub mod tracker;
 pub mod winprobe;
 pub mod proxy;
 pub mod features;
@@ -4034,10 +4033,6 @@ pub fn run() {
             }));
 
             create_main_window(app)?;
-            let tracker_state = tracker::init(app.handle());
-            app.manage(tracker_state);
-
-            let _ = tracker::create_overlay_window(app);
 
             psynet::load_proxy_dir_override(app.handle());
             psynet::cleanup_stale_state_files();
@@ -4227,9 +4222,6 @@ pub fn run() {
                             applog::event("exit: main window close requested — terminating application");
                             exit_app();
                         }
-                    } else if window.label() == "tracker_overlay" {
-                        api.prevent_close();
-                        let _ = window.hide();
                     }
                 }
                 tauri::WindowEvent::Destroyed => {
@@ -4358,27 +4350,6 @@ pub fn run() {
             workshop::workshop_install_map,
             workshop::workshop_restore,
             workshop::workshop_set_map_thumbnail,
-            tracker::get_overlay_state,
-            tracker::get_connection_status,
-            tracker::reset_session,
-            tracker::update_player_skill,
-            tracker::tracker_set_playlist,
-            tracker::set_player_identity,
-            tracker::set_overlay_config,
-            tracker::set_click_through,
-            tracker::test_simulate_match,
-            tracker::tracker_open_overlay_window,
-            tracker::tracker_close_overlay_window,
-            tracker::tracker_set_overlay_locked,
-            tracker::tracker_position_overlay,
-            tracker::tracker_start_dragging,
-            tracker::tracker_move_overlay_by,
-            tracker::tracker_center_overlay,
-            tracker::tracker_load_session,
-            tracker::tracker_save_session,
-            tracker::tracker_ensure_stats_api,
-            tracker::tracker_set_overlay_size,
-            tracker::tracker_apply_scale_opacity,
             avatar::get_profile_card_config,
             avatar::save_profile_card_config,
             avatar::get_profile_catalog,
