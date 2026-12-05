@@ -134,7 +134,8 @@ pub fn leaf_epic_cert_bytes() -> &'static [u8] {
     LEAF_EPIC_CERT_PEM
 }
 
-pub const SYSTEM_PROXY_PORT: u16 = 8080;
+/// Uncommon port next to the in-game settings port (15759); 8080 is often taken.
+pub const SYSTEM_PROXY_PORT: u16 = 15760;
 /// Whether the forward proxy owns SYSTEM_PROXY_PORT. The PAC setting must only
 /// point there when it does: another program on the port (Steam's web helper
 /// uses 8080) never answers the PAC request, and apps that read the system
