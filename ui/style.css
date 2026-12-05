@@ -4489,3 +4489,9 @@ select option {
 .rlim-look-back { display: inline-flex; align-items: center; gap: 6px; flex-shrink: 0; margin-top: 2px; }
 .rlim-look-page-head .section-title { margin: 0; }
 .rlim-look-page-head .section-desc { margin: 4px 0 0; }
+.rlim-legend { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+.rlim-swatch { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-left: 8px; }
+.rlim-swatch:first-child { margin-left: 0; }
+.rlim-swatch-plain { background: #6f747d; }
+.rlim-swatch-team { background: #3ccf6e; }
+.rlim-swatch-opp { background: #ff4d4d; }

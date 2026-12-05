@@ -10157,15 +10157,22 @@ const RLIM_LOOK_SLOTS = [
     { index: 3, slot: 'Rocket Boost', label: 'Boost', noun: 'boost' },
     { index: 4, slot: 'Antenna', label: 'Antenna', noun: 'antenna' },
     { index: 5, slot: 'Topper', label: 'Topper', noun: 'topper' },
-    { index: 6, slot: 'Paint Finish', label: 'Paint finish', noun: 'paint finish' },
-    { index: 8, slot: 'Engine Audio', label: 'Engine sound', noun: 'engine sound' },
-    { index: 9, slot: 'Trail', label: 'Trail', noun: 'trail' },
-    { index: 10, slot: 'Goal Explosion', label: 'Goal explosion', noun: 'goal explosion' },
+    { index: 7, slot: 'Paint Finish', label: 'Paint finish', noun: 'paint finish' },
+    { index: 13, slot: 'Engine Audio', label: 'Engine sound', noun: 'engine sound' },
+    { index: 14, slot: 'Trail', label: 'Trail', noun: 'trail' },
+    { index: 15, slot: 'Goal Explosion', label: 'Goal explosion', noun: 'goal explosion' },
 ];
+// The game's own default loadout (GameData_TA.DefaultLoadouts), by product-slot
+// index; anonymized cars use these where no item is picked.
+const RLIM_LOOK_DEFAULTS = { 0: 23, 2: 376, 3: 63, 7: 270, 14: 1948, 15: 1903 };
+const RLIM_LOOK_DEFAULT_LABELS = { 1: 'No decal', 4: 'No antenna', 5: 'No topper', 13: "Car's default sound" };
 const RLIM_DEFAULT_BODY = 23; // Octane, the game's default car
 const RLIM_TEAM = '#3ccf6e', RLIM_OPPONENT = '#ff4d4d', RLIM_PLAIN = '#6f747d';
 const RLIM_CAR_SVG = color => `<svg width="38" height="22" viewBox="0 0 34 20" aria-hidden="true"><path d="M3 14 L6 8 Q8 5 12 5 L21 5 Q25 5 28 9 L31 12 Q32 14 30 15 L4 15 Q2 15 3 14 Z" fill="${color}"/><circle cx="9" cy="15.5" r="3" fill="#1c1c1f" stroke="${color}" stroke-width="1.5"/><circle cx="25" cy="15.5" r="3" fill="#1c1c1f" stroke="${color}" stroke-width="1.5"/></svg>`;
-const RLIM_CARS = (team, opp) => `<div class="rlim-preview rlim-preview-cars"><div class="rlim-car">${RLIM_CAR_SVG(team)}<span>Team</span></div><div class="rlim-car">${RLIM_CAR_SVG(opp)}<span>Opponent</span></div></div>`;
+const RLIM_CARS = (team, opp) => {
+    const car = (color, who) => `<div class="rlim-car">${RLIM_CAR_SVG(color)}<span>${color === RLIM_PLAIN ? 'Anonymized' : who}</span></div>`;
+    return `<div class="rlim-preview rlim-preview-cars">${car(team, 'Team')}${car(opp, 'Opponent')}</div>`;
+};
 const RLIM_CHOICES = {
     'rlim-anon-target-grid': {
         key: 'RLIM.AnonCars.v1', fallback: '3',
@@ -10210,6 +10217,15 @@ async function rlimItems() {
 const rlimLookKey = index => `RLIM.AnonLook.v1.${index}`;
 const rlimLookValue = index => rlimCfg[rlimLookKey(index)] || '';
 const rlimSlotDef = () => RLIM_LOOK_SLOTS.find(d => d.index === rlimLookSlot) || RLIM_LOOK_SLOTS[0];
+
+function rlimDefaultItem(index, byId) {
+    const id = RLIM_LOOK_DEFAULTS[index];
+    return id ? byId.get(String(id)) || null : null;
+}
+
+function rlimDefaultName(index, byId) {
+    return rlimDefaultItem(index, byId)?.product || RLIM_LOOK_DEFAULT_LABELS[index] || 'Game default';
+}
 
 function rlimItemThumb(item) {
     const img = item?.image_url || item?.src || '';
@@ -10284,11 +10300,14 @@ async function rlimRenderSlots() {
     host.innerHTML = '';
     for (const def of RLIM_LOOK_SLOTS) {
         const picked = byId.get(rlimLookValue(def.index));
+        const fallback = rlimDefaultItem(def.index, byId);
         host.append(rlimMakeCard({
             id: `slot-${def.index}`, name: def.label,
-            meta: picked ? picked.product : 'Default',
+            meta: picked ? picked.product : `Default · ${rlimDefaultName(def.index, byId)}`,
             color: picked ? getRarityColor(picked.quality || 'Common') : 'var(--muted)',
-            thumbHtml: picked ? rlimItemThumb(picked) : `<div class="rlim-thumb-default">${escHtml(def.label.toUpperCase())}</div>`,
+            thumbHtml: picked ? rlimItemThumb(picked)
+                : fallback ? rlimItemThumb(fallback)
+                : `<div class="rlim-thumb-default">${escHtml(rlimDefaultName(def.index, byId).toUpperCase())}</div>`,
             selected: !!picked,
             onPick: () => rlimOpenLookPage(def.index),
         }));
@@ -10382,10 +10401,12 @@ async function rlimRenderLookGrid() {
     grid.innerHTML = '';
     const filtered = rlimLookQuery.trim() || rlimLookRarity !== 'All';
     if (rlimLookPage === 1 && !filtered) {
+        const byId = new Map((await rlimItems()).map(it => [String(it.id), it]));
+        const fallback = rlimDefaultItem(def.index, byId);
         grid.append(rlimMakeCard({
-            id: 'default', name: 'Default', meta: def.index === 0 ? 'Octane' : 'Game default',
+            id: 'default', name: `Default · ${rlimDefaultName(def.index, byId)}`, meta: 'Game default',
             color: 'var(--muted)', selected: !current,
-            thumbHtml: '<div class="rlim-thumb-default">DEFAULT</div>',
+            thumbHtml: fallback ? rlimItemThumb(fallback) : `<div class="rlim-thumb-default">${escHtml(rlimDefaultName(def.index, byId).toUpperCase())}</div>`,
             onPick: () => pick(''),
         }));
     }
@@ -10415,6 +10436,16 @@ function rlimSyncControls() {
 async function initRlimCfg() {
     if (!document.getElementById('custom-mmr-pane')) return;
     rlimCfg = await invoke('get_rlim_cfg').catch(() => ({}));
+    // Earlier test builds stored these slots under the wrong product-slot index
+    // (6/8/9/10 are the game's Front, Bot, Logo and Underglow slots): move them.
+    const moved = {};
+    for (const [from, to] of [[6, 7], [8, 13], [9, 14], [10, 15]]) {
+        const v = rlimCfg[rlimLookKey(from)];
+        if (!v) continue;
+        if (!rlimCfg[rlimLookKey(to)]) moved[rlimLookKey(to)] = v;
+        moved[rlimLookKey(from)] = '';
+    }
+    if (Object.keys(moved).length) await rlimSave(moved);
     rlimSyncControls();
     document.getElementById('rlim-mmr-enabled')?.addEventListener('change', e =>
         rlimSave({ 'RLIM.MMR.v1': e.target.checked ? '1' : '0' }));
