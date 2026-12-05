@@ -135,6 +135,11 @@ pub fn leaf_epic_cert_bytes() -> &'static [u8] {
 }
 
 pub const SYSTEM_PROXY_PORT: u16 = 8080;
+/// Whether the forward proxy owns SYSTEM_PROXY_PORT. The PAC setting must only
+/// point there when it does: another program on the port (Steam's web helper
+/// uses 8080) never answers the PAC request, and apps that read the system
+/// proxy settings (the Epic Games Launcher) then load forever.
+pub static FORWARD_PROXY_BOUND: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// EOS account/profile API hosts. On Linux these are hosts-redirected to the
 /// local :443 MITM (Wine WinINET proxies are ignored by Proton/EOS).
@@ -1303,6 +1308,7 @@ pub async fn start_native_proxy() -> Result<(), String> {
 
     if let Ok(listener_forward) = tokio::net::TcpListener::bind(format!("127.0.0.1:{SYSTEM_PROXY_PORT}")).await {
         crate::applog::event(&format!("proxy: listening on 127.0.0.1:{SYSTEM_PROXY_PORT} (System Forward Proxy)"));
+        FORWARD_PROXY_BOUND.store(true, Ordering::SeqCst);
         let acceptor_forward = acceptor.clone();
         let forward_client = pin_eos_hosts_on_builder(
             reqwest::Client::builder()
@@ -1340,6 +1346,7 @@ pub async fn start_native_proxy() -> Result<(), String> {
         });
     } else {
         crate::applog::event(&format!("proxy: failed to bind forward proxy on 127.0.0.1:{SYSTEM_PROXY_PORT}"));
+        FORWARD_PROXY_BOUND.store(false, Ordering::SeqCst);
     }
 
     if let Ok(listener_http) = tokio::net::TcpListener::bind("127.0.0.1:80").await {
@@ -2224,6 +2231,7 @@ pub async fn verify_proxy_loopback_health() -> Result<(), String> {
 }
 
 pub fn stop_native_proxy(_revert_hosts_file: bool) {
+    FORWARD_PROXY_BOUND.store(false, Ordering::SeqCst);
     if let Some(tx) = PROXY_STOP_TX.lock().unwrap().take() {
         let _ = tx.send(true);
     }

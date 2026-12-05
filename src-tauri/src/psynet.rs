@@ -1321,7 +1321,15 @@ pub fn set_system_proxy_enabled(enabled: bool) {
 
     let hkcu = RegKey::predef(HKEY_CURRENT_USER);
     if let Ok((key, _)) = hkcu.create_subkey(r"Software\Microsoft\Windows\CurrentVersion\Internet Settings") {
-        if enabled {
+        if enabled && !crate::proxy::FORWARD_PROXY_BOUND.load(std::sync::atomic::Ordering::SeqCst) {
+            // Port taken by another program: a PAC URL there would hang every app
+            // that reads the system proxy settings.
+            let _ = key.delete_value("AutoConfigURL");
+            crate::applog::event(&format!(
+                "psynet: PAC proxy not enabled: port {} is used by another program",
+                crate::proxy::SYSTEM_PROXY_PORT
+            ));
+        } else if enabled {
             let pac_url = format!("http://127.0.0.1:{}/proxy.pac", crate::proxy::SYSTEM_PROXY_PORT);
             let _ = key.set_value("AutoConfigURL", &pac_url);
             let _ = key.set_value("ProxyEnable", &0u32);
