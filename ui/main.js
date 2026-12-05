@@ -6798,25 +6798,28 @@ function initAvatarTab() {
 
         applyBtn.disabled = true;
         if (statusText) statusText.textContent = 'Activating custom profile picture in broker...';
-
+        let applied = false;
         try {
             await invoke('apply_custom_avatar_upk', { avatarSource: source });
             localStorage.setItem('velocityrl_avatar_preview', source);
             renderAvatar(source, 'Active custom avatar', 'Active in Rocket League');
             showToast('Custom profile picture successfully activated!', 'success');
-            flashButtonLabel(applyBtn, 'Activated!');
+            applied = true;
         } catch (err) {
             if (statusText) statusText.textContent = 'Failed to activate profile picture';
             showToast(formatError(err), 'error');
         } finally {
             applyBtn.disabled = false;
         }
+        // Flash only once enabled: flashButtonLabel restores the state it saw,
+        // so flashing while disabled left Apply disabled for good.
+        if (applied) flashButtonLabel(applyBtn, 'Activated!');
     });
 
     restoreBtn.addEventListener('click', async () => {
         restoreBtn.disabled = true;
         if (statusText) statusText.textContent = 'Restoring default profile picture...';
-
+        let restored = false;
         try {
             await invoke('restore_custom_avatar_upk');
             localStorage.removeItem('velocityrl_avatar_preview');
@@ -6825,13 +6828,14 @@ function initAvatarTab() {
             if (fileInput) fileInput.value = '';
             renderEmpty();
             showToast('Vanilla profile picture restored.', 'success');
-            flashButtonLabel(restoreBtn, 'Restored');
+            restored = true;
         } catch (err) {
             if (statusText) statusText.textContent = 'Failed to restore';
             showToast(formatError(err), 'error');
         } finally {
             restoreBtn.disabled = false;
         }
+        if (restored) flashButtonLabel(restoreBtn, 'Restored');
     });
 }
 
