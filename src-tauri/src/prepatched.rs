@@ -141,6 +141,7 @@ async fn sync_inner(app: Option<&tauri::AppHandle>, game: &Path, force: bool) ->
         .timeout(std::time::Duration::from_secs(300)).build().map_err(|e| e.to_string())?;
     crate::applog::event(&format!("prepatched: fetching manifest {API}{MANIFEST_PATH}"));
     let response = client.get(format!("{API}{MANIFEST_PATH}"))
+        .header("X-RL-Game-Version", version.as_str())
         .timeout(std::time::Duration::from_secs(15)).send().await
         .map_err(|e| format!("API unavailable; no new files installed. Retry when online: {e}"))?
         .error_for_status().map_err(|e| format!("Prepatched API error: {e}"))?;
