@@ -10163,23 +10163,10 @@ const RLIM_LOOK_SLOTS = [
     { index: 10, slot: 'Goal Explosion', label: 'Goal explosion', noun: 'goal explosion' },
 ];
 const RLIM_DEFAULT_BODY = 23; // Octane, the game's default car
-const RLIM_MMR_TYPE_NOTES = {
-    '1': 'Shows [1254] before each name during the match and [1258 + 4] at the end, on both scoreboards. Names themselves are not changed.',
-    '0': "Shows the game's own MMR label and change next to each player, on both scoreboards.",
-};
 const RLIM_TEAM = '#3ccf6e', RLIM_OPPONENT = '#ff4d4d', RLIM_PLAIN = '#6f747d';
 const RLIM_CAR_SVG = color => `<svg width="38" height="22" viewBox="0 0 34 20" aria-hidden="true"><path d="M3 14 L6 8 Q8 5 12 5 L21 5 Q25 5 28 9 L31 12 Q32 14 30 15 L4 15 Q2 15 3 14 Z" fill="${color}"/><circle cx="9" cy="15.5" r="3" fill="#1c1c1f" stroke="${color}" stroke-width="1.5"/><circle cx="25" cy="15.5" r="3" fill="#1c1c1f" stroke="${color}" stroke-width="1.5"/></svg>`;
 const RLIM_CARS = (team, opp) => `<div class="rlim-preview rlim-preview-cars"><div class="rlim-car">${RLIM_CAR_SVG(team)}<span>Team</span></div><div class="rlim-car">${RLIM_CAR_SVG(opp)}<span>Opponent</span></div></div>`;
 const RLIM_CHOICES = {
-    'rlim-mmr-type-grid': {
-        key: 'RLIM.MmrType.v1', fallback: '1',
-        options: [
-            { value: '1', name: 'BakkesMod', meta: 'In the name', thumb:
-                `<div class="rlim-preview"><div class="rlim-preview-row"><b>[1254]</b> Zentity</div><div class="rlim-preview-row"><b>[1258 + 4]</b> Zentity</div><span class="rlim-preview-cap">During · after the match</span></div>` },
-            { value: '0', name: 'Psyonix', meta: "Game's own label", thumb:
-                `<div class="rlim-preview"><div class="rlim-preview-row rlim-preview-split"><span><b class="rlim-gold">+4</b> 1258</span><span>Zentity</span></div><span class="rlim-preview-cap">Next to each player</span></div>` },
-        ],
-    },
     'rlim-anon-target-grid': {
         key: 'RLIM.AnonCars.v1', fallback: '3',
         options: [
@@ -10419,12 +10406,9 @@ function rlimSyncControls() {
     const mmrOn = document.getElementById('rlim-mmr-enabled');
     const anonOn = document.getElementById('rlim-anon-enabled');
     if (mmrOn) mmrOn.checked = rlimCfg['RLIM.MMR.v1'] === '1';
-    const note = document.getElementById('rlim-mmr-type-note');
-    if (note) note.textContent = RLIM_MMR_TYPE_NOTES[rlimChoiceValue('rlim-mmr-type-grid')];
     const anon = rlimCfg['RLIM.AnonCars.v1'] || '0';
     if (anonOn) anonOn.checked = anon !== '0';
     if (anon !== '0') rlimAnonTarget = anon;
-    rlimRenderChoices('rlim-mmr-type-grid');
     rlimRenderChoices('rlim-anon-target-grid');
 }
 

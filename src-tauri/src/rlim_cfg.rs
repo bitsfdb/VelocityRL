@@ -15,9 +15,8 @@ use std::sync::Mutex;
 static PENDING: Mutex<VecDeque<&'static str>> = Mutex::new(VecDeque::new());
 static ROTATION: AtomicUsize = AtomicUsize::new(0);
 
-pub const KEYS: [&str; 19] = [
+pub const KEYS: [&str; 18] = [
     "RLIM.MMR.v1",
-    "RLIM.MmrType.v1",
     "RLIM.AnonCars.v1",
     "RLIM.AnonLook.v1.0",
     "RLIM.AnonLook.v1.1",
@@ -40,7 +39,6 @@ pub const KEYS: [&str; 19] = [
 fn default_for(key: &str) -> &'static str {
     match key {
         "RLIM.MMR.v1" => "0",
-        "RLIM.MmrType.v1" => "1",
         "RLIM.AnonCars.v1" => "0",
         _ => "",
     }
@@ -50,7 +48,6 @@ fn default_for(key: &str) -> &'static str {
 fn valid_value(key: &str, value: &str) -> bool {
     match key {
         "RLIM.MMR.v1" => matches!(value, "0" | "1"),
-        "RLIM.MmrType.v1" => matches!(value, "0" | "1"),
         "RLIM.AnonCars.v1" => matches!(value, "0" | "1" | "2" | "3"),
         k if k.starts_with("RLIM.AnonLook.v1.") => {
             value.is_empty() || (value.len() <= 7 && value.bytes().all(|b| b.is_ascii_digit()))
@@ -127,10 +124,9 @@ mod tests {
     #[test]
     fn keys_match_hook_protocol_order() {
         assert_eq!(KEYS[0], "RLIM.MMR.v1");
-        assert_eq!(KEYS[1], "RLIM.MmrType.v1");
-        assert_eq!(KEYS[2], "RLIM.AnonCars.v1");
+        assert_eq!(KEYS[1], "RLIM.AnonCars.v1");
         for s in 0..16 {
-            assert_eq!(KEYS[3 + s], format!("RLIM.AnonLook.v1.{s}"));
+            assert_eq!(KEYS[2 + s], format!("RLIM.AnonLook.v1.{s}"));
         }
     }
 

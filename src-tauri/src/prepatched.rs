@@ -4,14 +4,14 @@ use sha2::{Digest, Sha256};
 use std::{fs, io::Write, path::{Path, PathBuf}};
 
 const API: &str = "https://api.velocityrl.tech";
-const FILES: [&str; 4] = ["ProjectX.upk", "TAGame.upk", "GFX_Hud_SF.upk", "GFX_EndGameMenu_SF.upk"];
+const FILES: [&str; 2] = ["ProjectX.upk", "TAGame.upk"];
 static INSTALL: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 /// Channel for the RLIM hook build (loadout recorder, titles, avatars, name).
 /// Kept separate from `/v2/rl/prepatched/manifest`, which older apps read:
 /// their proxy lacks the `/rlim/lo?rec=` and `/rlim/lt` routes these files need.
-/// `rlim2` adds the two scoreboard movies (in-match MMR label). Older apps read
-/// `rlim`, whose manifest must keep exactly ProjectX.upk and TAGame.upk.
+/// `rlim2` carries the TAGame with the MMR and anonymize hooks, which need the
+/// `/rlim/cfg` route; older apps read `rlim`.
 const MANIFEST_PATH: &str = "/v2/rl/prepatched/rlim2/manifest";
 
 pub fn validate_manifest(m: &PrepatchedManifest, version: &str) -> Result<(), String> {
@@ -298,9 +298,7 @@ mod tests {
     fn manifest() -> PrepatchedManifest {
         serde_json::from_value(serde_json::json!({"game_version":"build-a", "files": {
             "TAGame.upk":{"sha256":"a".repeat(64),"size":42,"url":"/v2/rl/prepatched/TAGame.upk"},
-            "ProjectX.upk":{"sha256":"b".repeat(64),"size":42,"url":"/v2/rl/prepatched/ProjectX.upk"},
-            "GFX_Hud_SF.upk":{"sha256":"c".repeat(64),"size":42,"url":"/v2/rl/prepatched/GFX_Hud_SF.upk"},
-            "GFX_EndGameMenu_SF.upk":{"sha256":"d".repeat(64),"size":42,"url":"/v2/rl/prepatched/GFX_EndGameMenu_SF.upk"}
+            "ProjectX.upk":{"sha256":"b".repeat(64),"size":42,"url":"/v2/rl/prepatched/ProjectX.upk"}
         }})).unwrap()
     }
     #[test] fn rejects_mismatch_alias_and_incomplete_release() {
