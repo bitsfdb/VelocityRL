@@ -15,13 +15,16 @@ use std::sync::Mutex;
 static PENDING: Mutex<VecDeque<String>> = Mutex::new(VecDeque::new());
 static ROTATION: AtomicUsize = AtomicUsize::new(0);
 
-pub const KEYS: [&str; 23] = [
+pub const KEYS: [&str; 26] = [
     "RLIM.MMR.v1",
     "RLIM.MMRSource.v1",
     "RLIM.MMRWho.v1",
     "RLIM.HudFps.v1",
     "RLIM.HudBall.v1",
     "RLIM.HudBallUnit.v1",
+    "RLIM.HudR.v1",
+    "RLIM.HudG.v1",
+    "RLIM.HudB.v1",
     "RLIM.AnonCars.v1",
     "RLIM.AnonLook.v1.0",
     "RLIM.AnonLook.v1.1",
@@ -50,6 +53,8 @@ fn default_for(key: &str) -> &'static str {
         "RLIM.MMRWho.v1" => "3",
         // "0" km/h, "1" mph.
         "RLIM.HudFps.v1" | "RLIM.HudBall.v1" | "RLIM.HudBallUnit.v1" => "0",
+        // HUD text color, 0-255 per channel (white).
+        "RLIM.HudR.v1" | "RLIM.HudG.v1" | "RLIM.HudB.v1" => "255",
         "RLIM.AnonCars.v1" => "0",
         _ => "",
     }
@@ -62,6 +67,7 @@ fn valid_value(key: &str, value: &str) -> bool {
         "RLIM.MMRSource.v1" => matches!(value, "0" | "1"),
         "RLIM.MMRWho.v1" => matches!(value, "1" | "2" | "3"),
         "RLIM.HudFps.v1" | "RLIM.HudBall.v1" | "RLIM.HudBallUnit.v1" => matches!(value, "0" | "1"),
+        "RLIM.HudR.v1" | "RLIM.HudG.v1" | "RLIM.HudB.v1" => value.parse::<u8>().is_ok() && !value.starts_with('+'),
         "RLIM.AnonCars.v1" => matches!(value, "0" | "1" | "2" | "3"),
         k if k.starts_with("RLIM.AnonLook.v1.") => {
             value.is_empty() || (value.len() <= 7 && value.bytes().all(|b| b.is_ascii_digit()))
@@ -185,9 +191,9 @@ mod tests {
         assert_eq!(KEYS[3], "RLIM.HudFps.v1");
         assert_eq!(KEYS[4], "RLIM.HudBall.v1");
         assert_eq!(KEYS[5], "RLIM.HudBallUnit.v1");
-        assert_eq!(KEYS[6], "RLIM.AnonCars.v1");
+        assert_eq!(KEYS[9], "RLIM.AnonCars.v1");
         for s in 0..16 {
-            assert_eq!(KEYS[7 + s], format!("RLIM.AnonLook.v1.{s}"));
+            assert_eq!(KEYS[10 + s], format!("RLIM.AnonLook.v1.{s}"));
         }
     }
 

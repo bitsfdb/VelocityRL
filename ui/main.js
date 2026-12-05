@@ -10195,6 +10195,12 @@ function rlimSyncControls() {
     if (anonOn) anonOn.checked = anon !== '0';
     if (anon !== '0') rlimAnonTarget = anon;
     rlimRenderChoices('rlim-hud-unit-grid');
+    const hex = '#' + ['RLIM.HudR.v1', 'RLIM.HudG.v1', 'RLIM.HudB.v1']
+        .map(k => Number(rlimCfg[k] ?? 255).toString(16).padStart(2, '0')).join('');
+    const picker = document.getElementById('rlim-hud-color-picker');
+    const hexBox = document.getElementById('rlim-hud-color-hex');
+    if (picker) picker.value = hex;
+    if (hexBox && document.activeElement !== hexBox) hexBox.value = hex.slice(1).toUpperCase();
     rlimRenderChoices('rlim-mmr-who-grid');
     rlimRenderChoices('rlim-mmr-source-grid');
     rlimRenderChoices('rlim-anon-target-grid');
@@ -10216,6 +10222,15 @@ async function initRlimCfg() {
     rlimSyncControls();
     document.getElementById('rlim-mmr-enabled')?.addEventListener('change', e =>
         rlimSave({ 'RLIM.MMR.v1': e.target.checked ? '1' : '0' }));
+    const saveHudColor = async raw => {
+        const m = /^#?([0-9a-f]{6})$/i.exec(String(raw).trim());
+        if (!m) return;
+        const v = parseInt(m[1], 16);
+        await rlimSave({ 'RLIM.HudR.v1': String(v >> 16 & 255), 'RLIM.HudG.v1': String(v >> 8 & 255), 'RLIM.HudB.v1': String(v & 255) });
+        rlimSyncControls();
+    };
+    document.getElementById('rlim-hud-color-picker')?.addEventListener('change', e => saveHudColor(e.target.value));
+    document.getElementById('rlim-hud-color-hex')?.addEventListener('change', e => saveHudColor(e.target.value));
     for (const [id, key] of [['rlim-hud-fps', 'RLIM.HudFps.v1'], ['rlim-hud-ball', 'RLIM.HudBall.v1']]) {
         document.getElementById(id)?.addEventListener('change', e => rlimSave({ [key]: e.target.checked ? '1' : '0' }));
     }
