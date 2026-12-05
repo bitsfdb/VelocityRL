@@ -9,6 +9,7 @@
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicBool, AtomicU16, Ordering};
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 use tokio::net::UdpSocket;
 use tokio::sync::RwLock;
 
@@ -23,6 +24,10 @@ type Aes256CbcEnc = Encryptor<Aes256>;
 
 /// How many recently seen reservation keys to keep trying per datagram.
 const MAX_CRYPTO_CANDIDATES: usize = 4;
+
+/// How long the previous match's game socket is fenced off after a new
+/// reservation. The old connection is torn down within the join countdown.
+const STALE_CLIENT_WINDOW: Duration = Duration::from_secs(15);
 
 /// Modern Rocket League UDP Match Security Session Keys
 #[derive(Clone, Debug)]
@@ -52,6 +57,9 @@ struct ProxyState {
     target_server: RwLock<Option<SocketAddr>>,
     /// Learned endpoint of the local Rocket League client.
     client_endpoint: RwLock<Option<SocketAddr>>,
+    /// Game socket of the previous match, still draining after a new
+    /// reservation switched the upstream target.
+    stale_client: RwLock<Option<StaleClient>>,
     /// Candidate AES-256-CBC session keys parsed from reservations. PsyNet can
     /// re-issue a reservation with a fresh key that the match never uses, so we
     /// keep a few and use whichever one actually decrypts the datagram.
@@ -64,6 +72,48 @@ struct ProxyState {
     /// `running` stayed true — so every later match connected to a dead port.
     c2s_alive: AtomicBool,
     s2c_alive: AtomicBool,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct StaleClient {
+    addr: SocketAddr,
+    since: Instant,
+}
+
+/// A second switch before the new game socket speaks keeps the earlier fence.
+fn next_stale_client(
+    previous: Option<SocketAddr>,
+    current: Option<StaleClient>,
+    now: Instant,
+) -> Option<StaleClient> {
+    previous.map(|addr| StaleClient { addr, since: now }).or(current)
+}
+
+/// Only the server of the active reservation may talk to the game. A previous
+/// match server still uses the old session key; the client fails to decrypt it,
+/// blocks the proxy address and the join times out with Error 71.
+fn is_from_active_server(from: SocketAddr, target: Option<SocketAddr>) -> bool {
+    target == Some(from)
+}
+
+/// Whether a C2S datagram comes from the previous match's game socket and must
+/// not reach the new server. A packet signed with the newest reservation key is
+/// let through, which covers the OS handing the new socket the same port.
+fn is_stale_client_packet(
+    src: SocketAddr,
+    stale: Option<StaleClient>,
+    now: Instant,
+    packet: &[u8],
+    cryptos: &[ReservationCrypto],
+) -> bool {
+    let Some(stale) = stale else { return false };
+    if stale.addr != src || now.duration_since(stale.since) >= STALE_CLIENT_WINDOW {
+        return false;
+    }
+    !cryptos.first().is_some_and(|newest| {
+        decrypt_datagram_payload(packet, std::slice::from_ref(newest))
+            .is_some_and(|payload| verify_hmac(&payload, newest))
+    })
 }
 
 static PROXY_STATE: once_cell_or_lazy::LazyState = once_cell_or_lazy::LazyState::new();
@@ -166,6 +216,7 @@ mod once_cell_or_lazy {
                         local_port: AtomicU16::new(0),
                         target_server: RwLock::new(None),
                         client_endpoint: RwLock::new(None),
+                        stale_client: RwLock::new(None),
                         active_crypto: RwLock::new(Vec::new()),
                         running: AtomicBool::new(false),
                         c2s_alive: AtomicBool::new(false),
@@ -230,6 +281,13 @@ pub async fn ensure_udp_proxy() -> Result<u16, String> {
         while state_c2s.running.load(Ordering::Relaxed) {
             match cs_c2s.recv_from(&mut buf).await {
                 Ok((len, src)) => {
+                    let stale = *state_c2s.stale_client.read().await;
+                    if stale.is_some() {
+                        let cryptos = state_c2s.active_crypto.read().await.clone();
+                        if is_stale_client_packet(src, stale, Instant::now(), &buf[..len], &cryptos) {
+                            continue;
+                        }
+                    }
                     *state_c2s.client_endpoint.write().await = Some(src);
 
                     let Some(target) = *state_c2s.target_server.read().await else {
@@ -299,6 +357,10 @@ pub async fn ensure_udp_proxy() -> Result<u16, String> {
         while state_s2c.running.load(Ordering::Relaxed) {
             match us_s2c.recv_from(&mut buf).await {
                 Ok((len, from_server)) => {
+                    let target = *state_s2c.target_server.read().await;
+                    if !is_from_active_server(from_server, target) {
+                        continue;
+                    }
                     let original = &buf[..len];
                     let cryptos = state_s2c.active_crypto.read().await.clone();
                     let encrypted = !cryptos.is_empty();
@@ -411,8 +473,9 @@ pub async fn set_active_reservation_with_crypto(
         changed
     };
     if target_changed {
-        let mut client_lock = state.client_endpoint.write().await;
-        *client_lock = None;
+        let previous = state.client_endpoint.write().await.take();
+        let mut stale = state.stale_client.write().await;
+        *stale = next_stale_client(previous, *stale, Instant::now());
     }
     {
         let mut crypto_lock = state.active_crypto.write().await;
@@ -859,6 +922,43 @@ mod tests {
     }
 
     #[test]
+    fn test_previous_match_server_cannot_reach_new_connection() {
+        let old_server: SocketAddr = "44.197.156.42:9076".parse().unwrap();
+        let new_server: SocketAddr = "3.144.55.184:9016".parse().unwrap();
+        assert!(is_from_active_server(new_server, Some(new_server)));
+        assert!(!is_from_active_server(old_server, Some(new_server)));
+        assert!(!is_from_active_server(old_server, None));
+    }
+
+    #[test]
+    fn test_previous_match_socket_is_fenced_after_switch() {
+        let old_key = crypto_with(0x11, 0x22);
+        let new_key = crypto_with(0x33, 0x44);
+        let cryptos = vec![new_key.clone(), old_key.clone()];
+        let old_sock: SocketAddr = "127.0.0.1:60001".parse().unwrap();
+        let new_sock: SocketAddr = "127.0.0.1:60002".parse().unwrap();
+        let now = Instant::now();
+        let stale = Some(StaleClient { addr: old_sock, since: now });
+
+        let signed = |key: &ReservationCrypto| {
+            encrypt_raw(&resign_datagram(b"match bunch", key).unwrap(), key)
+        };
+        let old_pkt = signed(&old_key);
+        let new_pkt = signed(&new_key);
+
+        assert!(is_stale_client_packet(old_sock, stale, now, &old_pkt, &cryptos));
+        assert!(!is_stale_client_packet(new_sock, stale, now, &old_pkt, &cryptos));
+        assert!(!is_stale_client_packet(old_sock, stale, now, &new_pkt, &cryptos));
+        let kept = next_stale_client(None, stale, now);
+        assert!(is_stale_client_packet(old_sock, kept, now, &old_pkt, &cryptos));
+        let moved = next_stale_client(Some(new_sock), stale, now);
+        assert!(is_stale_client_packet(new_sock, moved, now, &old_pkt, &cryptos));
+        let expired = now + STALE_CLIENT_WINDOW;
+        assert!(!is_stale_client_packet(old_sock, stale, expired, &old_pkt, &cryptos));
+        assert!(!is_stale_client_packet(old_sock, None, now, &old_pkt, &cryptos));
+    }
+
+    #[test]
     fn test_dead_forwarding_task_forces_restart() {
         // Reproduces the bug: after a match, a transient 10054 killed the C2S
         // task but `running` stayed true, so ensure_udp_proxy returned the stale
@@ -868,6 +968,7 @@ mod tests {
             local_port: AtomicU16::new(55557),
             target_server: RwLock::new(None),
             client_endpoint: RwLock::new(None),
+            stale_client: RwLock::new(None),
             active_crypto: RwLock::new(Vec::new()),
             running: AtomicBool::new(true),
             c2s_alive: AtomicBool::new(true),
@@ -885,6 +986,7 @@ mod tests {
             local_port: AtomicU16::new(55557),
             target_server: RwLock::new(None),
             client_endpoint: RwLock::new(None),
+            stale_client: RwLock::new(None),
             active_crypto: RwLock::new(Vec::new()),
             running: AtomicBool::new(true), // the old bug: still true
             c2s_alive: AtomicBool::new(false),
