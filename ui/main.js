@@ -4767,8 +4767,15 @@ function attachCloseGuard() {
     if (!winApi?.getCurrentWindow) return;
     closeGuardAttached = true;
     const appWindow = winApi.getCurrentWindow();
-    appWindow.onCloseRequested((event) => {
+    appWindow.onCloseRequested(async (event) => {
         event.preventDefault();
+        // Alt+F4 or closing from the taskbar: honour "Minimize to tray".
+        const cfg = await invoke('get_config').catch(() => ({}));
+        if (cfg.minimize_to_tray) {
+            // The backend hides the window when the setting is on (no window ACL needed).
+            invoke('app_window_minimize').catch(() => {});
+            return;
+        }
         finishAppClose(appWindow, true);
     });
 }

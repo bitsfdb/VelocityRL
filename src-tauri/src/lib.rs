@@ -3692,9 +3692,14 @@ async fn save_rlim_config(app: tauri::AppHandle, config: upk::RlimMasterConfig) 
 }
 
 #[tauri::command]
-fn app_window_minimize(app: tauri::AppHandle) -> Result<(), String> {
+async fn app_window_minimize(app: tauri::AppHandle) -> Result<(), String> {
+    let to_tray = get_config(app.clone()).await.map(|c| c.minimize_to_tray).unwrap_or(false);
     if let Some(win) = app.get_webview_window("main") {
-        win.minimize().map_err(|e| e.to_string())?;
+        if to_tray {
+            win.hide().map_err(|e| e.to_string())?;
+        } else {
+            win.minimize().map_err(|e| e.to_string())?;
+        }
     }
     Ok(())
 }
@@ -3744,9 +3749,15 @@ fn app_window_focus(app: tauri::AppHandle) -> Result<(), String> {
 }
 
 #[tauri::command]
-fn app_window_close(app: tauri::AppHandle) -> Result<(), String> {
+async fn app_window_close(app: tauri::AppHandle) -> Result<(), String> {
+    let to_tray = get_config(app.clone()).await.map(|c| c.minimize_to_tray).unwrap_or(false);
     if let Some(win) = app.get_webview_window("main") {
-        win.close().map_err(|e| e.to_string())?;
+        if to_tray {
+            // Keep running in the tray; "Exit VelocityRL" in the tray menu quits.
+            win.hide().map_err(|e| e.to_string())?;
+        } else {
+            win.close().map_err(|e| e.to_string())?;
+        }
     }
     Ok(())
 }
