@@ -9905,13 +9905,22 @@ const RLIM_CARS = (team, opp) => {
     return `<div class="rlim-preview rlim-preview-cars">${car(team, 'Team')}${car(opp, 'Opponent')}</div>`;
 };
 const RLIM_CHOICES = {
+    'rlim-hud-pos-grid': {
+        key: 'RLIM.HudBallPos.v1', fallback: '0',
+        options: [
+            { value: '0', name: 'Top right', meta: 'Under the FPS counter', thumb:
+                `<div class="rlim-preview" style="align-items:flex-end"><div class="rlim-preview-row">60.00 FPS</div><div class="rlim-preview-row"><b>Ball Speed</b></div></div>` },
+            { value: '1', name: 'Top left', meta: 'Left side of the screen', thumb:
+                `<div class="rlim-preview" style="align-items:flex-start"><div class="rlim-preview-row"><b>Ball Speed</b></div><div class="rlim-preview-row"><b>87.35 km/h</b></div></div>` },
+        ],
+    },
     'rlim-hud-unit-grid': {
         key: 'RLIM.HudBallUnit.v1', fallback: '0',
         options: [
             { value: '0', name: 'km/h', meta: 'Kilometres per hour', thumb:
-                `<div class="rlim-preview"><div class="rlim-preview-row"><b>Ball: 87 km/h</b></div></div>` },
+                `<div class="rlim-preview"><div class="rlim-preview-row"><b>87.35 km/h</b></div></div>` },
             { value: '1', name: 'mph', meta: 'Miles per hour', thumb:
-                `<div class="rlim-preview"><div class="rlim-preview-row"><b>Ball: 54 mph</b></div></div>` },
+                `<div class="rlim-preview"><div class="rlim-preview-row"><b>54.27 mph</b></div></div>` },
         ],
     },
     'rlim-mmr-who-grid': {
@@ -10195,6 +10204,7 @@ function rlimSyncControls() {
     if (anonOn) anonOn.checked = anon !== '0';
     if (anon !== '0') rlimAnonTarget = anon;
     rlimRenderChoices('rlim-hud-unit-grid');
+    rlimRenderChoices('rlim-hud-pos-grid');
     const hex = '#' + ['RLIM.HudR.v1', 'RLIM.HudG.v1', 'RLIM.HudB.v1']
         .map(k => Number(rlimCfg[k] ?? 255).toString(16).padStart(2, '0')).join('');
     const picker = document.getElementById('rlim-hud-color-picker');
