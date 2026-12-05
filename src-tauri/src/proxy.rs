@@ -396,6 +396,18 @@ static RECORDED_LOADOUT: std::sync::Mutex<Option<String>> = std::sync::Mutex::ne
 static RECORDED_TITLE: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
 
 /// Value of `name` in a raw `a=1&b=2` query string, percent-decoded.
+/// The game polls some broker routes every 3 s. Log them only when the answer
+/// changes, so the log keeps the events that matter.
+fn log_broker_change(route: &'static str, value: &str, message: impl FnOnce() -> String) {
+    static LAST: std::sync::LazyLock<std::sync::Mutex<std::collections::HashMap<&'static str, String>>> =
+        std::sync::LazyLock::new(|| std::sync::Mutex::new(std::collections::HashMap::new()));
+    let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
+    if last.get(route).map(String::as_str) != Some(value) {
+        last.insert(route, value.to_string());
+        crate::applog::event(&message());
+    }
+}
+
 fn query_param(query: &str, name: &str) -> Option<String> {
     query.split('&').find_map(|part| {
         let (k, v) = part.split_once('=')?;
@@ -2885,7 +2897,7 @@ async fn handle_broker_request(
                 .or_else(get_learned_real_name)
         }
         .unwrap_or_default();
-        crate::applog::event(&format!("broker: {path_str} queried -> responding '{name}' for GFxData_LocalPlayer_TA::ChangeName hook"));
+        log_broker_change("name", &name, || format!("broker: {path_str} queried -> responding '{name}' for GFxData_LocalPlayer_TA::ChangeName hook"));
         return Ok(Response::builder()
             .status(StatusCode::OK)
             .header("Content-Type", "text/plain; charset=utf-8")
@@ -3220,7 +3232,7 @@ async fn handle_broker_request(
             RECORDED_LOADOUT.lock().unwrap().clone().unwrap_or_default()
         };
 
-        crate::applog::event(&format!(
+        log_broker_change("lo", &digits, || format!(
             "broker: {path_str} -> {}... ({} bytes)",
             &digits[..digits.len().min(96)],
             digits.len()

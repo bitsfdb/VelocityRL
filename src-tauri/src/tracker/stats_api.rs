@@ -14,6 +14,11 @@ use tokio_tungstenite::connect_async;
 use crate::tracker::models::*;
 use crate::tracker::session_tracker::SessionTracker;
 
+/// Only the overlay window renders overlay-state. Broadcasting it to every
+/// webview made the main window run script for each Stats API message,
+/// which runs on the window thread and froze the app during matches.
+pub(crate) const OVERLAY_LABEL: &str = "tracker_overlay";
+
 pub async fn run_stats_api_loop(app: AppHandle, tracker: Arc<Mutex<SessionTracker>>) {
     let mut last_connected = false;
     let mut last_fix_attempt: Option<std::time::Instant> = None;
@@ -31,7 +36,7 @@ pub async fn run_stats_api_loop(app: AppHandle, tracker: Arc<Mutex<SessionTracke
             (t.config.ws_url.clone(), update)
         };
         if let Some(payload) = status_update {
-            let _ = app.emit("overlay-state", payload);
+            let _ = app.emit_to(OVERLAY_LABEL, "overlay-state", payload);
         }
         let is_overlay_enabled = crate::tracker::commands::tracker_load_session(app.clone())
             .map(|s| s.master_enabled).unwrap_or(false);
@@ -52,7 +57,7 @@ pub async fn run_stats_api_loop(app: AppHandle, tracker: Arc<Mutex<SessionTracke
                     t.status_detail = "Stats API connected".into();
                     let payload = t.to_overlay_payload();
                     drop(t);
-                    let _ = app.emit("overlay-state", payload);
+                    let _ = app.emit_to(OVERLAY_LABEL, "overlay-state", payload);
                 }
 
                 let (_, mut read) = ws_stream.split();
@@ -87,7 +92,7 @@ pub async fn run_stats_api_loop(app: AppHandle, tracker: Arc<Mutex<SessionTracke
                     t.status_detail = detail.clone();
                     let payload = t.to_overlay_payload();
                     drop(t);
-                    let _ = app.emit("overlay-state", payload);
+                    let _ = app.emit_to(OVERLAY_LABEL, "overlay-state", payload);
                 }
             }
         }
@@ -99,7 +104,7 @@ pub async fn run_stats_api_loop(app: AppHandle, tracker: Arc<Mutex<SessionTracke
             t.is_match_active = false;
             let payload = t.to_overlay_payload();
             drop(t);
-            let _ = app.emit("overlay-state", payload);
+            let _ = app.emit_to(OVERLAY_LABEL, "overlay-state", payload);
         }
 
         sleep(Duration::from_secs(3)).await;
@@ -169,9 +174,19 @@ fn process_event(app: &AppHandle, tracker: &Arc<Mutex<SessionTracker>>, raw: &st
         _ => {}
     }
 
+    // UpdateState arrives many times a second during a match: send at most
+    // four of those per second; discrete match events always go through.
+    if envelope.event == "UpdateState" {
+        static LAST_STATE_EMIT: Mutex<Option<std::time::Instant>> = Mutex::new(None);
+        let mut last = LAST_STATE_EMIT.lock().unwrap_or_else(|e| e.into_inner());
+        if last.is_some_and(|at| at.elapsed() < Duration::from_millis(250)) {
+            return;
+        }
+        *last = Some(std::time::Instant::now());
+    }
     let payload = t.to_overlay_payload();
     drop(t);
-    let _ = app.emit("overlay-state", payload);
+    let _ = app.emit_to(OVERLAY_LABEL, "overlay-state", payload);
 }
 
 pub fn simulate_fake_match(app: &AppHandle, tracker: &Arc<Mutex<SessionTracker>>, win: bool) {
@@ -200,5 +215,5 @@ pub fn simulate_fake_match(app: &AppHandle, tracker: &Arc<Mutex<SessionTracker>>
 
     let payload = t.to_overlay_payload();
     drop(t);
-    let _ = app.emit("overlay-state", payload);
+    let _ = app.emit_to(OVERLAY_LABEL, "overlay-state", payload);
 }

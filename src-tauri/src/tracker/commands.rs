@@ -10,6 +10,8 @@ use tauri::{AppHandle, Emitter, Manager, State};
 use crate::tracker::models::*;
 use crate::tracker::session_tracker::SessionTracker;
 
+use crate::tracker::stats_api::OVERLAY_LABEL;
+
 #[tauri::command]
 pub async fn get_overlay_state(tracker: State<'_, Arc<Mutex<SessionTracker>>>) -> Result<OverlayStatePayload, String> {
     let t = tracker.lock().map_err(|e| e.to_string())?;
@@ -29,7 +31,7 @@ pub async fn reset_session(tracker: State<'_, Arc<Mutex<SessionTracker>>>, app: 
     t.reset_session();
     let payload = t.to_overlay_payload();
     drop(t);
-    let _ = app.emit("overlay-state", &payload);
+    let _ = app.emit_to(OVERLAY_LABEL, "overlay-state", &payload);
     Ok(payload)
 }
 
@@ -56,7 +58,7 @@ pub async fn set_overlay_config(
     t.config = config;
     let payload = t.to_overlay_payload();
     drop(t);
-    let _ = app.emit("overlay-state", &payload);
+    let _ = app.emit_to(OVERLAY_LABEL, "overlay-state", &payload);
     Ok(())
 }
 
@@ -73,7 +75,7 @@ pub async fn update_player_skill(
     }
     let payload = t.to_overlay_payload();
     drop(t);
-    let _ = app.emit("overlay-state", &payload);
+    let _ = app.emit_to(OVERLAY_LABEL, "overlay-state", &payload);
     Ok(())
 }
 
@@ -88,7 +90,7 @@ pub async fn tracker_set_playlist(
     t.config.playlist = playlist;
     let payload = t.to_overlay_payload();
     drop(t);
-    let _ = app.emit("overlay-state", &payload);
+    let _ = app.emit_to(OVERLAY_LABEL, "overlay-state", &payload);
     Ok(payload)
 }
 
