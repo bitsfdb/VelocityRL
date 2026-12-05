@@ -10157,7 +10157,7 @@ const RLIM_LOOK_SLOTS = [
 ];
 const RLIM_DEFAULT_BODY = 23; // Octane, the game's default car
 const RLIM_MMR_TYPE_NOTES = {
-    '1': 'Shows [1254] Name during the match and [1258 + 4] Name at the end, on both scoreboards and the "Scored by" card.',
+    '1': 'Shows [1254] before each name during the match and [1258 + 4] at the end, on both scoreboards. Names themselves are not changed.',
     '0': "Shows the game's own MMR label and change next to each player, on both scoreboards.",
 };
 const RLIM_TEAM = '#3ccf6e', RLIM_OPPONENT = '#ff4d4d', RLIM_PLAIN = '#6f747d';
