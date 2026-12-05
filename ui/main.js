@@ -10207,6 +10207,11 @@ function rlimSyncControls() {
     rlimRenderChoices('rlim-hud-pos-grid');
     const hex = '#' + ['RLIM.HudR.v1', 'RLIM.HudG.v1', 'RLIM.HudB.v1']
         .map(k => Number(rlimCfg[k] ?? 255).toString(16).padStart(2, '0')).join('');
+    const alphaEl = document.getElementById('rlim-hud-alpha');
+    const pct = Math.round(Number(rlimCfg['RLIM.HudA.v1'] ?? 92) / 2.55);
+    if (alphaEl && document.activeElement !== alphaEl) alphaEl.value = pct;
+    const alphaTxt = document.getElementById('rlim-hud-alpha-value');
+    if (alphaTxt) alphaTxt.textContent = pct + '%';
     const picker = document.getElementById('rlim-hud-color-picker');
     const hexBox = document.getElementById('rlim-hud-color-hex');
     if (picker) picker.value = hex;
@@ -10240,6 +10245,13 @@ async function initRlimCfg() {
         rlimSyncControls();
     };
     document.getElementById('rlim-hud-color-picker')?.addEventListener('change', e => saveHudColor(e.target.value));
+    const alphaEl = document.getElementById('rlim-hud-alpha');
+    alphaEl?.addEventListener('input', () => {
+        const t = document.getElementById('rlim-hud-alpha-value');
+        if (t) t.textContent = alphaEl.value + '%';
+    });
+    alphaEl?.addEventListener('change', () =>
+        rlimSave({ 'RLIM.HudA.v1': String(Math.round(Number(alphaEl.value) * 2.55)) }));
     document.getElementById('rlim-hud-color-hex')?.addEventListener('change', e => saveHudColor(e.target.value));
     for (const [id, key] of [['rlim-hud-fps', 'RLIM.HudFps.v1'], ['rlim-hud-ball', 'RLIM.HudBall.v1']]) {
         document.getElementById(id)?.addEventListener('change', e => rlimSave({ [key]: e.target.checked ? '1' : '0' }));

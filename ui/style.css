@@ -4495,3 +4495,19 @@ select option {
 .rlim-swatch-plain { background: #6f747d; }
 .rlim-swatch-team { background: #3ccf6e; }
 .rlim-swatch-opp { background: #ff4d4d; }
+
+.rlim-hud-opacity {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    margin-top: 12px;
+}
+.rlim-hud-opacity input[type="range"] {
+    flex: 1;
+    accent-color: var(--accent, #3b82f6);
+}
+#rlim-hud-alpha-value {
+    min-width: 40px;
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+}
