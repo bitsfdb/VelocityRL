@@ -9905,6 +9905,15 @@ const RLIM_CARS = (team, opp) => {
     return `<div class="rlim-preview rlim-preview-cars">${car(team, 'Team')}${car(opp, 'Opponent')}</div>`;
 };
 const RLIM_CHOICES = {
+    'rlim-hud-unit-grid': {
+        key: 'RLIM.HudBallUnit.v1', fallback: '0',
+        options: [
+            { value: '0', name: 'km/h', meta: 'Kilometres per hour', thumb:
+                `<div class="rlim-preview"><div class="rlim-preview-row"><b>Ball: 87 km/h</b></div></div>` },
+            { value: '1', name: 'mph', meta: 'Miles per hour', thumb:
+                `<div class="rlim-preview"><div class="rlim-preview-row"><b>Ball: 54 mph</b></div></div>` },
+        ],
+    },
     'rlim-mmr-who-grid': {
         key: 'RLIM.MMRWho.v1', fallback: '3',
         options: [
@@ -10178,9 +10187,14 @@ function rlimSyncControls() {
     const mmrOn = document.getElementById('rlim-mmr-enabled');
     const anonOn = document.getElementById('rlim-anon-enabled');
     if (mmrOn) mmrOn.checked = rlimCfg['RLIM.MMR.v1'] === '1';
+    for (const [id, key] of [['rlim-hud-fps', 'RLIM.HudFps.v1'], ['rlim-hud-ball', 'RLIM.HudBall.v1']]) {
+        const el = document.getElementById(id);
+        if (el) el.checked = rlimCfg[key] === '1';
+    }
     const anon = rlimCfg['RLIM.AnonCars.v1'] || '0';
     if (anonOn) anonOn.checked = anon !== '0';
     if (anon !== '0') rlimAnonTarget = anon;
+    rlimRenderChoices('rlim-hud-unit-grid');
     rlimRenderChoices('rlim-mmr-who-grid');
     rlimRenderChoices('rlim-mmr-source-grid');
     rlimRenderChoices('rlim-anon-target-grid');
@@ -10202,6 +10216,9 @@ async function initRlimCfg() {
     rlimSyncControls();
     document.getElementById('rlim-mmr-enabled')?.addEventListener('change', e =>
         rlimSave({ 'RLIM.MMR.v1': e.target.checked ? '1' : '0' }));
+    for (const [id, key] of [['rlim-hud-fps', 'RLIM.HudFps.v1'], ['rlim-hud-ball', 'RLIM.HudBall.v1']]) {
+        document.getElementById(id)?.addEventListener('change', e => rlimSave({ [key]: e.target.checked ? '1' : '0' }));
+    }
     const anonOn = document.getElementById('rlim-anon-enabled');
     anonOn?.addEventListener('change', async () => {
         await rlimSave({ 'RLIM.AnonCars.v1': anonOn.checked ? rlimAnonTarget : '0' });
