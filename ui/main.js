@@ -10178,6 +10178,17 @@ const RLIM_CARS = (team, opp) => {
     return `<div class="rlim-preview rlim-preview-cars">${car(team, 'Team')}${car(opp, 'Opponent')}</div>`;
 };
 const RLIM_CHOICES = {
+    'rlim-mmr-who-grid': {
+        key: 'RLIM.MMRWho.v1', fallback: '3',
+        options: [
+            { value: '3', name: 'Everyone', meta: 'You and all players', thumb:
+                `<div class="rlim-preview"><div class="rlim-preview-row"><b>[1254]</b> You</div><div class="rlim-preview-row"><b>[1130]</b> Player 2</div></div>` },
+            { value: '1', name: 'Only me', meta: 'Your own row', thumb:
+                `<div class="rlim-preview"><div class="rlim-preview-row"><b>[1254]</b> You</div><div class="rlim-preview-row">Player 2</div></div>` },
+            { value: '2', name: 'Only others', meta: 'Everyone but you', thumb:
+                `<div class="rlim-preview"><div class="rlim-preview-row">You</div><div class="rlim-preview-row"><b>[1130]</b> Player 2</div></div>` },
+        ],
+    },
     'rlim-mmr-source-grid': {
         key: 'RLIM.MMRSource.v1', fallback: '1',
         options: [
@@ -10443,6 +10454,7 @@ function rlimSyncControls() {
     const anon = rlimCfg['RLIM.AnonCars.v1'] || '0';
     if (anonOn) anonOn.checked = anon !== '0';
     if (anon !== '0') rlimAnonTarget = anon;
+    rlimRenderChoices('rlim-mmr-who-grid');
     rlimRenderChoices('rlim-mmr-source-grid');
     rlimRenderChoices('rlim-anon-target-grid');
 }
