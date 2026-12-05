@@ -1205,11 +1205,43 @@ fn hosts_has_pair(text: &str, ip: &str, host: &str) -> bool {
     })
 }
 
+/// Decode a hosts file whatever encoding it was saved in. Windows hosts files
+/// are often ANSI (non-ASCII comments) or UTF-16 (saved as "Unicode" in
+/// Notepad), and treating them as UTF-8 used to stop the proxy with a false
+/// anti-virus error. The file is always written back as plain UTF-8.
+fn decode_hosts_bytes(bytes: &[u8]) -> String {
+    if let Some(rest) = bytes.strip_prefix(&[0xEF, 0xBB, 0xBF]) {
+        return String::from_utf8_lossy(rest).into_owned();
+    }
+    let utf16 = |rest: &[u8], be: bool| {
+        let units: Vec<u16> = rest
+            .chunks_exact(2)
+            .map(|c| if be { u16::from_be_bytes([c[0], c[1]]) } else { u16::from_le_bytes([c[0], c[1]]) })
+            .collect();
+        String::from_utf16_lossy(&units)
+    };
+    if let Some(rest) = bytes.strip_prefix(&[0xFF, 0xFE]) {
+        return utf16(rest, false);
+    }
+    if let Some(rest) = bytes.strip_prefix(&[0xFE, 0xFF]) {
+        return utf16(rest, true);
+    }
+    match std::str::from_utf8(bytes) {
+        Ok(s) => s.to_string(),
+        // ANSI: host entries are ASCII, so mapping each byte to a char is
+        // enough; only non-ASCII comment text changes.
+        Err(_) => bytes.iter().map(|&b| b as char).collect(),
+    }
+}
+
+fn read_hosts_text(p: &Path) -> std::io::Result<String> {
+    fs::read(p).map(|b| decode_hosts_bytes(&b))
+}
+
 fn config_hosts_complete() -> bool {
-    let Ok(bytes) = fs::read(hosts_path()) else {
+    let Ok(text) = read_hosts_text(&hosts_path()) else {
         return false;
     };
-    let text = String::from_utf8_lossy(&bytes);
     let pairs = active_config_host_pairs();
     let name_spoof_on = pairs.iter().any(|(_, host)| *host == "api.epicgames.dev");
     if !name_spoof_on && hosts_has_pair(&text, "127.0.0.1", "api.epicgames.dev") {
@@ -1221,10 +1253,9 @@ fn config_hosts_complete() -> bool {
 }
 
 fn psynet_hosts_redirected() -> bool {
-    let Ok(bytes) = fs::read(hosts_path()) else {
+    let Ok(text) = read_hosts_text(&hosts_path()) else {
         return false;
     };
-    let text = String::from_utf8_lossy(&bytes);
     hosts_has_pair(&text, "127.0.0.1", "config.psynet.gg")
         || hosts_has_pair(&text, "127.0.0.1", "api.rlpp.psynet.gg")
         || hosts_has_pair(&text, "127.0.0.1", "ws.rlpp.psynet.gg")
@@ -2150,7 +2181,7 @@ pub fn write_config_hosts_direct() -> Result<(), String> {
         .creation_flags(CREATE_NO_WINDOW)
         .status();
 
-    let content = match fs::read_to_string(&p) {
+    let content = match read_hosts_text(&p) {
         Ok(c) => c,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
         Err(e) => {
@@ -2348,7 +2379,7 @@ pub fn revert_config_hosts() -> Result<(), String> {
                         let _ = fs::set_permissions(&p, perms);
                     }
                 }
-                if let Ok(content) = fs::read_to_string(&p) {
+                if let Ok(content) = read_hosts_text(&p) {
                     let cleaned: Vec<&str> = content
                         .lines()
                         .filter(|line| !hosts_line_is_managed(line))
@@ -3384,3 +3415,40 @@ exit 0
     }
 }
 
+
+#[cfg(test)]
+mod hosts_encoding_tests {
+    use super::decode_hosts_bytes;
+
+    const LINE: &str = "127.0.0.1 config.psynet.gg";
+
+    #[test]
+    fn decodes_utf8_with_and_without_bom() {
+        assert_eq!(decode_hosts_bytes(LINE.as_bytes()), LINE);
+        let mut bom = vec![0xEF, 0xBB, 0xBF];
+        bom.extend_from_slice(LINE.as_bytes());
+        assert_eq!(decode_hosts_bytes(&bom), LINE);
+    }
+
+    #[test]
+    fn decodes_utf16_le_and_be() {
+        let mut le = vec![0xFF, 0xFE];
+        let mut be = vec![0xFE, 0xFF];
+        for u in LINE.encode_utf16() {
+            le.extend_from_slice(&u.to_le_bytes());
+            be.extend_from_slice(&u.to_be_bytes());
+        }
+        assert_eq!(decode_hosts_bytes(&le), LINE);
+        assert_eq!(decode_hosts_bytes(&be), LINE);
+    }
+
+    #[test]
+    fn decodes_ansi_with_non_ascii_comment() {
+        // "# caf\xe9" is invalid UTF-8 (Windows-1252 é).
+        let mut ansi = b"# caf\xe9\r\n".to_vec();
+        ansi.extend_from_slice(LINE.as_bytes());
+        let text = decode_hosts_bytes(&ansi);
+        assert!(text.lines().any(|l| l == LINE));
+        assert!(text.starts_with("# caf"));
+    }
+}
