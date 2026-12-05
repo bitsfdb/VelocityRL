@@ -4469,9 +4469,6 @@ select option {
 .rlim-cfg-label { min-width: 96px; color: var(--muted); font-size: 12.5px; font-weight: 500; }
 .rlim-cfg-note { margin: 0; font-size: 12px; line-height: 1.5; color: var(--muted); }
 .rlim-cfg-subtitle { margin: 0 0 4px; font-size: 14px; font-weight: 600; color: var(--text); }
-.rlim-select-wrap { padding-right: 30px; cursor: pointer; }
-.rlim-select-wrap .catalog-dropdown { max-width: 320px; min-width: 200px; }
-.rlim-select-chevron { position: absolute; right: 10px; color: var(--muted); pointer-events: none; }
 .rlim-look-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; }
 .rlim-look-head .action-btn { flex-shrink: 0; }
 .rlim-look-slots { display: flex; flex-wrap: wrap; gap: 6px; }
@@ -4493,3 +4490,12 @@ select option {
 .rlim-look-thumb-default, .rlim-look-thumb-empty { display: flex; align-items: center; justify-content: center; height: 100%; }
 .rlim-look-thumb-default { font-size: 11px; font-weight: 700; letter-spacing: 1.5px; color: var(--muted); }
 .rlim-look-bottom { justify-content: center; }
+.rlim-choice-block { display: flex; flex-direction: column; gap: 8px; }
+.rlim-choice-grid { grid-template-columns: repeat(auto-fill, minmax(170px, 210px)) !important; }
+.rlim-preview { display: flex; flex-direction: column; justify-content: center; gap: 5px; height: 100%; padding: 10px 12px; font-size: 11.5px; color: var(--text); }
+.rlim-preview-row { padding: 4px 7px; border-radius: 4px; background: rgba(61, 139, 255, 0.18); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.rlim-preview-row b { font-weight: 700; }
+.rlim-preview-split { display: flex; justify-content: space-between; gap: 8px; }
+.rlim-gold { color: #ffed83; }
+.rlim-preview-cap { font-size: 10px; color: var(--muted); text-align: center; }
+.rlim-preview-cars { flex-direction: row; align-items: center; justify-content: center; gap: 14px; }

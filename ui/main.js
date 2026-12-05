@@ -10335,18 +10335,75 @@ async function rlimRenderLook() {
     rlimRenderGrid();
 }
 
+const RLIM_CAR_SVG = color => `<svg width="34" height="20" viewBox="0 0 34 20" aria-hidden="true"><path d="M3 14 L6 8 Q8 5 12 5 L21 5 Q25 5 28 9 L31 12 Q32 14 30 15 L4 15 Q2 15 3 14 Z" fill="${color}"/><circle cx="9" cy="15.5" r="3" fill="#1c1c1f" stroke="${color}" stroke-width="1.5"/><circle cx="25" cy="15.5" r="3" fill="#1c1c1f" stroke="${color}" stroke-width="1.5"/></svg>`;
+const RLIM_BLUE = '#3d8bff', RLIM_ORANGE = '#ff8a2b', RLIM_PLAIN = '#7d828c';
+const RLIM_CHOICES = {
+    'rlim-mmr-type-grid': {
+        key: 'RLIM.MmrType.v1', fallback: '1',
+        options: [
+            { value: '1', name: 'BakkesMod', meta: 'In the name', thumb:
+                `<div class="rlim-preview"><div class="rlim-preview-row"><b>[1254]</b> Zentity</div><div class="rlim-preview-row"><b>[1258 + 4]</b> Zentity</div><span class="rlim-preview-cap">During · after the match</span></div>` },
+            { value: '0', name: 'Psyonix', meta: "Game's own label", thumb:
+                `<div class="rlim-preview"><div class="rlim-preview-row rlim-preview-split"><span>Zentity</span><span><b class="rlim-gold">+4</b> 1258</span></div><span class="rlim-preview-cap">Next to each player</span></div>` },
+        ],
+    },
+    'rlim-anon-target-grid': {
+        key: 'RLIM.AnonCars.v1', fallback: '3',
+        options: [
+            { value: '3', name: 'Everyone', meta: 'Teammates and opponents', thumb:
+                `<div class="rlim-preview rlim-preview-cars">${RLIM_CAR_SVG(RLIM_PLAIN)}${RLIM_CAR_SVG(RLIM_PLAIN)}</div>` },
+            { value: '1', name: 'Teammates', meta: 'Only your team', thumb:
+                `<div class="rlim-preview rlim-preview-cars">${RLIM_CAR_SVG(RLIM_PLAIN)}${RLIM_CAR_SVG(RLIM_ORANGE)}</div>` },
+            { value: '2', name: 'Opponents', meta: 'Only the other team', thumb:
+                `<div class="rlim-preview rlim-preview-cars">${RLIM_CAR_SVG(RLIM_BLUE)}${RLIM_CAR_SVG(RLIM_PLAIN)}</div>` },
+        ],
+    },
+};
+let rlimAnonTarget = '3';
+
+function rlimChoiceValue(gridId) {
+    const def = RLIM_CHOICES[gridId];
+    if (gridId === 'rlim-anon-target-grid') return rlimAnonTarget;
+    return rlimCfg[def.key] || def.fallback;
+}
+
+function rlimRenderChoices(gridId) {
+    const grid = document.getElementById(gridId);
+    const def = RLIM_CHOICES[gridId];
+    if (!grid || !def) return;
+    const current = rlimChoiceValue(gridId);
+    grid.innerHTML = '';
+    for (const opt of def.options) {
+        const card = rlimMakeCard({
+            id: opt.value, name: opt.name, meta: opt.meta, color: 'var(--muted)',
+            thumbHtml: opt.thumb, selected: opt.value === current,
+            onPick: async () => {
+                if (gridId === 'rlim-anon-target-grid') {
+                    rlimAnonTarget = opt.value;
+                    if ((rlimCfg[def.key] || '0') !== '0') await rlimSave({ [def.key]: opt.value });
+                } else {
+                    await rlimSave({ [def.key]: opt.value });
+                }
+                rlimSyncControls();
+            },
+        });
+        card.setAttribute('role', 'radio');
+        card.setAttribute('aria-checked', String(opt.value === current));
+        grid.append(card);
+    }
+}
+
 function rlimSyncControls() {
     const mmrOn = document.getElementById('rlim-mmr-enabled');
-    const mmrType = document.getElementById('rlim-mmr-type');
     const anonOn = document.getElementById('rlim-anon-enabled');
-    const anonTarget = document.getElementById('rlim-anon-target');
     if (mmrOn) mmrOn.checked = rlimCfg['RLIM.MMR.v1'] === '1';
-    if (mmrType) mmrType.value = rlimCfg['RLIM.MmrType.v1'] || '1';
     const note = document.getElementById('rlim-mmr-type-note');
-    if (note) note.textContent = RLIM_MMR_TYPE_NOTES[mmrType?.value || '1'];
+    if (note) note.textContent = RLIM_MMR_TYPE_NOTES[rlimChoiceValue('rlim-mmr-type-grid')];
     const anon = rlimCfg['RLIM.AnonCars.v1'] || '0';
     if (anonOn) anonOn.checked = anon !== '0';
-    if (anonTarget && anon !== '0') anonTarget.value = anon;
+    if (anon !== '0') rlimAnonTarget = anon;
+    rlimRenderChoices('rlim-mmr-type-grid');
+    rlimRenderChoices('rlim-anon-target-grid');
 }
 
 async function initRlimCfg() {
@@ -10355,16 +10412,10 @@ async function initRlimCfg() {
     rlimSyncControls();
     document.getElementById('rlim-mmr-enabled')?.addEventListener('change', e =>
         rlimSave({ 'RLIM.MMR.v1': e.target.checked ? '1' : '0' }));
-    document.getElementById('rlim-mmr-type')?.addEventListener('change', async e => {
-        await rlimSave({ 'RLIM.MmrType.v1': e.target.value });
-        rlimSyncControls();
-    });
     const anonOn = document.getElementById('rlim-anon-enabled');
-    const anonTarget = document.getElementById('rlim-anon-target');
-    anonOn?.addEventListener('change', () =>
-        rlimSave({ 'RLIM.AnonCars.v1': anonOn.checked ? anonTarget.value : '0' }));
-    anonTarget?.addEventListener('change', () => {
-        if (anonOn?.checked) rlimSave({ 'RLIM.AnonCars.v1': anonTarget.value });
+    anonOn?.addEventListener('change', async () => {
+        await rlimSave({ 'RLIM.AnonCars.v1': anonOn.checked ? rlimAnonTarget : '0' });
+        rlimSyncControls();
     });
     document.getElementById('rlim-anon-reset')?.addEventListener('click', async () => {
         const changes = {};
