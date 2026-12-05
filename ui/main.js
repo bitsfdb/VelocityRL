@@ -9908,9 +9908,9 @@ const RLIM_CHOICES = {
     'rlim-hud-pos-grid': {
         key: 'RLIM.HudBallPos.v1', fallback: '0',
         options: [
-            { value: '0', name: 'Top right', meta: 'Under the FPS counter', thumb:
-                `<div class="rlim-preview" style="align-items:flex-end"><div class="rlim-preview-row">60.00 FPS</div><div class="rlim-preview-row"><b>Ball Speed</b></div></div>` },
-            { value: '1', name: 'Top left', meta: 'Left side of the screen', thumb:
+            { value: '0', name: 'Top right', meta: 'Top-right corner of the screen', thumb:
+                `<div class="rlim-preview" style="align-items:flex-end"><div class="rlim-preview-row"><b>Ball Speed</b></div><div class="rlim-preview-row"><b>87.35 km/h</b></div></div>` },
+            { value: '1', name: 'Top left', meta: 'Top-left corner of the screen', thumb:
                 `<div class="rlim-preview" style="align-items:flex-start"><div class="rlim-preview-row"><b>Ball Speed</b></div><div class="rlim-preview-row"><b>87.35 km/h</b></div></div>` },
         ],
     },
