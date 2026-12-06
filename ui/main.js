@@ -10287,24 +10287,13 @@ async function rlimRefreshImages() {
 function rlimWireImagePickers() {
     document.getElementById('rlim-pack-import')?.addEventListener('click', async () => {
         try {
-            const path = await openDialog({ multiple: false, title: 'Choose a pack (.json or .zip)', filters: [{ name: 'Pack', extensions: ['zip', 'json'] }] });
+            const path = await openDialog({ multiple: false, title: 'Choose a pack (.zip)', filters: [{ name: 'Pack', extensions: ['zip'] }] });
             if (!path) return;
             const res = await invoke('import_custom_packs', { path: Array.isArray(path) ? path[0] : path });
             if (res.skipped?.length) showToast(`Imported ${res.imported.length}, skipped ${res.skipped.length}: ${res.skipped.join('; ')}`, 'error', 12000);
             await rlimRefreshImages();
         } catch (e) {
             showToast(`Could not import that: ${e}`, 'error');
-        }
-    });
-    document.getElementById('rlim-ball-image')?.addEventListener('click', async () => {
-        try {
-            const path = await openDialog({ multiple: false, title: 'Choose a ball image', filters: [{ name: 'Image', extensions: ['png', 'jpg', 'jpeg', 'webp'] }] });
-            if (!path) return;
-            const entry = await invoke('import_ball_image', { path: Array.isArray(path) ? path[0] : path });
-            rlimCfg = await invoke('apply_custom_pack', { id: entry.id });
-            await rlimRefreshImages();
-        } catch (e) {
-            showToast(`Could not use that image: ${e}`, 'error');
         }
     });
     for (const kind of ['decal', 'ball']) {

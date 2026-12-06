@@ -209,19 +209,6 @@ pub struct ImportResult {
     skipped: Vec<String>,
 }
 
-fn import_json_file(path: &Path, result: &mut ImportResult) -> Result<(), String> {
-    let text = std::fs::read_to_string(path).map_err(|e| format!("could not read {}: {e}", path.display()))?;
-    let base = path.parent().unwrap_or(Path::new(".")).to_path_buf();
-    for def in parse_pack_json(&text)? {
-        let mut read = |f: &str| std::fs::read(base.join(f)).ok();
-        match store_pack(&def, &mut read) {
-            Ok(e) => result.imported.push(e),
-            Err(e) => result.skipped.push(format!("{}: {e}", def.name)),
-        }
-    }
-    Ok(())
-}
-
 fn import_zip_file(path: &Path, result: &mut ImportResult) -> Result<(), String> {
     let file = std::fs::File::open(path).map_err(|e| format!("could not open {}: {e}", path.display()))?;
     let mut zip = zip::ZipArchive::new(file).map_err(|e| format!("not a valid zip: {e}"))?;
@@ -262,15 +249,14 @@ fn import_zip_file(path: &Path, result: &mut ImportResult) -> Result<(), String>
     Ok(())
 }
 
-/// Import a pack .json (images next to it) or a .zip with one or more packs.
+/// Import a .zip with one or more packs.
 #[tauri::command]
 pub fn import_custom_packs(path: String) -> Result<ImportResult, String> {
     let p = Path::new(&path);
     let mut result = ImportResult { imported: Vec::new(), skipped: Vec::new() };
     match p.extension().and_then(|e| e.to_str()).map(|e| e.to_ascii_lowercase()).as_deref() {
         Some("zip") => import_zip_file(p, &mut result)?,
-        Some("json") => import_json_file(p, &mut result)?,
-        _ => return Err("Choose a pack .json or .zip file".into()),
+        _ => return Err("Choose a pack .zip file".into()),
     }
     if result.imported.is_empty() {
         let why = result.skipped.join("; ");
@@ -282,15 +268,6 @@ pub fn import_custom_packs(path: String) -> Result<ImportResult, String> {
         result.skipped.len()
     ));
     Ok(result)
-}
-
-/// A single picture as a ball pack (its Diffuse slot), added to the library.
-#[tauri::command]
-pub fn import_ball_image(path: String) -> Result<LibraryEntry, String> {
-    let name = Path::new(&path).file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "Ball".into());
-    let def = PackDef { name, kind: Kind::Ball, body: None, files: vec![("D".into(), path.clone())] };
-    let mut read = |f: &str| std::fs::read(f).ok();
-    store_pack(&def, &mut read)
 }
 
 fn read_entry(id: &str) -> Option<LibraryEntry> {
@@ -387,9 +364,11 @@ pub fn delete_custom_pack(id: String) -> Result<BTreeMap<String, String>, String
 pub fn served_png(path: &str) -> Option<Vec<u8>> {
     let rest = path.strip_prefix("/rlim/")?;
     let mut parts = rest.split('/');
-    let kind = Kind::parse(parts.next()?).ok()?;
+    // The proxy lowercases request paths, so match kind and slot in any case.
+    let kind = Kind::parse(&parts.next()?.to_ascii_lowercase()).ok()?;
     let _hash = parts.next()?;
-    let slot = parts.next()?.split(['.', '?']).next()?;
+    let slot = parts.next()?.split(['.', '?']).next()?.to_ascii_uppercase();
+    let slot = slot.as_str();
     let known = match kind {
         Kind::Decal => DECAL_SLOTS.iter().any(|(c, _, _)| *c == slot),
         Kind::Ball => BALL_SLOTS.iter().any(|(c, _)| *c == slot),
@@ -433,6 +412,15 @@ mod tests {
     #[test]
     fn zip_keys_ignore_case_and_separators() {
         assert_eq!(zip_key("Pack\\Printstream_FEN_Diffuse.png"), "pack/printstream_fen_diffuse.png");
+    }
+
+    #[test]
+    fn slot_lookup_ignores_case() {
+        // Lowercased by the proxy: still a known slot (file may not exist here).
+        let p = "/rlim/decal/abc/bd.png";
+        let rest = p.strip_prefix("/rlim/").unwrap();
+        let slot = rest.split('/').nth(2).unwrap().split(['.', '?']).next().unwrap().to_ascii_uppercase();
+        assert!(DECAL_SLOTS.iter().any(|(c, _, _)| *c == slot));
     }
 
     #[test]
