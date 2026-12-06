@@ -10243,14 +10243,16 @@ const RLIM_SLOT_NAMES = {
     D: 'Colors', N: 'Bump', M: 'Mask',
 };
 
+// The car's name for a body product ID, or '' when it isn't in the item list.
 function rlimCarName(bodyId) {
-    if (!bodyId) return '';
-    const car = Array.isArray(items) ? items.find(it => String(it.id) === String(bodyId)) : null;
-    return car?.name || `car ${bodyId}`;
+    if (!bodyId || !Array.isArray(items)) return '';
+    const car = items.find(it => it && Number(it.ID ?? it.id) === Number(bodyId));
+    return car ? String(car.Product || car.product || '') : '';
 }
 
 function rlimPackLine(p) {
-    const parts = [p.kind === 'decal' ? `Decal${p.body ? ` for ${escHtml(rlimCarName(p.body))}` : ''}` : 'Ball'];
+    const car = p.kind === 'decal' ? rlimCarName(p.body) : '';
+    const parts = [p.kind === 'decal' ? (car ? `Decal for ${escHtml(car)}` : 'Decal') : 'Ball'];
     parts.push(p.slots.map(c => RLIM_SLOT_NAMES[c] || c).join(', '));
     return parts.join(' &middot; ');
 }
