@@ -3897,6 +3897,37 @@ fn exit_app() -> ! {
     std::process::exit(0);
 }
 
+/// On the first freeze of a session, save a small minidump (thread stacks) of
+/// this process to the logs folder so the blocked call can be identified.
+#[cfg(windows)]
+fn write_freeze_dump_once() {
+    use std::os::windows::ffi::OsStrExt;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use windows_sys::Win32::Foundation::{CloseHandle, GENERIC_WRITE, INVALID_HANDLE_VALUE};
+    use windows_sys::Win32::Storage::FileSystem::{CreateFileW, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL};
+    use windows_sys::Win32::System::Diagnostics::Debug::{MiniDumpWithThreadInfo, MiniDumpWriteDump};
+    use windows_sys::Win32::System::Threading::{GetCurrentProcess, GetCurrentProcessId};
+    static DONE: AtomicBool = AtomicBool::new(false);
+    if DONE.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    let Some(dir) = applog::get_logs_dir_path() else { return };
+    let path = dir.join(format!("freeze-{}.dmp", chrono::Local::now().format("%Y%m%d-%H%M%S")));
+    let wide: Vec<u16> = path.as_os_str().encode_wide().chain(std::iter::once(0)).collect();
+    unsafe {
+        let file = CreateFileW(wide.as_ptr(), GENERIC_WRITE, 0, std::ptr::null(), CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, std::ptr::null_mut());
+        if file == INVALID_HANDLE_VALUE {
+            return;
+        }
+        let ok = MiniDumpWriteDump(GetCurrentProcess(), GetCurrentProcessId(), file, MiniDumpWithThreadInfo, std::ptr::null(), std::ptr::null(), std::ptr::null());
+        CloseHandle(file);
+        applog::event(&format!("watchdog: freeze dump {} ({})", path.display(), if ok != 0 { "saved" } else { "failed" }));
+    }
+}
+
+#[cfg(not(windows))]
+fn write_freeze_dump_once() {}
+
 /// Logs when the window thread, which delivers input and IPC, stops responding.
 fn spawn_window_thread_watchdog(app: tauri::AppHandle) {
     const LIMIT: std::time::Duration = std::time::Duration::from_secs(5);
@@ -3909,6 +3940,7 @@ fn spawn_window_thread_watchdog(app: tauri::AppHandle) {
         }
         if rx.recv_timeout(LIMIT).is_err() {
             applog::event("watchdog: window thread not responding for 5s");
+            write_freeze_dump_once();
             if rx.recv().is_err() {
                 break;
             }
