@@ -1,3 +1,10 @@
+/*
+ * velocityrl
+ * Copyright (c) 2026 bits (https://github.com/bitsfdb/velocityrl)
+ * 
+ * Licensed under the GNU General Public License v3.0.
+ * unauthorized rebranding or stripping of this copyright notice is strictly prohibited.
+ */
 //! Custom car decals and balls from AlphaConsole-style packs, with a library.
 //!
 //! A pack is a JSON file plus the images it names (next to it, or in a zip):

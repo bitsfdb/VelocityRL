@@ -1,3 +1,10 @@
+/*
+ * velocityrl
+ * Copyright (c) 2026 bits (https://github.com/bitsfdb/velocityrl)
+ * 
+ * Licensed under the GNU General Public License v3.0.
+ * unauthorized rebranding or stripping of this copyright notice is strictly prohibited.
+ */
 //! In-game settings for the TAGame hooks (MMR display, car anonymization).
 //!
 //! The hooks send a few `/rlim/cfg` requests every poll (about every 3 s) and
