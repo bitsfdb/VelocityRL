@@ -704,32 +704,31 @@
 
                 <div id="custom-images-pane" class="subtab-pane">
                     <h2 class="section-title">Decal &amp; Ball</h2>
-                    <p class="section-desc">Put your own image on your car and on the ball. Only you see them; they show in matches and in the garage.</p>
+                    <p class="section-desc">Load custom decal and ball packs (a .json file with its images next to it). Only you see them; they show in matches and in the garage.</p>
                     <div class="card spoof-card rlim-cfg-card rlim-img-card">
                         <div class="rlim-img-row">
-                            <div class="rlim-img-preview" id="rlim-decal-preview"><span>No image</span></div>
+                            <div class="rlim-img-preview" id="rlim-decal-preview"><span>None</span></div>
                             <div class="rlim-img-copy">
                                 <h3 class="rlim-img-title">Custom decal</h3>
-                                <p class="rlim-cfg-note">Goes on your car only. Decal images follow each car body&rsquo;s own layout, so an image made for one car may not line up on another.</p>
+                                <p class="rlim-cfg-note">Goes on your car only, and only on the car the pack was made for.</p>
+                                <p class="rlim-img-info" id="rlim-decal-info"></p>
                                 <div class="rlim-img-actions">
-                                    <label class="action-btn rlim-img-pick">Choose image<input type="file" id="rlim-decal-file" accept="image/png,image/jpeg,image/webp" hidden></label>
+                                    <button type="button" class="action-btn" id="rlim-decal-import">Import pack (.json)</button>
                                     <button type="button" class="action-btn action-btn-secondary" id="rlim-decal-clear">Remove</button>
                                 </div>
                             </div>
                         </div>
-                        <div class="rlim-choice-block">
-                            <span class="rlim-cfg-label">Decal type</span>
-                            <div id="rlim-decal-mode-grid" class="catalog-grid rlim-choice-grid" role="radiogroup" aria-label="Decal type"></div>
-                        </div>
                     </div>
                     <div class="card spoof-card rlim-cfg-card rlim-img-card">
                         <div class="rlim-img-row">
-                            <div class="rlim-img-preview" id="rlim-ball-preview"><span>No image</span></div>
+                            <div class="rlim-img-preview" id="rlim-ball-preview"><span>None</span></div>
                             <div class="rlim-img-copy">
                                 <h3 class="rlim-img-title">Custom ball</h3>
-                                <p class="rlim-cfg-note">Replaces the ball&rsquo;s look in every match. Shows from the next ball that spawns.</p>
+                                <p class="rlim-cfg-note">Replaces the ball in every match, usually within a second.</p>
+                                <p class="rlim-img-info" id="rlim-ball-info"></p>
                                 <div class="rlim-img-actions">
-                                    <label class="action-btn rlim-img-pick">Choose image<input type="file" id="rlim-ball-file" accept="image/png,image/jpeg,image/webp" hidden></label>
+                                    <button type="button" class="action-btn" id="rlim-ball-import">Import pack (.json)</button>
+                                    <button type="button" class="action-btn action-btn-secondary" id="rlim-ball-image">Choose image</button>
                                     <button type="button" class="action-btn action-btn-secondary" id="rlim-ball-clear">Remove</button>
                                 </div>
                             </div>

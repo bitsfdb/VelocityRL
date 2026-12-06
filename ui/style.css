@@ -4548,3 +4548,4 @@ select option {
 .rlim-img-title { margin: 0 0 4px; font-size: 15px; }
 .rlim-img-actions { display: flex; gap: 8px; margin-top: 10px; }
 .rlim-img-pick { cursor: pointer; }
+.rlim-img-info { margin: 6px 0 0; font-size: 12px; color: var(--muted); }

@@ -9922,15 +9922,6 @@ const RLIM_CARS = (team, opp) => {
     return `<div class="rlim-preview rlim-preview-cars">${car(team, 'Team')}${car(opp, 'Opponent')}</div>`;
 };
 const RLIM_CHOICES = {
-    'rlim-decal-mode-grid': {
-        key: 'RLIM.DecalMode.v1', fallback: '0',
-        options: [
-            { value: '0', name: 'Mask', meta: 'Like a real decal', thumb:
-                `<div class="rlim-preview"><div class="rlim-preview-row">Uses your car colors</div><span class="rlim-preview-cap">Red, green and blue in the image pick where your primary and accent colors go</span></div>` },
-            { value: '1', name: 'Picture', meta: 'Shows the image', thumb:
-                `<div class="rlim-preview"><div class="rlim-preview-row">Your image as-is</div><span class="rlim-preview-cap">Paints the picture onto the body</span></div>` },
-        ],
-    },
     'rlim-hud-pos-grid': {
         key: 'RLIM.HudBallPos.v1', fallback: '0',
         options: [
@@ -10230,7 +10221,6 @@ function rlimSyncControls() {
     if (anonOn) anonOn.checked = anon !== '0';
     if (anon !== '0') rlimAnonTarget = anon;
     rlimRenderChoices('rlim-hud-unit-grid');
-    rlimRenderChoices('rlim-decal-mode-grid');
     rlimRenderChoices('rlim-hud-pos-grid');
     const hex = '#' + ['RLIM.HudR.v1', 'RLIM.HudG.v1', 'RLIM.HudB.v1']
         .map(k => Number(rlimCfg[k] ?? 255).toString(16).padStart(2, '0')).join('');
@@ -10248,43 +10238,63 @@ function rlimSyncControls() {
     rlimRenderChoices('rlim-anon-target-grid');
 }
 
+const RLIM_SLOT_NAMES = {
+    BD: 'Body colors', BS: 'Body mask', CD: 'Chassis colors', CM: 'Chassis mask',
+    D: 'Colors', N: 'Bump', M: 'Mask',
+};
+
 async function rlimRefreshImages() {
     const imgs = await invoke('get_custom_images').catch(() => ({}));
     for (const kind of ['decal', 'ball']) {
+        const info = imgs[kind];
         const box = document.getElementById(`rlim-${kind}-preview`);
-        if (!box) continue;
-        box.innerHTML = imgs[kind]
-            ? `<img src="${imgs[kind]}" alt="">`
-            : '<span>No image</span>';
+        if (box) box.innerHTML = info?.preview ? `<img src="${info.preview}" alt="">` : '<span>None</span>';
+        const text = document.getElementById(`rlim-${kind}-info`);
+        if (text) {
+            let line = '';
+            if (info) {
+                line = `<b>${escHtml(info.name)}</b> &middot; ${info.slots.map(c => RLIM_SLOT_NAMES[c] || c).join(', ')}`;
+                const body = kind === 'decal' ? rlimCfg['RLIM.DecalBody.v1'] : '';
+                if (body) {
+                    const car = (typeof items !== 'undefined' && Array.isArray(items)) ? items.find(it => String(it.id) === String(body)) : null;
+                    line += ` &middot; for ${escHtml(car?.name || `car ${body}`)}`;
+                }
+            }
+            text.innerHTML = line;
+        }
         const clear = document.getElementById(`rlim-${kind}-clear`);
-        if (clear) clear.disabled = !imgs[kind];
+        if (clear) clear.disabled = !info;
+    }
+}
+
+async function rlimImport(kind, picker) {
+    try {
+        const path = await openDialog(picker);
+        if (!path) return;
+        const file = Array.isArray(path) ? path[0] : path;
+        rlimCfg = kind === 'ball-image'
+            ? await invoke('set_custom_ball_image', { path: file })
+            : await invoke('import_custom_pack', { kind, path: file });
+        await rlimRefreshImages();
+    } catch (e) {
+        showToast(`Could not load that: ${e}`, 'error');
     }
 }
 
 function rlimWireImagePickers() {
+    const pack = { multiple: false, title: 'Choose the pack .json file', filters: [{ name: 'Pack', extensions: ['json'] }] };
+    document.getElementById('rlim-decal-import')?.addEventListener('click', () => rlimImport('decal', pack));
+    document.getElementById('rlim-ball-import')?.addEventListener('click', () => rlimImport('ball', pack));
+    document.getElementById('rlim-ball-image')?.addEventListener('click', () => rlimImport('ball-image', {
+        multiple: false, title: 'Choose a ball image', filters: [{ name: 'Image', extensions: ['png', 'jpg', 'jpeg', 'webp'] }],
+    }));
     for (const kind of ['decal', 'ball']) {
-        const input = document.getElementById(`rlim-${kind}-file`);
-        input?.addEventListener('change', () => {
-            const file = input.files?.[0];
-            input.value = '';
-            if (!file) return;
-            const reader = new FileReader();
-            reader.onload = async () => {
-                try {
-                    rlimCfg = await invoke('set_custom_image', { kind, source: String(reader.result) });
-                    await rlimRefreshImages();
-                } catch (e) {
-                    showToast(`Could not use that image: ${e}`, 'error');
-                }
-            };
-            reader.readAsDataURL(file);
-        });
         document.getElementById(`rlim-${kind}-clear`)?.addEventListener('click', async () => {
             try {
                 rlimCfg = await invoke('clear_custom_image', { kind });
                 await rlimRefreshImages();
             } catch (e) {
-                showToast(`Could not remove the image: ${e}`, 'error');
+                showToast(`Could not remove it: ${e}`, 'error');
             }
         });
     }

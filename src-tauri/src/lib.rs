@@ -4267,7 +4267,8 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             get_rlim_cfg,
-            custom_images::set_custom_image,
+            custom_images::import_custom_pack,
+            custom_images::set_custom_ball_image,
             custom_images::clear_custom_image,
             custom_images::get_custom_images,
             set_rlim_cfg,
