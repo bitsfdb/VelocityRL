@@ -30,7 +30,16 @@ Spawn any item in Rocket League directly into your inventory without replacing e
 - **Restore** — put any asset back to vanilla, or restore everything at once with one click. Every modification is logged so you always know what changed.
 
 ### Name Spoofer
-Change your display name locally in menus, scoreboards, and nametags to any name you want without altering your external account.
+Change your display name locally in menus, scoreboards, and nametags to any name you want without altering your external account, Instantly.
+
+### MMR viewer
+Shows your, or other players MMR in game how bakkesmod used to be!
+
+### Custom decals & balls
+Use and apply any custom decal / ball you want instantly with no game restart! (must be a .zip and from alphaconsole.io)
+
+### Ability to play vanilla Rocket League without removing VelocityRL
+self explanatory
 
 ### Credit Spoof
 Customize your displayed Item Shop and Tournament credits locally to test or record UI views.
