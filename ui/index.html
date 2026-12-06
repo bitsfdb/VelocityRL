@@ -704,36 +704,39 @@
 
                 <div id="custom-images-pane" class="subtab-pane">
                     <h2 class="section-title">Decal &amp; Ball</h2>
-                    <p class="section-desc">Load custom decal and ball packs (a .json file with its images next to it). Only you see them; they show in matches and in the garage.</p>
-                    <div class="card spoof-card rlim-cfg-card rlim-img-card">
-                        <div class="rlim-img-row">
-                            <div class="rlim-img-preview" id="rlim-decal-preview"><span>None</span></div>
-                            <div class="rlim-img-copy">
-                                <h3 class="rlim-img-title">Custom decal</h3>
-                                <p class="rlim-cfg-note">Goes on your car only, and only on the car the pack was made for.</p>
-                                <p class="rlim-img-info" id="rlim-decal-info"></p>
-                                <div class="rlim-img-actions">
-                                    <button type="button" class="action-btn" id="rlim-decal-import">Import pack (.json)</button>
-                                    <button type="button" class="action-btn action-btn-secondary" id="rlim-decal-clear">Remove</button>
+                    <p class="section-desc">Import AlphaConsole-style packs (a .json with its images, or a .zip) into your library, then apply them. Only you see them. A custom decal shows while your car has no decal equipped (None), and only on the car the pack was made for.</p>
+                    <div class="rlim-img-active">
+                        <div class="card spoof-card rlim-cfg-card rlim-img-card">
+                            <div class="rlim-img-row">
+                                <div class="rlim-img-preview" id="rlim-decal-preview"><span>None</span></div>
+                                <div class="rlim-img-copy">
+                                    <h3 class="rlim-img-title">Active decal</h3>
+                                    <p class="rlim-img-info" id="rlim-decal-info">Nothing applied</p>
+                                    <div class="rlim-img-actions">
+                                        <button type="button" class="action-btn action-btn-secondary" id="rlim-decal-clear">Remove</button>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+                        <div class="card spoof-card rlim-cfg-card rlim-img-card">
+                            <div class="rlim-img-row">
+                                <div class="rlim-img-preview" id="rlim-ball-preview"><span>None</span></div>
+                                <div class="rlim-img-copy">
+                                    <h3 class="rlim-img-title">Active ball</h3>
+                                    <p class="rlim-img-info" id="rlim-ball-info">Nothing applied</p>
+                                    <div class="rlim-img-actions">
+                                        <button type="button" class="action-btn action-btn-secondary" id="rlim-ball-clear">Remove</button>
+                                    </div>
                                 </div>
                             </div>
                         </div>
                     </div>
-                    <div class="card spoof-card rlim-cfg-card rlim-img-card">
-                        <div class="rlim-img-row">
-                            <div class="rlim-img-preview" id="rlim-ball-preview"><span>None</span></div>
-                            <div class="rlim-img-copy">
-                                <h3 class="rlim-img-title">Custom ball</h3>
-                                <p class="rlim-cfg-note">Replaces the ball in every match, usually within a second.</p>
-                                <p class="rlim-img-info" id="rlim-ball-info"></p>
-                                <div class="rlim-img-actions">
-                                    <button type="button" class="action-btn" id="rlim-ball-import">Import pack (.json)</button>
-                                    <button type="button" class="action-btn action-btn-secondary" id="rlim-ball-image">Choose image</button>
-                                    <button type="button" class="action-btn action-btn-secondary" id="rlim-ball-clear">Remove</button>
-                                </div>
-                            </div>
-                        </div>
+                    <div class="rlim-img-actions rlim-img-import">
+                        <button type="button" class="action-btn" id="rlim-pack-import">Import pack (.json or .zip)</button>
+                        <button type="button" class="action-btn action-btn-secondary" id="rlim-ball-image">Ball from image</button>
                     </div>
+                    <h3 class="rlim-lib-title">Library</h3>
+                    <div id="rlim-library" class="rlim-library"><p class="rlim-cfg-note">No packs yet. Import one above.</p></div>
                 </div>
 
                 <div id="custom-hud-pane" class="subtab-pane">

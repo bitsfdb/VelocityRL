@@ -4549,3 +4549,15 @@ select option {
 .rlim-img-actions { display: flex; gap: 8px; margin-top: 10px; }
 .rlim-img-pick { cursor: pointer; }
 .rlim-img-info { margin: 6px 0 0; font-size: 12px; color: var(--muted); }
+.rlim-img-active { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 12px; }
+.rlim-img-import { margin: 4px 0 18px; }
+.rlim-lib-title { margin: 8px 0 10px; font-size: 15px; }
+.rlim-library { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 12px; }
+.rlim-lib-card { border: 1px solid var(--border); border-radius: 8px; padding: 10px; background: rgba(0, 0, 0, 0.2); display: flex; flex-direction: column; gap: 6px; }
+.rlim-lib-card.active { border-color: var(--accent, #3b82f6); }
+.rlim-lib-thumb { aspect-ratio: 1; border-radius: 6px; overflow: hidden; background: rgba(0, 0, 0, 0.3); }
+.rlim-lib-thumb img { width: 100%; height: 100%; object-fit: cover; }
+.rlim-lib-name { font-weight: 600; font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.rlim-lib-meta { font-size: 11px; color: var(--muted); min-height: 28px; }
+.rlim-lib-actions { display: flex; gap: 6px; }
+.rlim-lib-actions .action-btn { flex: 1; padding: 6px 8px; font-size: 12px; }

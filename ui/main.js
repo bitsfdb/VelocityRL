@@ -10243,51 +10243,70 @@ const RLIM_SLOT_NAMES = {
     D: 'Colors', N: 'Bump', M: 'Mask',
 };
 
-async function rlimRefreshImages() {
-    const imgs = await invoke('get_custom_images').catch(() => ({}));
-    for (const kind of ['decal', 'ball']) {
-        const info = imgs[kind];
-        const box = document.getElementById(`rlim-${kind}-preview`);
-        if (box) box.innerHTML = info?.preview ? `<img src="${info.preview}" alt="">` : '<span>None</span>';
-        const text = document.getElementById(`rlim-${kind}-info`);
-        if (text) {
-            let line = '';
-            if (info) {
-                line = `<b>${escHtml(info.name)}</b> &middot; ${info.slots.map(c => RLIM_SLOT_NAMES[c] || c).join(', ')}`;
-                const body = kind === 'decal' ? rlimCfg['RLIM.DecalBody.v1'] : '';
-                if (body) {
-                    const car = (typeof items !== 'undefined' && Array.isArray(items)) ? items.find(it => String(it.id) === String(body)) : null;
-                    line += ` &middot; for ${escHtml(car?.name || `car ${body}`)}`;
-                }
-            }
-            text.innerHTML = line;
-        }
-        const clear = document.getElementById(`rlim-${kind}-clear`);
-        if (clear) clear.disabled = !info;
-    }
+function rlimCarName(bodyId) {
+    if (!bodyId) return '';
+    const car = Array.isArray(items) ? items.find(it => String(it.id) === String(bodyId)) : null;
+    return car?.name || `car ${bodyId}`;
 }
 
-async function rlimImport(kind, picker) {
-    try {
-        const path = await openDialog(picker);
-        if (!path) return;
-        const file = Array.isArray(path) ? path[0] : path;
-        rlimCfg = kind === 'ball-image'
-            ? await invoke('set_custom_ball_image', { path: file })
-            : await invoke('import_custom_pack', { kind, path: file });
-        await rlimRefreshImages();
-    } catch (e) {
-        showToast(`Could not load that: ${e}`, 'error');
+function rlimPackLine(p) {
+    const parts = [p.kind === 'decal' ? `Decal${p.body ? ` for ${escHtml(rlimCarName(p.body))}` : ''}` : 'Ball'];
+    parts.push(p.slots.map(c => RLIM_SLOT_NAMES[c] || c).join(', '));
+    return parts.join(' &middot; ');
+}
+
+async function rlimRefreshImages() {
+    const lib = await invoke('list_custom_library').catch(() => []);
+    for (const kind of ['decal', 'ball']) {
+        const cur = lib.find(p => p.kind === kind && p.active);
+        const box = document.getElementById(`rlim-${kind}-preview`);
+        if (box) box.innerHTML = cur?.thumb ? `<img src="${cur.thumb}" alt="">` : '<span>None</span>';
+        const info = document.getElementById(`rlim-${kind}-info`);
+        if (info) info.innerHTML = cur ? `<b>${escHtml(cur.name)}</b><br>${rlimPackLine(cur)}` : 'Nothing applied';
+        const clear = document.getElementById(`rlim-${kind}-clear`);
+        if (clear) clear.disabled = !cur;
     }
+    const grid = document.getElementById('rlim-library');
+    if (!grid) return;
+    if (!lib.length) {
+        grid.innerHTML = '<p class="rlim-cfg-note">No packs yet. Import one above.</p>';
+        return;
+    }
+    grid.innerHTML = lib.map(p => `
+        <div class="rlim-lib-card${p.active ? ' active' : ''}" data-id="${escHtml(p.id)}">
+            <div class="rlim-lib-thumb">${p.thumb ? `<img src="${p.thumb}" alt="">` : ''}</div>
+            <div class="rlim-lib-name" title="${escHtml(p.name)}">${escHtml(p.name)}</div>
+            <div class="rlim-lib-meta">${rlimPackLine(p)}</div>
+            <div class="rlim-lib-actions">
+                <button type="button" class="action-btn" data-act="apply" ${p.active ? 'disabled' : ''}>${p.active ? 'Active' : 'Apply'}</button>
+                <button type="button" class="action-btn action-btn-secondary" data-act="delete">Delete</button>
+            </div>
+        </div>`).join('');
 }
 
 function rlimWireImagePickers() {
-    const pack = { multiple: false, title: 'Choose the pack .json file', filters: [{ name: 'Pack', extensions: ['json'] }] };
-    document.getElementById('rlim-decal-import')?.addEventListener('click', () => rlimImport('decal', pack));
-    document.getElementById('rlim-ball-import')?.addEventListener('click', () => rlimImport('ball', pack));
-    document.getElementById('rlim-ball-image')?.addEventListener('click', () => rlimImport('ball-image', {
-        multiple: false, title: 'Choose a ball image', filters: [{ name: 'Image', extensions: ['png', 'jpg', 'jpeg', 'webp'] }],
-    }));
+    document.getElementById('rlim-pack-import')?.addEventListener('click', async () => {
+        try {
+            const path = await openDialog({ multiple: false, title: 'Choose a pack (.json or .zip)', filters: [{ name: 'Pack', extensions: ['zip', 'json'] }] });
+            if (!path) return;
+            const res = await invoke('import_custom_packs', { path: Array.isArray(path) ? path[0] : path });
+            if (res.skipped?.length) showToast(`Imported ${res.imported.length}, skipped ${res.skipped.length}: ${res.skipped.join('; ')}`, 'error', 12000);
+            await rlimRefreshImages();
+        } catch (e) {
+            showToast(`Could not import that: ${e}`, 'error');
+        }
+    });
+    document.getElementById('rlim-ball-image')?.addEventListener('click', async () => {
+        try {
+            const path = await openDialog({ multiple: false, title: 'Choose a ball image', filters: [{ name: 'Image', extensions: ['png', 'jpg', 'jpeg', 'webp'] }] });
+            if (!path) return;
+            const entry = await invoke('import_ball_image', { path: Array.isArray(path) ? path[0] : path });
+            rlimCfg = await invoke('apply_custom_pack', { id: entry.id });
+            await rlimRefreshImages();
+        } catch (e) {
+            showToast(`Could not use that image: ${e}`, 'error');
+        }
+    });
     for (const kind of ['decal', 'ball']) {
         document.getElementById(`rlim-${kind}-clear`)?.addEventListener('click', async () => {
             try {
@@ -10298,6 +10317,17 @@ function rlimWireImagePickers() {
             }
         });
     }
+    document.getElementById('rlim-library')?.addEventListener('click', async e => {
+        const btn = e.target.closest('button[data-act]');
+        const card = e.target.closest('.rlim-lib-card');
+        if (!btn || !card) return;
+        try {
+            rlimCfg = await invoke(btn.dataset.act === 'apply' ? 'apply_custom_pack' : 'delete_custom_pack', { id: card.dataset.id });
+            await rlimRefreshImages();
+        } catch (err) {
+            showToast(`Could not ${btn.dataset.act} that pack: ${err}`, 'error');
+        }
+    });
 }
 
 async function initRlimCfg() {

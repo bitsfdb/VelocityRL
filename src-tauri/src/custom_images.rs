@@ -1,26 +1,31 @@
-//! Custom car decals and balls, imported from AlphaConsole-style packs.
+//! Custom car decals and balls from AlphaConsole-style packs, with a library.
 //!
-//! A pack is a JSON file plus images next to it:
+//! A pack is a JSON file plus the images it names (next to it, or in a zip):
 //!   car decal: { "<name>": { "BodyID": 4284, "Body": { "Diffuse": "a.png", "Skin": "b.png" },
 //!                             "Chassis": { "Diffuse": "", "Masks": "" } } }
 //!   ball:      { "<name>": { "Params": { "Diffuse": "ball.png", "Normal": "bump.png" } } }
-//! Each image becomes one material texture slot. The app stores them as PNGs and
-//! serves them on the local proxy (`/rlim/decal/<hash>/<slot>.png`,
-//! `/rlim/ball/<hash>/<slot>.png`); the TAGame hooks download them with the
-//! game's image downloader. Settings sent to the game:
-//!   RLIM.DecalImg.v1 / RLIM.BallImg.v1   hash of the pack (empty = off)
+//! Importing checks the format and copies valid packs into the library
+//! (`custom_images/library/<id>/`). Applying a pack copies its images to the
+//! active slot (`custom_images/<kind>/`), which the local proxy serves to the
+//! game hooks (`/rlim/<kind>/<hash>/<slot>.png`). Settings sent to the game:
+//!   RLIM.DecalImg.v1 / RLIM.BallImg.v1      hash of the active pack (empty = off)
 //!   RLIM.DecalSlots.v1 / RLIM.BallSlots.v1  slots present, e.g. "BD,BS" / "D,N"
-//!   RLIM.DecalBody.v1                    body product ID the decal is for ("" = any)
+//!   RLIM.DecalBody.v1                       body product ID the decal is for
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
+use std::io::Read;
 use std::path::{Path, PathBuf};
 
 /// Largest side kept; packs ship 2048 or 4096 textures.
 const MAX_SIZE: u32 = 4096;
+const THUMB_SIZE: u32 = 256;
+/// Refuse absurd inputs (zip bombs, huge files).
+const MAX_FILE_BYTES: u64 = 64 * 1024 * 1024;
 
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, PartialEq, Serialize, Deserialize, Debug)]
+#[serde(rename_all = "lowercase")]
 pub enum Kind {
     Ball,
     Decal,
@@ -52,10 +57,15 @@ impl Kind {
             Kind::Decal => "RLIM.DecalSlots.v1",
         }
     }
+    fn main_slot(self) -> &'static str {
+        match self {
+            Kind::Ball => "D",
+            Kind::Decal => "BD",
+        }
+    }
 }
 
-/// Slot code -> (pack section, material parameter). Codes are what the hooks
-/// look for in the slots setting and in the image URL.
+/// Slot code -> (pack section, material parameter).
 const DECAL_SLOTS: [(&str, &str, &str); 4] = [
     ("BD", "Body", "Diffuse"),
     ("BS", "Body", "Skin"),
@@ -64,90 +74,316 @@ const DECAL_SLOTS: [(&str, &str, &str); 4] = [
 ];
 const BALL_SLOTS: [(&str, &str); 3] = [("D", "Diffuse"), ("N", "Normal"), ("M", "Masks")];
 
-fn dir(kind: Kind) -> PathBuf {
-    crate::psynet::config_dir().join("custom_images").join(kind.name())
+fn root() -> PathBuf {
+    crate::psynet::config_dir().join("custom_images")
+}
+fn active_dir(kind: Kind) -> PathBuf {
+    root().join(kind.name())
+}
+fn library_dir() -> PathBuf {
+    root().join("library")
+}
+
+/// One pack read from a JSON entry: slot code -> file name (relative to the JSON).
+struct PackDef {
+    name: String,
+    kind: Kind,
+    body: Option<i64>,
+    files: Vec<(String, String)>,
+}
+
+/// Every pack entry in a pack JSON. Entries that aren't decals or balls are
+/// skipped; an entry is a decal if it has Body/Chassis, a ball if it has Params.
+fn parse_pack_json(text: &str) -> Result<Vec<PackDef>, String> {
+    let text = text.trim_start_matches('\u{feff}').trim();
+    let root: serde_json::Value = serde_json::from_str(text).map_err(|e| format!("not valid JSON: {e}"))?;
+    let obj = root.as_object().ok_or("not a pack file (expected an object of packs)")?;
+    let mut out = Vec::new();
+    for (name, entry) in obj {
+        let get = |section: &str, param: &str| -> Option<String> {
+            let f = entry.get(section)?.get(param)?.as_str()?.trim();
+            (!f.is_empty()).then(|| f.to_string())
+        };
+        let (kind, files) = if entry.get("Body").is_some() || entry.get("Chassis").is_some() {
+            let files = DECAL_SLOTS
+                .iter()
+                .filter_map(|(code, section, param)| get(section, param).map(|f| (code.to_string(), f)))
+                .collect::<Vec<_>>();
+            (Kind::Decal, files)
+        } else if entry.get("Params").is_some() {
+            let files = BALL_SLOTS
+                .iter()
+                .filter_map(|(code, param)| get("Params", param).map(|f| (code.to_string(), f)))
+                .collect::<Vec<_>>();
+            (Kind::Ball, files)
+        } else {
+            continue;
+        };
+        if files.is_empty() {
+            continue;
+        }
+        let body = entry.get("BodyID").and_then(|v| v.as_i64()).filter(|id| *id > 0);
+        out.push(PackDef { name: name.clone(), kind, body, files });
+    }
+    if out.is_empty() {
+        return Err("no decal or ball packs in it (not an AlphaConsole-style pack)".into());
+    }
+    Ok(out)
 }
 
 /// Decode an image and re-encode it as PNG, shrinking it if a side is over MAX_SIZE.
-fn normalize(raw: &[u8]) -> Result<Vec<u8>, String> {
-    let mut img = image::load_from_memory(raw).map_err(|e| format!("Could not read an image: {e}"))?;
+fn normalize(raw: &[u8]) -> Result<image::DynamicImage, String> {
+    let mut img = image::load_from_memory(raw).map_err(|e| format!("unreadable image: {e}"))?;
     if img.width() > MAX_SIZE || img.height() > MAX_SIZE {
         img = img.resize(MAX_SIZE, MAX_SIZE, image::imageops::FilterType::Lanczos3);
     }
+    Ok(img)
+}
+
+fn png_bytes(img: &image::DynamicImage) -> Result<Vec<u8>, String> {
     let mut out = std::io::Cursor::new(Vec::new());
     image::DynamicImage::ImageRgba8(img.to_rgba8())
         .write_to(&mut out, image::ImageFormat::Png)
-        .map_err(|e| format!("Could not encode an image: {e}"))?;
+        .map_err(|e| format!("could not encode an image: {e}"))?;
     Ok(out.into_inner())
 }
 
-/// (slot code, image path) pairs from a pack JSON, plus the decal's body ID.
-fn read_pack(kind: Kind, json_path: &Path) -> Result<(String, Vec<(String, PathBuf)>, Option<i64>), String> {
-    let text = std::fs::read_to_string(json_path).map_err(|e| format!("Could not read {}: {e}", json_path.display()))?;
-    // Some packs start with a stray tab or BOM.
-    let text = text.trim_start_matches('\u{feff}').trim();
-    let root: serde_json::Value = serde_json::from_str(text).map_err(|e| format!("Not a valid pack file: {e}"))?;
-    let (name, entry) = root
-        .as_object()
-        .and_then(|m| m.iter().next())
-        .ok_or("The pack file is empty")?;
-    let base = json_path.parent().unwrap_or(Path::new("."));
-    let file = |section: Option<&str>, param: &str| -> Option<PathBuf> {
-        let obj = match section {
-            Some(s) => entry.get(s)?,
-            None => entry.get("Params")?,
-        };
-        let f = obj.get(param)?.as_str()?.trim();
-        (!f.is_empty()).then(|| base.join(f))
-    };
-    let mut slots = Vec::new();
-    match kind {
-        Kind::Decal => {
-            for (code, section, param) in DECAL_SLOTS {
-                if let Some(p) = file(Some(section), param) {
-                    slots.push((code.to_string(), p));
-                }
-            }
-        }
-        Kind::Ball => {
-            for (code, param) in BALL_SLOTS {
-                if let Some(p) = file(None, param) {
-                    slots.push((code.to_string(), p));
-                }
-            }
-        }
-    }
-    if slots.is_empty() {
-        return Err(format!("\"{name}\" has no {} images", kind.name()));
-    }
-    let body = entry.get("BodyID").and_then(|v| v.as_i64()).filter(|id| *id > 0);
-    Ok((name.clone(), slots, body))
+#[derive(Serialize, Deserialize, Clone)]
+pub struct LibraryEntry {
+    id: String,
+    kind: Kind,
+    name: String,
+    body: Option<i64>,
+    slots: Vec<String>,
+    imported_at: String,
 }
 
-fn save_slots(kind: Kind, name: &str, slots: Vec<(String, Vec<u8>)>, body: Option<i64>) -> Result<BTreeMap<String, String>, String> {
-    let d = dir(kind);
-    let _ = std::fs::remove_dir_all(&d);
-    std::fs::create_dir_all(&d).map_err(|e| format!("Could not create {}: {e}", d.display()))?;
-    let mut hasher = Sha256::new();
-    let mut codes = Vec::new();
-    for (code, png) in &slots {
-        std::fs::write(d.join(format!("{code}.png")), png).map_err(|e| format!("Could not save an image: {e}"))?;
-        hasher.update(code.as_bytes());
-        hasher.update(png);
-        codes.push(code.clone());
+/// Save a validated pack into the library. Returns its entry.
+fn store_pack(def: &PackDef, read: &mut dyn FnMut(&str) -> Option<Vec<u8>>) -> Result<LibraryEntry, String> {
+    let mut images = Vec::new();
+    for (code, file) in &def.files {
+        let raw = read(file).ok_or_else(|| format!("missing image {file}"))?;
+        images.push((code.clone(), normalize(&raw)?));
     }
-    std::fs::write(d.join("name.txt"), name).ok();
-    let hash: String = hasher.finalize().iter().take(6).map(|b| format!("{b:02x}")).collect();
+    let mut hasher = Sha256::new();
+    hasher.update(def.name.as_bytes());
+    let mut pngs = Vec::new();
+    for (code, img) in &images {
+        let png = png_bytes(img)?;
+        hasher.update(code.as_bytes());
+        hasher.update(&png);
+        pngs.push((code.clone(), png));
+    }
+    let id: String = hasher.finalize().iter().take(8).map(|b| format!("{b:02x}")).collect();
+    let dir = library_dir().join(&id);
+    std::fs::create_dir_all(&dir).map_err(|e| format!("could not create {}: {e}", dir.display()))?;
+    for (code, png) in &pngs {
+        std::fs::write(dir.join(format!("{code}.png")), png).map_err(|e| format!("could not save an image: {e}"))?;
+    }
+    if let Some((_, main)) = images.iter().find(|(c, _)| c == def.kind.main_slot()).or(images.first()) {
+        let thumb = main.thumbnail(THUMB_SIZE, THUMB_SIZE);
+        std::fs::write(dir.join("thumb.png"), png_bytes(&thumb)?).ok();
+    }
+    let entry = LibraryEntry {
+        id: id.clone(),
+        kind: def.kind,
+        name: def.name.clone(),
+        body: def.body,
+        slots: pngs.iter().map(|(c, _)| c.clone()).collect(),
+        imported_at: chrono::Utc::now().to_rfc3339(),
+    };
+    std::fs::write(dir.join("meta.json"), serde_json::to_string_pretty(&entry).unwrap_or_default())
+        .map_err(|e| format!("could not save the pack: {e}"))?;
+    Ok(entry)
+}
+
+/// Case-insensitive, slash-normalized key for files inside a zip.
+fn zip_key(path: &str) -> String {
+    path.replace('\\', "/").trim_start_matches("./").to_ascii_lowercase()
+}
+
+#[derive(Serialize)]
+pub struct ImportResult {
+    imported: Vec<LibraryEntry>,
+    /// "<pack or file>: <reason>" for everything that was skipped.
+    skipped: Vec<String>,
+}
+
+fn import_json_file(path: &Path, result: &mut ImportResult) -> Result<(), String> {
+    let text = std::fs::read_to_string(path).map_err(|e| format!("could not read {}: {e}", path.display()))?;
+    let base = path.parent().unwrap_or(Path::new(".")).to_path_buf();
+    for def in parse_pack_json(&text)? {
+        let mut read = |f: &str| std::fs::read(base.join(f)).ok();
+        match store_pack(&def, &mut read) {
+            Ok(e) => result.imported.push(e),
+            Err(e) => result.skipped.push(format!("{}: {e}", def.name)),
+        }
+    }
+    Ok(())
+}
+
+fn import_zip_file(path: &Path, result: &mut ImportResult) -> Result<(), String> {
+    let file = std::fs::File::open(path).map_err(|e| format!("could not open {}: {e}", path.display()))?;
+    let mut zip = zip::ZipArchive::new(file).map_err(|e| format!("not a valid zip: {e}"))?;
+    // Read everything small enough into memory, keyed case-insensitively.
+    let mut files: BTreeMap<String, Vec<u8>> = BTreeMap::new();
+    for i in 0..zip.len() {
+        let mut f = zip.by_index(i).map_err(|e| format!("broken zip entry: {e}"))?;
+        if f.is_dir() || f.size() > MAX_FILE_BYTES {
+            continue;
+        }
+        let Some(name) = f.enclosed_name().map(|p| p.to_string_lossy().into_owned()) else { continue };
+        let mut buf = Vec::with_capacity(f.size() as usize);
+        f.by_ref().take(MAX_FILE_BYTES).read_to_end(&mut buf).map_err(|e| format!("could not read {name}: {e}"))?;
+        files.insert(zip_key(&name), buf);
+    }
+    let jsons: Vec<String> = files.keys().filter(|k| k.ends_with(".json")).cloned().collect();
+    if jsons.is_empty() {
+        return Err("the zip has no pack .json file".into());
+    }
+    for json_key in jsons {
+        let text = String::from_utf8_lossy(&files[&json_key]).into_owned();
+        let base = json_key.rsplit_once('/').map(|(d, _)| format!("{d}/")).unwrap_or_default();
+        let defs = match parse_pack_json(&text) {
+            Ok(d) => d,
+            Err(e) => {
+                result.skipped.push(format!("{json_key}: {e}"));
+                continue;
+            }
+        };
+        for def in defs {
+            let mut read = |f: &str| files.get(&zip_key(&format!("{base}{f}"))).cloned();
+            match store_pack(&def, &mut read) {
+                Ok(e) => result.imported.push(e),
+                Err(e) => result.skipped.push(format!("{}: {e}", def.name)),
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Import a pack .json (images next to it) or a .zip with one or more packs.
+#[tauri::command]
+pub fn import_custom_packs(path: String) -> Result<ImportResult, String> {
+    let p = Path::new(&path);
+    let mut result = ImportResult { imported: Vec::new(), skipped: Vec::new() };
+    match p.extension().and_then(|e| e.to_str()).map(|e| e.to_ascii_lowercase()).as_deref() {
+        Some("zip") => import_zip_file(p, &mut result)?,
+        Some("json") => import_json_file(p, &mut result)?,
+        _ => return Err("Choose a pack .json or .zip file".into()),
+    }
+    if result.imported.is_empty() {
+        let why = result.skipped.join("; ");
+        return Err(if why.is_empty() { "No valid packs found".into() } else { format!("No valid packs found ({why})") });
+    }
+    crate::applog::event(&format!(
+        "custom_images: imported {} pack(s), skipped {}",
+        result.imported.len(),
+        result.skipped.len()
+    ));
+    Ok(result)
+}
+
+/// A single picture as a ball pack (its Diffuse slot), added to the library.
+#[tauri::command]
+pub fn import_ball_image(path: String) -> Result<LibraryEntry, String> {
+    let name = Path::new(&path).file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "Ball".into());
+    let def = PackDef { name, kind: Kind::Ball, body: None, files: vec![("D".into(), path.clone())] };
+    let mut read = |f: &str| std::fs::read(f).ok();
+    store_pack(&def, &mut read)
+}
+
+fn read_entry(id: &str) -> Option<LibraryEntry> {
+    if !id.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    let text = std::fs::read_to_string(library_dir().join(id).join("meta.json")).ok()?;
+    serde_json::from_str(&text).ok()
+}
+
+fn data_url(png: &[u8]) -> String {
+    format!("data:image/png;base64,{}", base64::Engine::encode(&base64::engine::general_purpose::STANDARD, png))
+}
+
+#[derive(Serialize)]
+pub struct LibraryItem {
+    #[serde(flatten)]
+    entry: LibraryEntry,
+    thumb: Option<String>,
+    active: bool,
+}
+
+#[tauri::command]
+pub fn list_custom_library() -> Vec<LibraryItem> {
+    let active: Vec<String> = [Kind::Ball, Kind::Decal]
+        .iter()
+        .filter_map(|k| std::fs::read_to_string(active_dir(*k).join("id.txt")).ok())
+        .collect();
+    let mut out: Vec<LibraryItem> = std::fs::read_dir(library_dir())
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|d| read_entry(&d.file_name().to_string_lossy()))
+        .map(|entry| {
+            let thumb = std::fs::read(library_dir().join(&entry.id).join("thumb.png")).ok().map(|p| data_url(&p));
+            let is_active = active.contains(&entry.id);
+            LibraryItem { entry, thumb, active: is_active }
+        })
+        .collect();
+    out.sort_by(|a, b| b.entry.imported_at.cmp(&a.entry.imported_at));
+    out
+}
+
+/// Make a library pack the active decal or ball.
+#[tauri::command]
+pub fn apply_custom_pack(id: String) -> Result<BTreeMap<String, String>, String> {
+    let entry = read_entry(&id).ok_or("That pack is no longer in the library")?;
+    let src = library_dir().join(&id);
+    let dst = active_dir(entry.kind);
+    let _ = std::fs::remove_dir_all(&dst);
+    std::fs::create_dir_all(&dst).map_err(|e| format!("Could not create {}: {e}", dst.display()))?;
+    for code in &entry.slots {
+        std::fs::copy(src.join(format!("{code}.png")), dst.join(format!("{code}.png")))
+            .map_err(|e| format!("Could not copy an image: {e}"))?;
+    }
+    std::fs::write(dst.join("id.txt"), &entry.id).ok();
     let mut changes = BTreeMap::new();
-    changes.insert(kind.hash_key().to_string(), hash);
-    changes.insert(kind.slots_key().to_string(), codes.join(","));
+    changes.insert(entry.kind.hash_key().to_string(), entry.id.chars().take(12).collect());
+    changes.insert(entry.kind.slots_key().to_string(), entry.slots.join(","));
+    if entry.kind == Kind::Decal {
+        changes.insert("RLIM.DecalBody.v1".to_string(), entry.body.map(|b| b.to_string()).unwrap_or_default());
+    }
+    crate::applog::event(&format!("custom_images: applied {} \"{}\"", entry.kind.name(), entry.name));
+    crate::rlim_cfg::save(&changes)
+}
+
+/// Turn off the active decal or ball (the library keeps the pack).
+#[tauri::command]
+pub fn clear_custom_image(kind: String) -> Result<BTreeMap<String, String>, String> {
+    let kind = Kind::parse(&kind)?;
+    let _ = std::fs::remove_dir_all(active_dir(kind));
+    let mut changes = BTreeMap::new();
+    changes.insert(kind.hash_key().to_string(), String::new());
+    changes.insert(kind.slots_key().to_string(), String::new());
     if kind == Kind::Decal {
-        changes.insert("RLIM.DecalBody.v1".to_string(), body.map(|b| b.to_string()).unwrap_or_default());
+        changes.insert("RLIM.DecalBody.v1".to_string(), String::new());
     }
     crate::rlim_cfg::save(&changes)
 }
 
-/// The PNG for `/rlim/<kind>/<hash>/<slot>.png`.
+/// Remove a pack from the library; if it was active, turn it off too.
+#[tauri::command]
+pub fn delete_custom_pack(id: String) -> Result<BTreeMap<String, String>, String> {
+    let entry = read_entry(&id).ok_or("That pack is no longer in the library")?;
+    let active = std::fs::read_to_string(active_dir(entry.kind).join("id.txt")).ok();
+    let _ = std::fs::remove_dir_all(library_dir().join(&id));
+    if active.as_deref() == Some(id.as_str()) {
+        return clear_custom_image(entry.kind.name().to_string());
+    }
+    Ok(crate::rlim_cfg::load())
+}
+
+/// The PNG for `/rlim/<kind>/<hash>/<slot>.png` (the active pack).
 pub fn served_png(path: &str) -> Option<Vec<u8>> {
     let rest = path.strip_prefix("/rlim/")?;
     let mut parts = rest.split('/');
@@ -161,107 +397,52 @@ pub fn served_png(path: &str) -> Option<Vec<u8>> {
     if !known {
         return None;
     }
-    std::fs::read(dir(kind).join(format!("{slot}.png"))).ok()
-}
-
-/// Import a pack: `path` is its .json file.
-#[tauri::command]
-pub fn import_custom_pack(kind: String, path: String) -> Result<BTreeMap<String, String>, String> {
-    let kind = Kind::parse(&kind)?;
-    let (name, files, body) = read_pack(kind, Path::new(&path))?;
-    let mut slots = Vec::new();
-    for (code, file) in files {
-        let raw = std::fs::read(&file).map_err(|e| format!("Missing image {}: {e}", file.display()))?;
-        slots.push((code, normalize(&raw)?));
-    }
-    crate::applog::event(&format!("custom_images: imported {} pack \"{name}\" ({} images)", kind.name(), slots.len()));
-    save_slots(kind, &name, slots, body)
-}
-
-/// A single picture as the ball (its Diffuse slot).
-#[tauri::command]
-pub fn set_custom_ball_image(path: String) -> Result<BTreeMap<String, String>, String> {
-    let raw = std::fs::read(&path).map_err(|e| format!("Could not read {path}: {e}"))?;
-    let name = Path::new(&path).file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
-    save_slots(Kind::Ball, &name, vec![("D".to_string(), normalize(&raw)?)], None)
-}
-
-#[tauri::command]
-pub fn clear_custom_image(kind: String) -> Result<BTreeMap<String, String>, String> {
-    let kind = Kind::parse(&kind)?;
-    let _ = std::fs::remove_dir_all(dir(kind));
-    let mut changes = BTreeMap::new();
-    changes.insert(kind.hash_key().to_string(), String::new());
-    changes.insert(kind.slots_key().to_string(), String::new());
-    if kind == Kind::Decal {
-        changes.insert("RLIM.DecalBody.v1".to_string(), String::new());
-    }
-    crate::rlim_cfg::save(&changes)
-}
-
-#[derive(Serialize)]
-pub struct CustomImageInfo {
-    name: String,
-    /// Data URL of the main (diffuse) image, for the preview.
-    preview: Option<String>,
-    slots: Vec<String>,
-}
-
-#[tauri::command]
-pub fn get_custom_images() -> BTreeMap<String, CustomImageInfo> {
-    let mut out = BTreeMap::new();
-    for kind in [Kind::Ball, Kind::Decal] {
-        let d = dir(kind);
-        let Ok(name) = std::fs::read_to_string(d.join("name.txt")) else { continue };
-        let codes: Vec<String> = match kind {
-            Kind::Decal => DECAL_SLOTS.iter().map(|(c, _, _)| c.to_string()).collect(),
-            Kind::Ball => BALL_SLOTS.iter().map(|(c, _)| c.to_string()).collect(),
-        };
-        let slots: Vec<String> = codes.into_iter().filter(|c| d.join(format!("{c}.png")).is_file()).collect();
-        let main = if kind == Kind::Decal { "BD" } else { "D" };
-        let preview = std::fs::read(d.join(format!("{main}.png"))).ok().map(|png| {
-            format!("data:image/png;base64,{}", base64::Engine::encode(&base64::engine::general_purpose::STANDARD, &png))
-        });
-        out.insert(kind.name().to_string(), CustomImageInfo { name, preview, slots });
-    }
-    out
+    std::fs::read(active_dir(kind).join(format!("{slot}.png"))).ok()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn tmp(name: &str) -> PathBuf {
-        let d = std::env::temp_dir().join(format!("vrl_pack_test_{name}_{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&d);
-        std::fs::create_dir_all(&d).unwrap();
-        d
-    }
-
     #[test]
-    fn reads_decal_pack_with_leading_tab() {
-        let d = tmp("decal");
-        std::fs::write(d.join("p.json"), "\t{\n \"Fennec - Printstream\": { \"BodyID\": 4284, \"SkinID\": 0,\n \"Chassis\": {\"Masks\": \"\", \"Diffuse\": \"\"},\n \"Body\": {\"Diffuse\": \"d.png\", \"Skin\": \"s.png\"} } }").unwrap();
-        let (name, slots, body) = read_pack(Kind::Decal, &d.join("p.json")).unwrap();
-        assert_eq!(name, "Fennec - Printstream");
-        assert_eq!(body, Some(4284));
-        let codes: Vec<&str> = slots.iter().map(|(c, _)| c.as_str()).collect();
+    fn parses_decal_pack_with_leading_tab() {
+        let defs = parse_pack_json("\t{\n \"Fennec - Printstream\": { \"BodyID\": 4284, \"SkinID\": 0,\n \"Chassis\": {\"Masks\": \"\", \"Diffuse\": \"\"},\n \"Body\": {\"Diffuse\": \"d.png\", \"Skin\": \"s.png\"} } }").unwrap();
+        assert_eq!(defs.len(), 1);
+        assert_eq!(defs[0].name, "Fennec - Printstream");
+        assert_eq!(defs[0].kind, Kind::Decal);
+        assert_eq!(defs[0].body, Some(4284));
+        let codes: Vec<&str> = defs[0].files.iter().map(|(c, _)| c.as_str()).collect();
         assert_eq!(codes, ["BD", "BS"]);
     }
 
     #[test]
-    fn reads_ball_pack() {
-        let d = tmp("ball");
-        std::fs::write(d.join("b.json"), r#"{ "DIG 2026 Ball": { "Group": "", "Params": { "Diffuse": "b.png", "Normal": "n.png" } } }"#).unwrap();
-        let (_, slots, body) = read_pack(Kind::Ball, &d.join("b.json")).unwrap();
-        let codes: Vec<&str> = slots.iter().map(|(c, _)| c.as_str()).collect();
+    fn parses_ball_pack() {
+        let defs = parse_pack_json(r#"{ "DIG 2026 Ball": { "Group": "", "Params": { "Diffuse": "b.png", "Normal": "n.png" } } }"#).unwrap();
+        assert_eq!(defs[0].kind, Kind::Ball);
+        let codes: Vec<&str> = defs[0].files.iter().map(|(c, _)| c.as_str()).collect();
         assert_eq!(codes, ["D", "N"]);
-        assert_eq!(body, None);
+    }
+
+    #[test]
+    fn rejects_non_pack_json() {
+        assert!(parse_pack_json(r#"{ "name": "x" }"#).is_err());
+        assert!(parse_pack_json("[1,2]").is_err());
+        assert!(parse_pack_json("not json").is_err());
+    }
+
+    #[test]
+    fn zip_keys_ignore_case_and_separators() {
+        assert_eq!(zip_key("Pack\\Printstream_FEN_Diffuse.png"), "pack/printstream_fen_diffuse.png");
     }
 
     #[test]
     fn serves_only_known_slots() {
         assert!(served_png("/rlim/decal/abc/XX.png").is_none());
         assert!(served_png("/rlim/other/abc/D.png").is_none());
+    }
+
+    #[test]
+    fn library_ids_are_hex_only() {
+        assert!(read_entry("../../etc").is_none());
     }
 }
