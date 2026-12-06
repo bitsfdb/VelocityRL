@@ -471,6 +471,7 @@
                     <button type="button" class="subtab-btn" data-subtab="custom-drops-pane">Drops & Crates</button>
                      <button type="button" class="subtab-btn" data-subtab="custom-mmr-pane">MMR</button>
                      <button type="button" class="subtab-btn" data-subtab="custom-hud-pane">HUD</button>
+                     <button type="button" class="subtab-btn" data-subtab="custom-images-pane">Decal &amp; Ball</button>
                      <button type="button" class="subtab-btn" data-subtab="custom-anon-pane">Anonymize</button>
                 </div>
 
@@ -697,6 +698,41 @@
 
                         <div class="swapper-controls">
                             <button id="credit-spoof-save-btn" class="action-btn" type="button" data-i18n="custom.save_credits">Save credits</button>
+                        </div>
+                    </div>
+                </div>
+
+                <div id="custom-images-pane" class="subtab-pane">
+                    <h2 class="section-title">Decal &amp; Ball</h2>
+                    <p class="section-desc">Put your own image on your car and on the ball. Only you see them; they show in matches and in the garage.</p>
+                    <div class="card spoof-card rlim-cfg-card rlim-img-card">
+                        <div class="rlim-img-row">
+                            <div class="rlim-img-preview" id="rlim-decal-preview"><span>No image</span></div>
+                            <div class="rlim-img-copy">
+                                <h3 class="rlim-img-title">Custom decal</h3>
+                                <p class="rlim-cfg-note">Goes on your car only. Decal images follow each car body&rsquo;s own layout, so an image made for one car may not line up on another.</p>
+                                <div class="rlim-img-actions">
+                                    <label class="action-btn rlim-img-pick">Choose image<input type="file" id="rlim-decal-file" accept="image/png,image/jpeg,image/webp" hidden></label>
+                                    <button type="button" class="action-btn action-btn-secondary" id="rlim-decal-clear">Remove</button>
+                                </div>
+                            </div>
+                        </div>
+                        <div class="rlim-choice-block">
+                            <span class="rlim-cfg-label">Decal type</span>
+                            <div id="rlim-decal-mode-grid" class="catalog-grid rlim-choice-grid" role="radiogroup" aria-label="Decal type"></div>
+                        </div>
+                    </div>
+                    <div class="card spoof-card rlim-cfg-card rlim-img-card">
+                        <div class="rlim-img-row">
+                            <div class="rlim-img-preview" id="rlim-ball-preview"><span>No image</span></div>
+                            <div class="rlim-img-copy">
+                                <h3 class="rlim-img-title">Custom ball</h3>
+                                <p class="rlim-cfg-note">Replaces the ball&rsquo;s look in every match. Shows from the next ball that spawns.</p>
+                                <div class="rlim-img-actions">
+                                    <label class="action-btn rlim-img-pick">Choose image<input type="file" id="rlim-ball-file" accept="image/png,image/jpeg,image/webp" hidden></label>
+                                    <button type="button" class="action-btn action-btn-secondary" id="rlim-ball-clear">Remove</button>
+                                </div>
+                            </div>
                         </div>
                     </div>
                 </div>

@@ -9922,6 +9922,15 @@ const RLIM_CARS = (team, opp) => {
     return `<div class="rlim-preview rlim-preview-cars">${car(team, 'Team')}${car(opp, 'Opponent')}</div>`;
 };
 const RLIM_CHOICES = {
+    'rlim-decal-mode-grid': {
+        key: 'RLIM.DecalMode.v1', fallback: '0',
+        options: [
+            { value: '0', name: 'Mask', meta: 'Like a real decal', thumb:
+                `<div class="rlim-preview"><div class="rlim-preview-row">Uses your car colors</div><span class="rlim-preview-cap">Red, green and blue in the image pick where your primary and accent colors go</span></div>` },
+            { value: '1', name: 'Picture', meta: 'Shows the image', thumb:
+                `<div class="rlim-preview"><div class="rlim-preview-row">Your image as-is</div><span class="rlim-preview-cap">Paints the picture onto the body</span></div>` },
+        ],
+    },
     'rlim-hud-pos-grid': {
         key: 'RLIM.HudBallPos.v1', fallback: '0',
         options: [
@@ -10221,6 +10230,7 @@ function rlimSyncControls() {
     if (anonOn) anonOn.checked = anon !== '0';
     if (anon !== '0') rlimAnonTarget = anon;
     rlimRenderChoices('rlim-hud-unit-grid');
+    rlimRenderChoices('rlim-decal-mode-grid');
     rlimRenderChoices('rlim-hud-pos-grid');
     const hex = '#' + ['RLIM.HudR.v1', 'RLIM.HudG.v1', 'RLIM.HudB.v1']
         .map(k => Number(rlimCfg[k] ?? 255).toString(16).padStart(2, '0')).join('');
@@ -10238,6 +10248,48 @@ function rlimSyncControls() {
     rlimRenderChoices('rlim-anon-target-grid');
 }
 
+async function rlimRefreshImages() {
+    const imgs = await invoke('get_custom_images').catch(() => ({}));
+    for (const kind of ['decal', 'ball']) {
+        const box = document.getElementById(`rlim-${kind}-preview`);
+        if (!box) continue;
+        box.innerHTML = imgs[kind]
+            ? `<img src="${imgs[kind]}" alt="">`
+            : '<span>No image</span>';
+        const clear = document.getElementById(`rlim-${kind}-clear`);
+        if (clear) clear.disabled = !imgs[kind];
+    }
+}
+
+function rlimWireImagePickers() {
+    for (const kind of ['decal', 'ball']) {
+        const input = document.getElementById(`rlim-${kind}-file`);
+        input?.addEventListener('change', () => {
+            const file = input.files?.[0];
+            input.value = '';
+            if (!file) return;
+            const reader = new FileReader();
+            reader.onload = async () => {
+                try {
+                    rlimCfg = await invoke('set_custom_image', { kind, source: String(reader.result) });
+                    await rlimRefreshImages();
+                } catch (e) {
+                    showToast(`Could not use that image: ${e}`, 'error');
+                }
+            };
+            reader.readAsDataURL(file);
+        });
+        document.getElementById(`rlim-${kind}-clear`)?.addEventListener('click', async () => {
+            try {
+                rlimCfg = await invoke('clear_custom_image', { kind });
+                await rlimRefreshImages();
+            } catch (e) {
+                showToast(`Could not remove the image: ${e}`, 'error');
+            }
+        });
+    }
+}
+
 async function initRlimCfg() {
     if (!document.getElementById('custom-mmr-pane')) return;
     rlimCfg = await invoke('get_rlim_cfg').catch(() => ({}));
@@ -10252,6 +10304,8 @@ async function initRlimCfg() {
     }
     if (Object.keys(moved).length) await rlimSave(moved);
     rlimSyncControls();
+    rlimWireImagePickers();
+    rlimRefreshImages();
     document.getElementById('rlim-mmr-enabled')?.addEventListener('change', e =>
         rlimSave({ 'RLIM.MMR.v1': e.target.checked ? '1' : '0' }));
     const saveHudColor = async raw => {

@@ -28,6 +28,7 @@ pub mod features;
 pub mod savedata;
 mod bitpatch;
 mod rlim_cfg;
+mod custom_images;
 pub mod udp_proxy;
 pub mod avatar;
 pub mod plugin_engine;
@@ -4234,6 +4235,9 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             get_rlim_cfg,
+            custom_images::set_custom_image,
+            custom_images::clear_custom_image,
+            custom_images::get_custom_images,
             set_rlim_cfg,
             app_window_focus,
             app_window_minimize,

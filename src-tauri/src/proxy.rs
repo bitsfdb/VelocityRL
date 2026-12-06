@@ -3386,6 +3386,24 @@ async fn handle_broker_request(
         }
     }
 
+    // Custom ball / decal images for the TAGame hooks (any hash in the path).
+    if path_str.starts_with("/rlim/ball/") || path_str.starts_with("/rlim/decal/") {
+        return Ok(match crate::custom_images::served_png(&path_str) {
+            Some(png) => Response::builder()
+                .status(StatusCode::OK)
+                .header("Content-Type", "image/png")
+                .header("Content-Length", png.len().to_string())
+                .header("Cache-Control", "no-cache, no-store")
+                .body(full_body(png))
+                .unwrap(),
+            None => Response::builder()
+                .status(StatusCode::NOT_FOUND)
+                .header("Content-Length", "0")
+                .body(full_body(Vec::new()))
+                .unwrap(),
+        });
+    }
+
     if path_str == "/rlim/avatar" || path_str.starts_with("/rlim/avatar/") || path_str.starts_with("/rlim/avatar?")
         || path_str.starts_with("/rlim/avatar.png")
         || path_str.starts_with("/profile/") || path_str.starts_with("/rlim/profile/")

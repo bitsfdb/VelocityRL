@@ -15,7 +15,7 @@ use std::sync::Mutex;
 static PENDING: Mutex<VecDeque<String>> = Mutex::new(VecDeque::new());
 static ROTATION: AtomicUsize = AtomicUsize::new(0);
 
-pub const KEYS: [&str; 28] = [
+pub const KEYS: [&str; 31] = [
     "RLIM.MMR.v1",
     "RLIM.MMRSource.v1",
     "RLIM.MMRWho.v1",
@@ -27,6 +27,9 @@ pub const KEYS: [&str; 28] = [
     "RLIM.HudB.v1",
     "RLIM.HudBallPos.v1",
     "RLIM.HudA.v1",
+    "RLIM.BallImg.v1",
+    "RLIM.DecalImg.v1",
+    "RLIM.DecalMode.v1",
     "RLIM.AnonCars.v1",
     "RLIM.AnonLook.v1.0",
     "RLIM.AnonLook.v1.1",
@@ -60,6 +63,8 @@ fn default_for(key: &str) -> &'static str {
         "RLIM.HudR.v1" | "RLIM.HudG.v1" | "RLIM.HudB.v1" => "255",
         // Ball speed opacity, 0-255 (36%).
         "RLIM.HudA.v1" => "92",
+        // DecalMode: "0" mask (Skin, real decal look), "1" picture (Diffuse).
+        "RLIM.DecalMode.v1" => "0",
         "RLIM.AnonCars.v1" => "0",
         _ => "",
     }
@@ -74,6 +79,11 @@ fn valid_value(key: &str, value: &str) -> bool {
         "RLIM.HudFps.v1" | "RLIM.HudBall.v1" | "RLIM.HudBallUnit.v1" | "RLIM.HudBallPos.v1" => matches!(value, "0" | "1"),
         "RLIM.HudR.v1" | "RLIM.HudG.v1" | "RLIM.HudB.v1" | "RLIM.HudA.v1" => value.parse::<u8>().is_ok() && !value.starts_with('+'),
         "RLIM.AnonCars.v1" => matches!(value, "0" | "1" | "2" | "3"),
+        // Image hashes: empty (off) or up to 16 hex characters.
+        "RLIM.BallImg.v1" | "RLIM.DecalImg.v1" => {
+            value.len() <= 16 && value.bytes().all(|b| b.is_ascii_hexdigit())
+        }
+        "RLIM.DecalMode.v1" => matches!(value, "0" | "1"),
         k if k.starts_with("RLIM.AnonLook.v1.") => {
             value.is_empty() || (value.len() <= 7 && value.bytes().all(|b| b.is_ascii_digit()))
         }
@@ -198,9 +208,12 @@ mod tests {
         assert_eq!(KEYS[5], "RLIM.HudBallUnit.v1");
         assert_eq!(KEYS[9], "RLIM.HudBallPos.v1");
         assert_eq!(KEYS[10], "RLIM.HudA.v1");
-        assert_eq!(KEYS[11], "RLIM.AnonCars.v1");
+        assert_eq!(KEYS[11], "RLIM.BallImg.v1");
+        assert_eq!(KEYS[12], "RLIM.DecalImg.v1");
+        assert_eq!(KEYS[13], "RLIM.DecalMode.v1");
+        assert_eq!(KEYS[14], "RLIM.AnonCars.v1");
         for s in 0..16 {
-            assert_eq!(KEYS[12 + s], format!("RLIM.AnonLook.v1.{s}"));
+            assert_eq!(KEYS[15 + s], format!("RLIM.AnonLook.v1.{s}"));
         }
     }
 
