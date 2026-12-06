@@ -30,6 +30,7 @@ mod bitpatch;
 mod rlim_cfg;
 mod custom_images;
 mod vanilla;
+mod ads;
 pub mod udp_proxy;
 pub mod avatar;
 pub mod plugin_engine;

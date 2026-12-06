@@ -3390,6 +3390,23 @@ async fn handle_broker_request(
         }
     }
 
+    // Stadium billboard banners (see ads.rs).
+    if path_str.starts_with("/rlim/ad/") {
+        return Ok(match crate::ads::served_png(&path_str) {
+            Some(png) => Response::builder()
+                .status(StatusCode::OK)
+                .header("Content-Type", "image/png")
+                .header("Content-Length", png.len().to_string())
+                .body(full_body(png.to_vec()))
+                .unwrap(),
+            None => Response::builder()
+                .status(StatusCode::NOT_FOUND)
+                .header("Content-Length", "0")
+                .body(full_body(Vec::new()))
+                .unwrap(),
+        });
+    }
+
     // Custom ball / decal images for the TAGame hooks (any hash in the path).
     if path_str.starts_with("/rlim/ball/") || path_str.starts_with("/rlim/decal/") {
         return Ok(match crate::custom_images::served_png(&path_str) {
@@ -4656,6 +4673,13 @@ pub async fn patch_ws_frame_binary(frame: &[u8], from_server: bool) -> (Vec<u8>,
             }
         }
     }
+    }
+
+    // Stadium billboards: answer Ads/Get with VelocityRL's banners.
+    if from_server && answered_svc.starts_with("ads/get") {
+        current_body = crate::ads::patch_reply(&current_body);
+        any_changed = true;
+        crate::applog::event("ads: replaced Ads/Get reply with VelocityRL banners");
     }
 
     if !any_changed {
