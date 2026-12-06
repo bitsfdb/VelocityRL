@@ -46,9 +46,9 @@ const NEVER_FALLBACK = ["/health", "/vrl-health"];
 // certificate for that name.
 const ORIGIN_HOST = "https://api.velocityrl.tech";
 
-// Served only from R2 (never the VPS): the RLIM prepatched channel and
-// app downloads (installers uploaded straight to the bucket).
-const R2_ONLY_PREFIXES = ["/v2/rl/prepatched/rlim/", "/download/"];
+// Served only from R2 (never the VPS): the RLIM prepatched channel.
+// Installers are not hosted here; they come from GitHub releases.
+const R2_ONLY_PREFIXES = ["/v2/rl/prepatched/rlim/"];
 
 // The app gives up after ~5s, so the origin gets 3s to answer before we fall
 // back. After a failure, skip the origin for 30s (per isolate) so following
