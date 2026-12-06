@@ -1306,6 +1306,8 @@ pub async fn start_native_proxy() -> Result<(), String> {
     let mut stop_rx_forward = stop_tx.subscribe();
     *PROXY_STOP_TX.lock().unwrap() = Some(stop_tx);
     PROXY_RUNNING.store(true, Ordering::SeqCst);
+    // The patched game files run VelocityRL's code only while this says "1".
+    crate::vanilla::write(true);
 
     if let Ok(listener_forward) = tokio::net::TcpListener::bind(format!("127.0.0.1:{SYSTEM_PROXY_PORT}")).await {
         crate::applog::event(&format!("proxy: listening on 127.0.0.1:{SYSTEM_PROXY_PORT} (System Forward Proxy)"));
@@ -2241,6 +2243,8 @@ pub fn stop_native_proxy(_revert_hosts_file: bool) {
     }
     BROKER_PORT.store(0, Ordering::SeqCst);
     PROXY_RUNNING.store(false, Ordering::SeqCst);
+    // Rocket League started from now on runs as vanilla.
+    crate::vanilla::write(false);
     crate::applog::event("proxy: stopped");
 }
 

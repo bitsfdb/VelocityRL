@@ -29,6 +29,7 @@ pub mod savedata;
 mod bitpatch;
 mod rlim_cfg;
 mod custom_images;
+mod vanilla;
 pub mod udp_proxy;
 pub mod avatar;
 pub mod plugin_engine;
@@ -1365,6 +1366,10 @@ async fn save_config(app: tauri::AppHandle, mut config: Config) -> Result<String
     let config_path = config_dir.join("config.json");
     let content = serde_json::to_string(&config).map_err(|e| e.to_string())?;
     fs::write(config_path, content).map_err(|e| e.to_string())?;
+    if !config.game_dir.is_empty() {
+        vanilla::set_game_dir(Path::new(&config.game_dir));
+        vanilla::write(crate::proxy::is_proxy_running());
+    }
     Ok(config.game_dir)
 }
 
@@ -4082,6 +4087,7 @@ pub fn run() {
                 dir.display()
             ));
 
+            vanilla::init_from_config(app.handle());
             let ttl_app = app.handle().clone();
             tauri::async_runtime::spawn(async move {
                 tokio::time::sleep(std::time::Duration::from_secs(3)).await; // brief delay after boot
