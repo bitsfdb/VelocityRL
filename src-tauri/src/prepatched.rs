@@ -10,9 +10,9 @@ static INSTALL: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 /// Channel for the RLIM hook build (loadout recorder, titles, avatars, name).
 /// Kept separate from `/v2/rl/prepatched/manifest`, which older apps read:
 /// their proxy lacks the `/rlim/lo?rec=` and `/rlim/lt` routes these files need.
-/// `rlim2` carries the TAGame with the MMR and anonymize hooks, which need the
-/// `/rlim/cfg` route; older apps read `rlim`.
-const MANIFEST_PATH: &str = "/v2/rl/prepatched/rlim2/manifest";
+/// The hooks for MMR, anonymize and HUD read their settings from `/rlim/cfg`;
+/// apps without that route ignore the reply, so those features just stay off.
+const MANIFEST_PATH: &str = "/v2/rl/prepatched/rlim/manifest";
 
 pub fn validate_manifest(m: &PrepatchedManifest, version: &str) -> Result<(), String> {
     if version.is_empty() || m.game_version.trim().is_empty() || version != m.game_version {

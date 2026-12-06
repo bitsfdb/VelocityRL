@@ -4391,11 +4391,6 @@ pub async fn patch_ws_frame_binary(frame: &[u8], from_server: bool) -> (Vec<u8>,
         || (find_bytes(body_part, b"\"Mu\"").is_some()
             && (find_bytes(body_part, b"\"Tier\"").is_some() || find_bytes(body_part, b"\"Playlist\"").is_some()));
 
-    if !from_server && svc_lower.starts_with("skills/") && !svc_lower.contains("leaderboard") {
-        // Diagnostics for in-game MMR: which skill requests the game sends.
-        let body = String::from_utf8_lossy(body_part);
-        crate::applog::event(&format!("skill rpc: {svc} id={req_id} body={}", body.chars().take(240).collect::<String>()));
-    }
     if !from_server && svc_lower.contains("getplayerskill") && !req_id.is_empty() {
         if let Ok(v) = serde_json::from_slice::<serde_json::Value>(body_part) {
             if let Some(pid) = v.get("PlayerID").and_then(|p| p.as_str()) {
@@ -4407,14 +4402,6 @@ pub async fn patch_ws_frame_binary(frame: &[u8], from_server: bool) -> (Vec<u8>,
                 }
             }
         }
-    }
-    if from_server && answered_svc.starts_with("skills/") && !answered_svc.contains("leaderboard") {
-        let body = String::from_utf8_lossy(body_part);
-        crate::applog::event(&format!(
-            "skill reply: {answered_svc} id={resp_id} bytes={} body={}",
-            body_part.len(),
-            body.chars().take(300).collect::<String>()
-        ));
     }
     // A reply to a skill request for another player: leave it untouched.
     let skill_for_other_player = from_server
