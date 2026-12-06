@@ -1224,6 +1224,22 @@ select::-ms-expand { display: none; }
     font-family: ui-monospace, Consolas, monospace;
 }
 
+.toast-close-btn {
+    width: 26px;
+    height: 26px;
+    padding: 0;
+    font-size: 13px;
+    line-height: 1;
+    background: transparent;
+    border: 1px solid var(--border);
+    border-radius: 4px;
+    color: var(--muted);
+    cursor: pointer;
+    flex-shrink: 0;
+}
+
+.toast-close-btn:hover { color: var(--text); border-color: var(--muted); }
+
 .toast-copy-btn {
     padding: 4px 8px;
     font-size: 11px;

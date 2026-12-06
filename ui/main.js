@@ -333,14 +333,26 @@ function linkifyUrls(text) {
     return html;
 }
 
-function showToast(message, type = 'success') {
+function showToast(message, type = 'success', duration) {
     if (type !== 'error') return;
     const container = document.getElementById('toast-container');
     if (!container) return;
 
     const raw = type === 'error' ? formatError(message) : String(message);
+    // Every error goes into the app log, so it is in Export Diagnostics too.
+    if (type === 'error') invoke('append_launch_log', { message: `ui error: ${raw}` }).catch(() => {});
+    // The same error already on screen: don't stack another copy.
+    if ([...container.querySelectorAll('.toast')].some(t => t.dataset.raw === raw)) return;
     const toast = document.createElement('div');
     toast.className = `toast ${type}`;
+    toast.dataset.raw = raw;
+    let closed = false;
+    const close = () => {
+        if (closed) return;
+        closed = true;
+        toast.style.animation = 'toastSlideOut 0.3s cubic-bezier(0.16, 1, 0.3, 1) forwards';
+        setTimeout(() => toast.remove(), 300);
+    };
 
     const contentEl = document.createElement('div');
     contentEl.className = 'toast-content';
@@ -370,8 +382,16 @@ function showToast(message, type = 'success') {
             copyBtn.textContent = 'Copied';
             setTimeout(() => { copyBtn.textContent = 'Copy'; }, 1500);
         });
+        const closeBtn = document.createElement('button');
+        closeBtn.className = 'toast-close-btn';
+        closeBtn.type = 'button';
+        closeBtn.textContent = '✕';
+        closeBtn.title = 'Dismiss';
+        closeBtn.setAttribute('aria-label', 'Dismiss');
+        closeBtn.addEventListener('click', e => { e.preventDefault(); e.stopPropagation(); close(); });
         toast.appendChild(contentEl);
         toast.appendChild(copyBtn);
+        toast.appendChild(closeBtn);
     } else {
         contentEl.innerHTML = raw;
         toast.appendChild(contentEl);
@@ -379,11 +399,8 @@ function showToast(message, type = 'success') {
 
     container.appendChild(toast);
 
-    const ttl = type === 'error' ? 20000 : 6000;
-    setTimeout(() => {
-        toast.style.animation = 'toastSlideOut 0.3s cubic-bezier(0.16, 1, 0.3, 1) forwards';
-        setTimeout(() => toast.remove(), 300);
-    }, ttl);
+    const ttl = Number(duration) > 0 ? Number(duration) : (type === 'error' ? 8000 : 6000);
+    setTimeout(close, ttl);
 }
 
 const qColorMap = {
