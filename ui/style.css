@@ -4561,3 +4561,4 @@ select option {
 .rlim-lib-meta { font-size: 11px; color: var(--muted); min-height: 28px; }
 .rlim-lib-actions { display: flex; gap: 6px; }
 .rlim-lib-actions .action-btn { flex: 1; padding: 6px 8px; font-size: 12px; }
+.rlim-img-must { margin: 6px 0 0; padding: 6px 8px; font-size: 12px; border-left: 3px solid var(--accent, #4a9eff); background: rgba(74, 158, 255, 0.08); border-radius: 4px; }
