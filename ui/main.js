@@ -9357,6 +9357,28 @@ function installUiDiagnostics() {
     window.addEventListener('unhandledrejection', event => log(`ui rejection: ${String(event.reason?.stack || event.reason).slice(0, 2000)}`));
 }
 
+async function initPresence() {
+    const on = document.getElementById('presence-enabled');
+    const text = document.getElementById('presence-text');
+    const btn = document.getElementById('presence-save-btn');
+    if (!on || !text || !btn) return;
+    const cfg = await invoke('get_presence_config');
+    on.checked = !!cfg?.enabled;
+    text.value = cfg?.text || '';
+    const save = async (announce) => {
+        try {
+            const saved = await invoke('set_presence_config', { config: { enabled: on.checked, text: text.value } });
+            text.value = saved.text;
+            if (announce) showToast(saved.enabled && saved.text ? 'Status saved' : 'Custom status off');
+        } catch (err) {
+            showToast(String(err), 'error');
+        }
+    };
+    on.addEventListener('change', () => save(true));
+    btn.addEventListener('click', () => save(true));
+    text.addEventListener('keydown', (e) => { if (e.key === 'Enter') save(true); });
+}
+
 async function startApp() {
     // Explicit, read-only browser preview; never intercept a native Tauri session.
     if (!window.__TAURI__ && new URLSearchParams(location.search).has('preview')) {
@@ -9366,6 +9388,7 @@ async function startApp() {
     }
     installUiDiagnostics();
     initRlimCfg().catch(() => {});
+    initPresence().catch(() => {});
     setTimeout(() => {
         if (appLoading) {
             console.warn('App loading safety watchdog triggered — releasing overlay');

@@ -1828,7 +1828,7 @@ async fn handle_forward_intercepted_request(
     let url = format!("https://{upstream_host}:{upstream_port}{path}{query}");
 
     let headers = req.headers().clone();
-    let req_body_bytes = match req.into_body().collect().await {
+    let mut req_body_bytes = match req.into_body().collect().await {
         Ok(c) => c.to_bytes().to_vec(),
         Err(_) => {
             return Ok(Response::builder()
@@ -1837,6 +1837,12 @@ async fn handle_forward_intercepted_request(
                 .unwrap());
         }
     };
+
+    if crate::presence::is_presence_update(&method, &path) {
+        if let Some(body) = crate::presence::rewrite_body(&req_body_bytes) {
+            req_body_bytes = body;
+        }
+    }
 
     let path_lower = path.to_ascii_lowercase();
     if path_lower.contains("products/getcontainerdroptable") || path_lower.contains("getcontainerdroptable") {
