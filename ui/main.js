@@ -9221,7 +9221,18 @@ function initWeather() {
         if (!btn || btn.disabled) return;
         const arena = btn.closest('.weather-row').dataset.arena;
         try {
-            const errors = await invoke('weather_set', { arena, variant: btn.dataset.variant || null });
+            const overlay = document.createElement('span');
+            overlay.style.cssText = 'position:absolute;inset:0;display:flex;align-items:center;justify-content:center;background:rgba(0,0,0,0.6);color:#fff;font-size:12px;font-weight:600;';
+            overlay.innerHTML = BUSY_SPINNER + 'Applying…';
+            btn.appendChild(overlay);
+            host.style.pointerEvents = 'none';
+            let errors;
+            try {
+                errors = await invoke('weather_set', { arena, variant: btn.dataset.variant || null });
+            } finally {
+                host.style.pointerEvents = '';
+                overlay.remove();
+            }
             if (errors?.length) showToast(errors.join('\n'), 'error');
             await renderWeather();
         } catch (err) {
@@ -9380,6 +9391,23 @@ function initBoostMaker() {
     boostRefreshPreview();
 }
 
+const BUSY_SPINNER = '<span style="display:inline-block;width:14px;height:14px;border:2px solid rgba(255,255,255,0.25);border-top-color:#fff;border-radius:50%;animation:spin 0.8s linear infinite;vertical-align:-2px;margin-right:8px;"></span>';
+
+// Runs `work` while `btn` shows a spinner and `label`; `lock` (optional) is
+// dimmed and made unclickable until it finishes.
+async function withBusy(btn, label, lock, work) {
+    const oldHtml = btn?.innerHTML;
+    const oldDisabled = btn?.disabled;
+    if (btn) { btn.disabled = true; btn.innerHTML = BUSY_SPINNER + escHtml(label); }
+    if (lock) { lock.style.pointerEvents = 'none'; lock.style.opacity = '0.6'; }
+    try {
+        return await work();
+    } finally {
+        if (btn && btn.isConnected) { btn.innerHTML = oldHtml; btn.disabled = oldDisabled; }
+        if (lock) { lock.style.pointerEvents = ''; lock.style.opacity = ''; }
+    }
+}
+
 const mergeState = { arenas: [], merges: [], pick: { core: null, scenery: null }, slot: 'core' };
 const mapThumb = (stem) => `https://api.velocityrl.tech/thumbnails/maps/${stem.toLowerCase()}.png`;
 const arenaLabel = (stem) => stem.replace(/_P$/i, '').replace(/_/g, ' ');
@@ -9450,13 +9478,19 @@ async function initMerge() {
             }
             const remove = e.target.closest('[data-merge-remove]');
             try {
+                const card = remove?.closest('.card') || e.target.closest('.card');
                 if (remove) {
-                    await saveMerges(mergeState.merges.filter((_, i) => i !== Number(remove.dataset.mergeRemove)));
+                    const next = mergeState.merges.filter((_, i) => i !== Number(remove.dataset.mergeRemove));
+                    await withBusy(remove, 'Removing…', card, () => saveMerges(next));
                     return;
                 }
-                if (e.target.closest('#merge-add')) {
+                const addBtn = e.target.closest('#merge-add');
+                if (addBtn) {
                     const add = { core: mergeState.pick.core, scenery: mergeState.pick.scenery };
-                    await saveMerges([...mergeState.merges.filter(m => m.core !== add.core), add]);
+                    const hint = document.getElementById('merge-hint');
+                    if (hint) hint.textContent = `Merging ${arenaLabel(add.scenery)} scenery around ${arenaLabel(add.core)}… this takes a few seconds.`;
+                    await withBusy(addBtn, 'Merging…', card, () => saveMerges([...mergeState.merges.filter(m => m.core !== add.core), add]));
+                    if (hint) hint.textContent = 'Merged. Load the field arena in game to see it.';
                     mergeState.pick = { core: null, scenery: null };
                     mergeState.slot = 'core';
                     renderMerge();
