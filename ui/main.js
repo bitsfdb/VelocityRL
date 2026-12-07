@@ -9070,13 +9070,13 @@ function installUiDiagnostics() {
     window.addEventListener('unhandledrejection', event => log(`ui rejection: ${String(event.reason?.stack || event.reason).slice(0, 2000)}`));
 }
 
-const hudSkinPicks = { boost: {}, score: {} };
+const hudSkinPicks = { boost: {} };
 
 async function hudSkinRefresh() {
     const lib = await invoke('list_custom_library').catch(() => []);
     const list = document.getElementById('hud-pack-list');
     if (list) {
-        const packs = lib.filter(p => p.kind === 'boost' || p.kind === 'score');
+        const packs = lib.filter(p => p.kind === 'boost');
         list.innerHTML = packs.length ? packs.map(p => `
             <div class="rlim-lib-card${p.active ? ' active' : ''}" data-id="${escHtml(p.id)}">
                 <div class="rlim-lib-thumb">${p.thumb ? `<img src="${p.thumb}" alt="">` : ''}</div>
@@ -9088,9 +9088,9 @@ async function hudSkinRefresh() {
                         : `<button type="button" class="action-btn" data-pack-act="apply" ${p.active ? 'disabled' : ''}>${p.active ? 'Active' : 'Apply'}</button>`}
                     <button type="button" class="action-btn action-btn-secondary" data-pack-act="delete">Delete</button>
                 </div>
-            </div>`).join('') : '<p class="rlim-cfg-note">No packs yet. Import a .zip, or pick single images below.</p>';
+            </div>`).join('') : '<p class="rlim-cfg-note">No boost meters yet. Import a .zip, or pick single images below.</p>';
     }
-    for (const kind of ['boost', 'score']) {
+    for (const kind of ['boost']) {
         const cur = lib.find(p => p.kind === kind && p.active);
         const info = document.getElementById(`hud-skin-${kind}-active`);
         if (info) info.innerHTML = cur ? `Active: <b>${escHtml(cur.name)}</b> &middot; ${cur.slots.map(c => RLIM_SLOT_NAMES[c] || c).join(', ')}` : 'Nothing applied';
@@ -9147,7 +9147,7 @@ function initHudSkins() {
             const files = hudSkinPicks[kind];
             if (!Object.keys(files).length) { showToast('Choose at least one image first.', 'error'); return; }
             try {
-                rlimCfg = await invoke('import_hud_images', { kind, name: kind === 'boost' ? 'Boost meter' : 'Top bar', files });
+                rlimCfg = await invoke('import_hud_images', { kind, name: 'Boost meter', files });
                 flashButtonLabel(apply, 'Applied');
                 await hudSkinRefresh();
                 rlimRefreshImages().catch(() => {});
@@ -10134,7 +10134,6 @@ const RLIM_SLOT_NAMES = {
     BD: 'Body colors', BS: 'Body mask', CD: 'Chassis colors', CM: 'Chassis mask',
     D: 'Colors', N: 'Bump', M: 'Mask',
     BG: 'Background', FL: 'Fill', TP: 'Team-tinted fill', GL: 'Glow',
-    TB: 'Clock box', TC: 'Caption strip', SB: 'Team score box', SD: 'Divider', SG: 'Glow',
 };
 
 // The car's name for a body product ID, or '' when it isn't in the item list.
@@ -10146,7 +10145,7 @@ function rlimCarName(bodyId) {
 
 function rlimPackLine(p) {
     const car = p.kind === 'decal' ? rlimCarName(p.body) : '';
-    const label = { ball: 'Ball', boost: 'Boost meter', score: 'Top bar' }[p.kind] || 'Decal';
+    const label = { ball: 'Ball', boost: 'Boost meter' }[p.kind] || 'Decal';
     const parts = [p.kind === 'decal' ? (car ? `Decal for ${escHtml(car)}` : 'Decal') : label];
     parts.push(p.slots.map(c => RLIM_SLOT_NAMES[c] || c).join(', '));
     return parts.join(' &middot; ');

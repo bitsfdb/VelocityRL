@@ -40,7 +40,6 @@ pub enum Kind {
     Ball,
     Decal,
     Boost,
-    Score,
 }
 
 impl Kind {
@@ -49,7 +48,6 @@ impl Kind {
             "ball" => Ok(Kind::Ball),
             "decal" => Ok(Kind::Decal),
             "boost" => Ok(Kind::Boost),
-            "score" => Ok(Kind::Score),
             other => Err(format!("Unknown kind {other:?}")),
         }
     }
@@ -58,7 +56,6 @@ impl Kind {
             Kind::Ball => "ball",
             Kind::Decal => "decal",
             Kind::Boost => "boost",
-            Kind::Score => "score",
         }
     }
     fn hash_key(self) -> &'static str {
@@ -66,7 +63,6 @@ impl Kind {
             Kind::Ball => "RLIM.BallImg.v1",
             Kind::Decal => "RLIM.DecalImg.v1",
             Kind::Boost => "RLIM.BoostImg.v1",
-            Kind::Score => "RLIM.ScoreImg.v1",
         }
     }
     fn slots_key(self) -> &'static str {
@@ -74,7 +70,6 @@ impl Kind {
             Kind::Ball => "RLIM.BallSlots.v1",
             Kind::Decal => "RLIM.DecalSlots.v1",
             Kind::Boost => "RLIM.BoostSlots.v1",
-            Kind::Score => "RLIM.ScoreSlots.v1",
         }
     }
     fn main_slot(self) -> &'static str {
@@ -82,7 +77,6 @@ impl Kind {
             Kind::Ball => "D",
             Kind::Decal => "BD",
             Kind::Boost => "BG",
-            Kind::Score => "TB",
         }
     }
 }
@@ -97,8 +91,6 @@ const DECAL_SLOTS: [(&str, &str, &str); 4] = [
 const BALL_SLOTS: [(&str, &str); 3] = [("D", "Diffuse"), ("N", "Normal"), ("M", "Masks")];
 /// Slot code -> pack key; each replaces one of the boost meter's HUD textures.
 const BOOST_SLOTS: [(&str, &str); 4] = [("BG", "Background"), ("FL", "Fill"), ("TP", "Tint"), ("GL", "Glow")];
-/// Slot code -> pack key; each replaces one image of the top time and score bar.
-const SCORE_SLOTS: [(&str, &str); 5] = [("TB", "Timer"), ("TC", "Caption"), ("SB", "Team"), ("SD", "Divider"), ("SG", "Glow")];
 
 fn root() -> PathBuf {
     crate::psynet::config_dir().join("custom_images")
@@ -136,12 +128,6 @@ fn parse_pack_json(text: &str) -> Result<Vec<PackDef>, String> {
                 .filter_map(|(code, section, param)| get(section, param).map(|f| (code.to_string(), f)))
                 .collect::<Vec<_>>();
             (Kind::Decal, files)
-        } else if entry.get("Scoreboard").is_some() {
-            let files = SCORE_SLOTS
-                .iter()
-                .filter_map(|(code, param)| get("Scoreboard", param).map(|f| (code.to_string(), f)))
-                .collect::<Vec<_>>();
-            (Kind::Score, files)
         } else if entry.get("Boost").is_some() || BOOST_SLOTS.iter().any(|(_, k)| entry.get(*k).is_some()) {
             let flat = |param: &str| -> Option<String> {
                 let f = entry.get(param)?.as_str()?.trim();
@@ -336,7 +322,7 @@ pub struct LibraryItem {
 
 #[tauri::command]
 pub fn list_custom_library() -> Vec<LibraryItem> {
-    let active: Vec<String> = [Kind::Ball, Kind::Decal, Kind::Score]
+    let active: Vec<String> = [Kind::Ball, Kind::Decal]
         .iter()
         .filter_map(|k| std::fs::read_to_string(active_dir(*k).join("id.txt")).ok())
         .collect();
@@ -365,15 +351,14 @@ pub fn list_custom_library() -> Vec<LibraryItem> {
     out
 }
 
-/// Build a boost meter or top bar pack from single images picked in the app
+/// Build a boost meter pack from single images picked in the app
 /// (slot code -> file path) and make it the active one.
 #[tauri::command]
 pub fn import_hud_images(kind: String, name: String, files: BTreeMap<String, String>) -> Result<BTreeMap<String, String>, String> {
     let kind = Kind::parse(&kind)?;
     let slots: &[(&str, &str)] = match kind {
         Kind::Boost => &BOOST_SLOTS,
-        Kind::Score => &SCORE_SLOTS,
-        _ => return Err("Only the boost meter and the top bar take single images".into()),
+        _ => return Err("Only the boost meter takes single images".into()),
     };
     let files: Vec<(String, String)> = slots
         .iter()
@@ -535,7 +520,6 @@ pub fn served_png(path: &str) -> Option<Vec<u8>> {
         Kind::Decal => DECAL_SLOTS.iter().any(|(c, _, _)| *c == slot),
         Kind::Ball => BALL_SLOTS.iter().any(|(c, _)| *c == slot),
         Kind::Boost => BOOST_SLOTS.iter().any(|(c, _)| *c == slot.strip_prefix('O').filter(|s| s.len() == 2).unwrap_or(slot)),
-        Kind::Score => SCORE_SLOTS.iter().any(|(c, _)| *c == slot),
     };
     if !known {
         return None;
