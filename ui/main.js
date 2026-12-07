@@ -936,7 +936,7 @@ async function init() {
             if (paneId === 'custom-palette-pane') initMiscTab();
             if (paneId === 'custom-decals-pane') initDecalsTab();
             if (paneId === 'custom-boost-pane') initBoostMeterTab();
-            if (paneId === 'custom-hudskin-pane') { initHudSkins(); hudSkinRefresh(); }
+            if (paneId === 'custom-hudskin-pane') { initHudSkins(); hudSkinRefresh(); initBoostMaker(); }
             if (paneId === 'custom-ads-pane') initAds();
             if (paneId === 'custom-balls-pane') initBallsTab();
             if (paneId === 'custom-titlescreen-pane') initTitleScreenPane();
@@ -9265,6 +9265,109 @@ async function initAds() {
         });
     }
     renderAds(await invoke('ads_get').catch(() => null));
+}
+
+const BOOST_PRESETS = [
+    { n: 'VelocityRL', fill_a: '#7ee8ff', fill_b: '#3a5bff', lines: '#cfe8ff', bg: '#0a0f1c' },
+    { n: 'Ice', fill_a: '#9ff3ff', fill_b: '#2f7bff', lines: '#bfe9ff', bg: '#0b1626' },
+    { n: 'Neon', fill_a: '#00ffa3', fill_b: '#00b3ff', lines: '#7dfff0', bg: '#06121a' },
+    { n: 'Purple', fill_a: '#e07bff', fill_b: '#6a2bff', lines: '#d7b8ff', bg: '#140b26' },
+    { n: 'Blood', fill_a: '#ff5a5a', fill_b: '#8a0010', lines: '#ffb0b0', bg: '#1a0608' },
+    { n: 'Gold', fill_a: '#fff3b0', fill_b: '#c98a00', lines: '#ffe9a6', bg: '#16110a' },
+    { n: 'Mono', fill_a: '#ffffff', fill_b: '#8a8a94', lines: '#ffffff', bg: '#0c0c10' },
+];
+const boostStyle = { fill_a: '#ffc23a', fill_b: '#ff6a1a', tint: '', lines: '', bg: '', bg_alpha: 100, image: null, image_alpha: 100 };
+let boostView = 'preview';
+let boostPreviewTimer = null;
+
+function boostStyleFromInputs() {
+    const pane = document.getElementById('boost-maker');
+    if (!pane) return boostStyle;
+    for (const input of pane.querySelectorAll('[data-boost-color]')) {
+        const key = input.dataset.boostColor;
+        const toggle = pane.querySelector(`[data-boost-on="${key}"]`);
+        boostStyle[key] = toggle && !toggle.checked ? '' : input.value;
+    }
+    for (const range of pane.querySelectorAll('[data-boost-range]')) {
+        boostStyle[range.dataset.boostRange] = Number(range.value);
+        const label = pane.querySelector(`[data-boost-range-value="${range.dataset.boostRange}"]`);
+        if (label) label.textContent = `${range.value}%`;
+    }
+    return boostStyle;
+}
+
+function boostRefreshPreview() {
+    clearTimeout(boostPreviewTimer);
+    boostPreviewTimer = setTimeout(async () => {
+        const img = document.getElementById('boost-preview');
+        if (!img) return;
+        try {
+            img.src = await invoke('boost_preview', { style: boostView === 'original' ? null : boostStyleFromInputs() });
+        } catch (err) {
+            showToast(String(err), 'error');
+        }
+    }, 120);
+}
+
+function initBoostMaker() {
+    const pane = document.getElementById('boost-maker');
+    if (!pane || pane.dataset.wired) { boostRefreshPreview(); return; }
+    pane.dataset.wired = '1';
+    const presets = document.getElementById('boost-presets');
+    if (presets) {
+        presets.innerHTML = BOOST_PRESETS.map((p, i) => `<button type="button" class="action-btn action-btn-secondary" data-boost-preset="${i}" style="display:inline-flex;align-items:center;gap:6px;"><span style="width:12px;height:12px;border-radius:50%;background:linear-gradient(${p.fill_a},${p.fill_b});"></span>${escHtml(p.n)}</button>`).join('');
+    }
+    pane.addEventListener('input', () => { boostView = 'preview'; boostRefreshPreview(); });
+    pane.addEventListener('change', () => { boostView = 'preview'; boostRefreshPreview(); });
+    pane.addEventListener('click', async (e) => {
+        const preset = e.target.closest('[data-boost-preset]');
+        if (preset) {
+            const p = BOOST_PRESETS[Number(preset.dataset.boostPreset)];
+            for (const key of ['fill_a', 'fill_b', 'lines', 'bg']) {
+                const input = pane.querySelector(`[data-boost-color="${key}"]`);
+                const toggle = pane.querySelector(`[data-boost-on="${key}"]`);
+                if (input && p[key]) input.value = p[key];
+                if (toggle) toggle.checked = !!p[key];
+            }
+            boostView = 'preview';
+            boostRefreshPreview();
+            return;
+        }
+        const view = e.target.closest('[data-boost-view]');
+        if (view) {
+            boostView = view.dataset.boostView;
+            pane.querySelectorAll('[data-boost-view]').forEach(b => b.classList.toggle('action-btn-secondary', b !== view));
+            boostRefreshPreview();
+            return;
+        }
+        if (e.target.closest('#boost-image-pick')) {
+            const path = await openDialog({ multiple: false, title: 'Choose an image', filters: [{ name: 'Image', extensions: ['png', 'jpg', 'jpeg', 'webp', 'bmp'] }] });
+            if (!path) return;
+            boostStyle.image = Array.isArray(path) ? path[0] : path;
+            document.getElementById('boost-image-name').textContent = boostStyle.image.split(/[\\/]/).pop();
+            document.getElementById('boost-image-remove').disabled = false;
+            boostRefreshPreview();
+            return;
+        }
+        if (e.target.closest('#boost-image-remove')) {
+            boostStyle.image = null;
+            document.getElementById('boost-image-name').textContent = 'A logo or photo inside the disc, under the boost number. Square works best.';
+            document.getElementById('boost-image-remove').disabled = true;
+            boostRefreshPreview();
+            return;
+        }
+        const apply = e.target.closest('#boost-style-apply');
+        if (apply) {
+            try {
+                rlimCfg = await invoke('boost_apply_style', { style: boostStyleFromInputs() });
+                flashButtonLabel(apply, 'Applied');
+                await hudSkinRefresh();
+            } catch (err) {
+                showToast(String(err), 'error');
+            }
+        }
+    });
+    boostRefreshPreview();
 }
 
 async function initPresence() {

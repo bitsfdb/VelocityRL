@@ -4345,6 +4345,8 @@ pub fn run() {
             presence::set_presence_config,
             weather::weather_list,
             ads::ads_get,
+            boost_file::boost_preview,
+            boost_file::boost_apply_style,
             ads::ads_set_mode,
             ads::ads_set_image,
             ads::ads_clear_image,
