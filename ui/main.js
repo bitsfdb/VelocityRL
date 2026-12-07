@@ -9131,9 +9131,16 @@ function initHudSkins() {
             try {
                 const act = packBtn.dataset.packAct;
                 if (act === 'apply') {
+                    // Ask which team; the team in the pack's name is suggested.
                     const card = packBtn.closest('[data-id]');
                     const name = card.querySelector('.rlim-lib-name')?.textContent || '';
-                    rlimCfg = await invoke('apply_boost_team', { id, team: boostTeamFromName(name) || 'both' });
+                    const guess = boostTeamFromName(name) || 'both';
+                    packBtn.closest('.rlim-lib-actions').innerHTML = '<span class="field-hint" style="width:100%;">Apply to:</span>' + ['blue', 'orange', 'both']
+                        .map(t => `<button type="button" class="action-btn ${t === guess ? '' : 'action-btn-secondary'}" data-pack-act="team" data-team="${t}">${{ blue: 'Blue', orange: 'Orange', both: 'Both teams' }[t]}</button>`)
+                        .join('');
+                    return;
+                } else if (act === 'team') {
+                    rlimCfg = await invoke('apply_boost_team', { id, team: packBtn.dataset.team });
                 } else {
                     rlimCfg = await invoke('delete_custom_pack', { id });
                 }

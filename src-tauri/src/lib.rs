@@ -3228,15 +3228,24 @@ async fn export_diagnostics(app: tauri::AppHandle) -> Result<String, String> {
         use std::os::windows::process::CommandExt;
         const CREATE_NO_WINDOW: u32 = 0x08000000;
         let escaped = zip_path.to_string_lossy().replace('\'', "''");
-        let ps_cmd = format!("Set-Clipboard -Path '{escaped}'");
-        let _ = std::process::Command::new("powershell")
-            .args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", &ps_cmd])
+        // The zip goes on the clipboard as a file (file drop list), so it can
+        // be pasted straight into Discord. Clipboard access needs an STA thread.
+        let ps_cmd = format!(
+            "Add-Type -AssemblyName System.Windows.Forms; $c = New-Object System.Collections.Specialized.StringCollection; [void]$c.Add('{escaped}'); [System.Windows.Forms.Clipboard]::SetFileDropList($c)"
+        );
+        let copied = std::process::Command::new("powershell")
+            .args(["-NoProfile", "-STA", "-ExecutionPolicy", "Bypass", "-Command", &ps_cmd])
             .creation_flags(CREATE_NO_WINDOW)
-            .status();
+            .status()
+            .map(|s| s.success())
+            .unwrap_or(false);
+        if !copied {
+            applog::event("diagnostics: could not copy the zip to the clipboard");
+        }
     }
 
     let path_str = zip_path.to_string_lossy().into_owned();
-    applog::event(&format!("diagnostics: exported {path_str} and copied to clipboard"));
+    applog::event(&format!("diagnostics: exported {path_str}"));
     Ok(path_str)
 }
 
