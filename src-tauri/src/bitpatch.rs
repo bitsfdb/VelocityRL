@@ -225,25 +225,11 @@ fn splice_name_in_url(url: &str, new_name: &str) -> Option<String> {
     let end_rel = rest
         .find(|c: char| c == '?' || c == '&' || c == '/')
         .unwrap_or(rest.len());
-    let safe_name = url_safe_name(new_name);
-    let mut out = String::with_capacity(url.len() + safe_name.len());
+    let mut out = String::with_capacity(url.len() + new_name.len());
     out.push_str(&url[..start]);
-    out.push_str(&safe_name);
+    out.push_str(new_name);
     out.push_str(&url[start + end_rel..]);
     Some(out)
-}
-
-/// The connect URL splits options on `?` and treats `#` as the portal, so a
-/// name holding either reaches the server cut short. The fullwidth forms look
-/// the same in game and leave the URL intact.
-fn url_safe_name(name: &str) -> String {
-    name.chars()
-        .map(|c| match c {
-            '?' => '\u{FF1F}',
-            '#' => '\u{FF03}',
-            c => c,
-        })
-        .collect()
 }
 
 /// Build the raw FString field bits for an arbitrary string: a positive
@@ -445,18 +431,13 @@ mod tests {
     }
 
     #[test]
-    fn question_mark_name_stays_one_option() {
-        let url = "127.0.0.1:7777?Name=Bob&SplitscreenCount=1";
-        let spliced = splice_name_in_url(url, "Bits (?) #1").unwrap();
-        assert_eq!(spliced, "127.0.0.1:7777?Name=Bits (\u{FF1F}) \u{FF03}1&SplitscreenCount=1");
-        assert_eq!(spliced.matches('?').count(), 1);
-
-        let packet = build_synthetic_packet(url);
-        let patched = repoint_c2s_name(&packet, "Bits (?)").expect("should patch");
+    fn non_ascii_name_is_sent_as_utf16() {
+        let packet = build_synthetic_packet("127.0.0.1:7777?Name=Bob&SplitscreenCount=1");
+        let patched = repoint_c2s_name(&packet, "Bjørn").expect("should patch");
         let (_, bunches) = decode_for_check(&patched);
         let field = pack_bits_to_bytes(&bunches[1].1[3..]);
         let save_num = i32::from_le_bytes(field[..4].try_into().unwrap());
-        let expected = "127.0.0.1:7777?Name=Bits (\u{FF1F})&SplitscreenCount=1";
+        let expected = "127.0.0.1:7777?Name=Bjørn&SplitscreenCount=1";
         let units: Vec<u16> = expected.encode_utf16().chain(std::iter::once(0)).collect();
         assert_eq!(save_num, -(units.len() as i32));
         let decoded: Vec<u16> = field[4..4 + units.len() * 2]
