@@ -29,6 +29,7 @@ pub mod savedata;
 mod bitpatch;
 mod rlim_cfg;
 mod presence;
+mod weather;
 mod custom_images;
 mod vanilla;
 mod ads;
@@ -4340,6 +4341,8 @@ pub fn run() {
             applog::append_launch_log,
             presence::get_presence_config,
             presence::set_presence_config,
+            weather::weather_list,
+            weather::weather_set,
             applog::set_app_locale_logs,
             applog::get_logs_dir,
             applog::get_log_tail,

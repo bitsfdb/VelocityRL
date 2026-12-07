@@ -43,11 +43,13 @@ pub fn set_game_dir(game_dir: &Path) {
     if let Ok(mut p) = FLAG_PATH.lock() {
         *p = Some(flag_path_for(game_dir));
     }
+    crate::weather::set_game_dir(game_dir);
 }
 
 /// Read the game folder from the app's saved config (config.json).
 pub fn init_from_config(app: &tauri::AppHandle) {
     use tauri::Manager;
+    crate::weather::init(app);
     let Ok(dir) = app.path().app_config_dir() else { return };
     let Ok(text) = std::fs::read_to_string(dir.join("config.json")) else { return };
     let Ok(val) = serde_json::from_str::<serde_json::Value>(&text) else { return };
@@ -58,6 +60,7 @@ pub fn init_from_config(app: &tauri::AppHandle) {
 
 /// Write "1" (VelocityRL running) or "0" (vanilla).
 pub fn write(enabled: bool) {
+    crate::weather::follow(enabled);
     let Some(path) = FLAG_PATH.lock().ok().and_then(|p| p.clone()) else { return };
     let Some(dir) = path.parent() else { return };
     if !dir.is_dir() {

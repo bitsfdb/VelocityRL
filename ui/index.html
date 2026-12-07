@@ -1217,6 +1217,7 @@
                 <div class="subtab-strip" role="tablist">
                     <button type="button" class="subtab-btn active" data-subtab="maplib-pane" data-i18n="maps.subtab_library">Library</button>
                     <button type="button" class="subtab-btn" data-subtab="mappresets-pane" data-i18n="maps.subtab_presets">Presets</button>
+                    <button type="button" class="subtab-btn" data-subtab="weather-pane">Weather</button>
                 </div>
 
                 <div id="workshop-url-progress" style="display:none;flex-direction:column;gap:4px;background:rgba(255,255,255,0.03);padding:10px;border-radius:8px;border:1px solid var(--border);margin-bottom:8px;">
@@ -1246,6 +1247,14 @@
                             <p class="switch-title" style="font-weight:600;font-size:13px;flex:1;margin:0;" data-i18n="maps.your_maps">Your custom maps</p>
                         </div>
                         <div id="workshop-library-list" class="backup-list" style="margin-top:6px;"></div>
+                    </div>
+                </div>
+
+                <div id="weather-pane" class="subtab-pane">
+                    <h2 class="section-title">Weather</h2>
+                    <p class="section-desc">Pick the weather an arena always loads with, whichever version the match uses. Only you see it. It is on while VelocityRL runs and the original arenas come back when it closes. Change it from the main menu, not during a match.</p>
+                    <div class="card spoof-card">
+                        <div id="weather-list" style="display:flex;flex-direction:column;gap:12px;"></div>
                     </div>
                 </div>
 

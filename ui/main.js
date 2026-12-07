@@ -943,6 +943,7 @@ async function init() {
             if (paneId === 'presets-pane') refreshPresets();
             if (paneId === 'maplib-pane') refreshWorkshopLibrary();
             if (paneId === 'mappresets-pane') refreshWorkshopPresets();
+            if (paneId === 'weather-pane') { initWeather(); renderWeather(); }
         };
     });
 
@@ -9124,6 +9125,44 @@ function initHudSkins() {
             } catch (err) {
                 showToast(String(err), 'error');
             }
+        }
+    });
+}
+
+async function renderWeather() {
+    const host = document.getElementById('weather-list');
+    if (!host) return;
+    let arenas;
+    try {
+        arenas = await invoke('weather_list');
+    } catch (err) {
+        host.innerHTML = `<p class="field-hint">${escHtml(String(err))}</p>`;
+        return;
+    }
+    host.innerHTML = arenas.map(a => `
+        <div class="weather-row" data-arena="${escHtml(a.id)}" style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;">
+            <span class="switch-title" style="min-width:150px;">${escHtml(a.name)}</span>
+            <div style="display:flex;gap:6px;flex-wrap:wrap;">
+                <button type="button" class="action-btn ${a.chosen ? 'action-btn-secondary' : ''}" data-variant="">Game's choice</button>
+                ${a.variants.map(v => `<button type="button" class="action-btn ${a.chosen === v.stem ? '' : 'action-btn-secondary'}" data-variant="${escHtml(v.stem)}" ${v.installed ? '' : 'disabled title="Not in your game files"'}>${escHtml(v.label)}</button>`).join('')}
+            </div>
+        </div>`).join('');
+}
+
+function initWeather() {
+    const host = document.getElementById('weather-list');
+    if (!host || host.dataset.wired) return;
+    host.dataset.wired = '1';
+    host.addEventListener('click', async (e) => {
+        const btn = e.target.closest('button[data-variant]');
+        if (!btn || btn.disabled) return;
+        const arena = btn.closest('.weather-row').dataset.arena;
+        try {
+            const errors = await invoke('weather_set', { arena, variant: btn.dataset.variant || null });
+            if (errors?.length) showToast(errors.join('\n'), 'error');
+            await renderWeather();
+        } catch (err) {
+            showToast(String(err), 'error');
         }
     });
 }
