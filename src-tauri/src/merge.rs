@@ -217,7 +217,7 @@ fn arenas(cooked: &Path) -> Vec<String> {
         .flatten()
         .filter_map(|e| e.file_name().to_str().map(str::to_string))
         .filter_map(|n| n.strip_suffix(".upk").map(str::to_string))
-        .filter(|s| s.to_ascii_lowercase().ends_with("_p"))
+        .filter(|s| s.to_ascii_lowercase().ends_with("_p") && !s.to_ascii_lowercase().starts_with("vrl_"))
         .filter(|s| {
             let l = s.to_ascii_lowercase();
             !SKIP.iter().any(|k| l.starts_with(k) || l == k.trim_end_matches('_'))

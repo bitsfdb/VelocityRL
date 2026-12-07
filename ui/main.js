@@ -9462,7 +9462,8 @@ async function initMerge() {
     try {
         if (!Object.keys(ARENA_NAMES).length) ARENA_NAMES = await fetch('maps.json').then(r => r.json()).catch(() => ({}));
         const st = await invoke('merge_list');
-        mergeState.arenas = st.arenas || [];
+        // Only the arenas the API has (ui/maps.json), and only if installed.
+        mergeState.arenas = (st.arenas || []).filter(stem => ARENA_NAMES[stem.toLowerCase()]);
         mergeState.merges = st.merges || [];
     } catch (err) {
         document.getElementById('merge-grid').innerHTML = `<p class="field-hint">${escHtml(String(err))}</p>`;
