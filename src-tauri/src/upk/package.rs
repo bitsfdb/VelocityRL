@@ -235,6 +235,32 @@ impl Package {
         })
     }
 
+    /// AES key the package was read with (each package has its own).
+    pub fn key(&self) -> [u8; 32] {
+        self.key
+    }
+
+    /// Encrypt on write with another package's key, so the result can be
+    /// saved under that package's file name.
+    pub fn set_key(&mut self, key: [u8; 32]) {
+        self.key = key;
+    }
+
+    /// Byte offset of the package GUID in the plain summary.
+    pub fn guid_offset(&self) -> usize {
+        self.counts_pos + 11 * 4
+    }
+
+    pub fn set_guid(&mut self, guid: [u8; 16]) {
+        let o = self.guid_offset();
+        self.head[o..o + 16].copy_from_slice(&guid);
+    }
+
+    pub fn guid(&self) -> [u8; 16] {
+        let o = self.guid_offset();
+        self.head[o..o + 16].try_into().unwrap()
+    }
+
     pub fn name(&self, idx: [i32; 2]) -> String {
         let base = self.names.get(idx[0].max(0) as usize).map(|n| n.text.as_str()).unwrap_or("None");
         if idx[1] > 0 { format!("{base}_{}", idx[1] - 1) } else { base.to_string() }

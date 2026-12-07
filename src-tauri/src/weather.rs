@@ -24,19 +24,28 @@ pub struct Arena {
 }
 
 pub const ARENAS: &[Arena] = &[
-    Arena { id: "stadium", name: "DFH Stadium", variants: &[("Stadium_P", "Default"), ("Stadium_Day_P", "Day"), ("Stadium_Foggy_P", "Stormy"), ("Stadium_Winter_P", "Snowy")] },
+    Arena { id: "stadium", name: "DFH Stadium", variants: &[("Stadium_P", "Default"), ("Stadium_Day_P", "Day"), ("Stadium_Foggy_P", "Stormy"), ("Stadium_Winter_P", "Snowy"), ("Stadium_Race_Day_P", "Circuit"), ("Stadium_10A_P", "10th Anniversary"), ("FNI_Stadium_P", "Night")] },
     Arena { id: "mannfield", name: "Mannfield", variants: &[("EuroStadium_P", "Default"), ("EuroStadium_Night_P", "Night"), ("EuroStadium_Dusk_P", "Dusk"), ("EuroStadium_Rainy_P", "Stormy"), ("EuroStadium_SnowNight_P", "Snowy")] },
-    Arena { id: "beckwith", name: "Beckwith Park", variants: &[("Park_P", "Default"), ("Park_Night_P", "Midnight"), ("Park_Rainy_P", "Stormy"), ("Park_Snowy_P", "Snowy")] },
-    Arena { id: "urban", name: "Urban Central", variants: &[("TrainStation_P", "Default"), ("TrainStation_Night_P", "Night"), ("TrainStation_Dawn_P", "Dawn")] },
+    Arena { id: "beckwith", name: "Beckwith Park", variants: &[("Park_P", "Default"), ("Park_Night_P", "Midnight"), ("Park_Rainy_P", "Stormy"), ("Park_Snowy_P", "Snowy"), ("Park_Bman_P", "Gotham Night")] },
+    Arena { id: "urban", name: "Urban Central", variants: &[("TrainStation_P", "Default"), ("TrainStation_Night_P", "Night"), ("TrainStation_Dawn_P", "Dawn"), ("Haunted_TrainStation_P", "Haunted")] },
     Arena { id: "utopia", name: "Utopia Coliseum", variants: &[("UtopiaStadium_P", "Default"), ("UtopiaStadium_Dusk_P", "Dusk"), ("UtopiaStadium_Snow_P", "Snowy"), ("UtopiaStadium_Lux_P", "Gilded")] },
-    Arena { id: "salty", name: "Salty Shores", variants: &[("Beach_P", "Default"), ("Beach_Night_P", "Night")] },
-    Arena { id: "farmstead", name: "Farmstead", variants: &[("Farm_P", "Default"), ("Farm_Night_P", "Night")] },
+    Arena { id: "salty", name: "Salty Shores", variants: &[("Beach_P", "Default"), ("Beach_Night_P", "Night"), ("Beach_Night_GRS_P", "Salty Fest")] },
+    Arena { id: "farmstead", name: "Farmstead", variants: &[("Farm_P", "Default"), ("Farm_Night_P", "Night"), ("Farm_HW_P", "Spooky"), ("Farm_GRS_P", "Pitched")] },
     Arena { id: "woods", name: "Drift Woods", variants: &[("Woods_P", "Default"), ("Woods_Night_P", "Night")] },
-    Arena { id: "champions", name: "Champions Field", variants: &[("CS_P", "Default"), ("CS_Day_P", "Day")] },
+    Arena { id: "champions", name: "Champions Field", variants: &[("CS_P", "Default"), ("CS_Day_P", "Day"), ("CS_HW_P", "Spooky")] },
     Arena { id: "temple", name: "Forbidden Temple", variants: &[("CHN_Stadium_P", "Default"), ("CHN_Stadium_Day_P", "Day")] },
+    Arena { id: "neotokyo", name: "Neo Tokyo", variants: &[("NeoTokyo_Standard_P", "Default"), ("NeoTokyo_Toon_P", "Comic"), ("NeoTokyo_Hax_P", "Hacked"), ("NeoTokyo_Arcade_P", "Arcade")] },
+    Arena { id: "aquadome", name: "AquaDome", variants: &[("Underwater_P", "Default"), ("Underwater_GRS_P", "Salty Shallows")] },
+    Arena { id: "wasteland_s", name: "Wasteland (Standard)", variants: &[("Wasteland_S_P", "Default"), ("Wasteland_Night_S_P", "Night")] },
+    Arena { id: "wasteland", name: "Wasteland", variants: &[("Wasteland_P", "Default"), ("Wasteland_Night_P", "Night"), ("Wasteland_GRS_P", "Pitched")] },
+    Arena { id: "starbase", name: "Starbase ARC", variants: &[("ARC_Standard_P", "Default"), ("ARC_Darc_P", "Aftermath")] },
+    Arena { id: "futura", name: "Futura Garden", variants: &[("UF_Day_P", "Day"), ("UF_Night_P", "Night")] },
+    Arena { id: "deadeye", name: "Deadeye Canyon", variants: &[("Outlaw_P", "Default"), ("Outlaw_Oasis_P", "Oasis")] },
 ];
 
 const BACKUP_EXT: &str = "vrl_bak";
+/// 2: copies are re-encrypted with the target package's key.
+const INSTALL_VERSION: u32 = 2;
 
 /// Serializes every apply/restore so two can't interleave on the same files.
 static LOCK: Mutex<()> = Mutex::new(());
@@ -50,6 +59,9 @@ struct Settings {
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 struct Installed {
+    /// Layout of the copies; older ones are redone.
+    #[serde(default)]
+    version: u32,
     /// replaced file stem -> variant stem copied over it
     #[serde(default)]
     files: BTreeMap<String, String>,
@@ -106,6 +118,24 @@ fn locked_error(stem: &str, e: &std::io::Error) -> String {
     }
 }
 
+fn source_package_path(cooked: &Path, stem: &str) -> PathBuf {
+    if backup(cooked, stem).exists() { backup(cooked, stem) } else { upk(cooked, stem) }
+}
+
+/// The source level, re-encrypted with the target package's own key and
+/// carrying its GUID: the game decrypts each package with the key for its
+/// file name.
+fn retarget(original: &Path, source: &Path, target: &str, source_stem: &str) -> Result<Vec<u8>, String> {
+    let keys = crate::upk::crypto::load_keys(include_str!("../resources/keys.txt"));
+    let orig = std::fs::read(original).map_err(|e| format!("{}: {e}", original.display()))?;
+    let orig = crate::upk::package::Package::open(&orig, &keys).map_err(|e| format!("{target}: {e}"))?;
+    let src = std::fs::read(source).map_err(|e| format!("{}: {e}", source.display()))?;
+    let mut pkg = crate::upk::package::Package::open(&src, &keys).map_err(|e| format!("{source_stem}: {e}"))?;
+    pkg.set_key(orig.key());
+    pkg.set_guid(orig.guid());
+    pkg.write().map_err(|e| format!("{target}: {e}"))
+}
+
 fn install_one(app: &tauri::AppHandle, cooked: &Path, target: &str, source: &str) -> Result<(), String> {
     let target_path = upk(cooked, target);
     let bak = backup(cooked, target);
@@ -115,11 +145,7 @@ fn install_one(app: &tauri::AppHandle, cooked: &Path, target: &str, source: &str
         }
         std::fs::rename(&target_path, &bak).map_err(|e| locked_error(target, &e))?;
     }
-    let guid = package_guid(&bak)?;
-    let source_path = if backup(cooked, source).exists() { backup(cooked, source) } else { upk(cooked, source) };
-    let mut bytes = std::fs::read(&source_path).map_err(|e| format!("{}: {e}", source_path.display()))?;
-    let off = guid_offset(&bytes).ok_or_else(|| format!("{source} is not a game package"))?;
-    bytes[off..off + 16].copy_from_slice(&guid);
+    let bytes = retarget(&bak, &source_package_path(cooked, source), target, source)?;
     std::fs::write(&target_path, &bytes).map_err(|e| locked_error(target, &e))?;
     let file = format!("{target}.upk");
     let fp = crate::integrity::upk_fingerprint(&target_path);
@@ -172,6 +198,20 @@ fn sync(app: &tauri::AppHandle, cooked: &Path, active: bool) -> Vec<String> {
     let want = if active { wanted(cooked, &read_json(&settings_path())) } else { BTreeMap::new() };
     let mut installed: Installed = read_json(&installed_path());
     let mut errors = Vec::new();
+    if installed.version != INSTALL_VERSION {
+        let old: Vec<String> = installed.files.keys().cloned().collect();
+        for target in old {
+            match restore_one(app, cooked, &target) {
+                Ok(()) => {
+                    installed.files.remove(&target);
+                }
+                Err(e) => errors.push(e),
+            }
+        }
+        if installed.files.is_empty() {
+            installed.version = INSTALL_VERSION;
+        }
+    }
     let stale: Vec<String> = installed
         .files
         .iter()
