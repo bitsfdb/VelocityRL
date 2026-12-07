@@ -32,6 +32,7 @@ mod presence;
 mod weather;
 pub mod boost_file;
 mod merge;
+mod loadout_code;
 mod custom_images;
 mod vanilla;
 mod ads;
@@ -4346,6 +4347,8 @@ pub fn run() {
             presence::set_presence_config,
             weather::weather_list,
             merge::merge_list,
+            loadout_code::loadout_code_decode,
+            loadout_code::loadout_presets_import,
             merge::merge_set,
             ads::ads_get,
             boost_file::boost_preview,

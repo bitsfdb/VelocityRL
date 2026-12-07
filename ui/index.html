@@ -290,6 +290,16 @@
                         <button id="preset-import-btn" class="action-btn action-btn-secondary" type="button" data-i18n="presets.import_code">Import code</button>
                         <button id="preset-random-btn" class="action-btn" type="button" style="background: var(--accent-blue); color: #fff;" data-i18n="presets.randomize">Randomize car</button>
                     </div>
+                    <div class="card spoof-card" id="loadout-import-card" style="margin-top:16px;">
+                        <p class="switch-title" style="font-weight:600;font-size:13px;margin:0 0 6px;">Import loadouts</p>
+                        <p class="switch-hint" style="margin:0 0 10px;">Paste a loadout code, or open a presets.data file. Each loadout's items (with their paints) can be spawned into your inventory with one click.</p>
+                        <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+                            <input type="text" id="loadout-code-input" placeholder="Paste a loadout code" autocomplete="off" spellcheck="false" style="flex:1;min-width:220px;background:var(--input-bg);color:var(--text);border:1px solid var(--border);border-radius:6px;padding:8px 12px;font-size:12px;">
+                            <button type="button" class="action-btn" id="loadout-code-add">Add code</button>
+                            <button type="button" class="action-btn action-btn-secondary" id="loadout-file-open">Open presets.data</button>
+                        </div>
+                        <div id="loadout-list" style="display:flex;flex-direction:column;gap:8px;margin-top:12px;"></div>
+                    </div>
                     <div id="preset-list" class="backup-list" style="margin-top:12px;">
                         <div class="backup-empty" data-i18n="presets.loading">Loading presets...</div>
                     </div>

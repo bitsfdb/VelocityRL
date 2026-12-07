@@ -941,7 +941,7 @@ async function init() {
             if (paneId === 'custom-balls-pane') initBallsTab();
             if (paneId === 'custom-titlescreen-pane') initTitleScreenPane();
             if (paneId === 'restore-pane') refreshBackups();
-            if (paneId === 'presets-pane') refreshPresets();
+            if (paneId === 'presets-pane') { refreshPresets(); initLoadoutImport(); }
             if (paneId === 'maplib-pane') refreshWorkshopLibrary();
             if (paneId === 'mappresets-pane') refreshWorkshopPresets();
             if (paneId === 'weather-pane') { initWeather(); renderWeather(); }
@@ -9507,6 +9507,88 @@ async function initMerge() {
         });
     }
     renderMerge();
+}
+
+const LOADOUT_SLOTS = { 0: 'Body', 1: 'Decal', 2: 'Wheels', 3: 'Boost', 4: 'Antenna', 5: 'Topper', 7: 'Paint finish', 12: 'Accent finish', 13: 'Engine', 14: 'Trail', 15: 'Goal explosion', 18: 'Anthem' };
+const LOADOUT_PAINTS = ['', 'Crimson', 'Lime', 'Black', 'Sky Blue', 'Cobalt', 'Burnt Sienna', 'Forest Green', 'Purple', 'Pink', 'Orange', 'Grey', 'Titanium White', 'Saffron', 'Gold', 'Rose Gold', 'White Gold', 'Onyx', 'Platinum'];
+const importedLoadouts = [];
+
+function loadoutItemName(id) {
+    const it = Array.isArray(items) ? items.find(x => x && Number(x.ID ?? x.id) === Number(id)) : null;
+    return it ? String(it.Product || it.product || id) : `#${id}`;
+}
+
+// Every distinct (product, paint) of both teams, slots without an item skipped.
+function loadoutSpawnList(l) {
+    const seen = new Set();
+    return [...l.blue, ...l.orange].filter(i => i.product_id > 0).filter(i => {
+        const k = `${i.product_id}:${i.paint}`;
+        if (seen.has(k)) return false;
+        seen.add(k);
+        return true;
+    });
+}
+
+function renderLoadouts() {
+    const list = document.getElementById('loadout-list');
+    if (!list) return;
+    list.innerHTML = importedLoadouts.map((e, idx) => {
+        const parts = loadoutSpawnList(e.loadout).map(i => `${escHtml(LOADOUT_SLOTS[i.slot] || 'Item')}: ${escHtml(loadoutItemName(i.product_id))}${i.paint ? ` (${escHtml(LOADOUT_PAINTS[i.paint] || 'paint ' + i.paint)})` : ''}`);
+        return `<div style="display:flex;align-items:center;gap:12px;padding:10px 12px;border:1px solid var(--border);border-radius:10px;">
+            <div style="flex:1;min-width:0;">
+                <div class="switch-title">${escHtml(e.name)}${e.loadout.same_for_both ? '' : ' <span class="field-hint">· per team</span>'}</div>
+                <div class="field-hint" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;" title="${parts.join(' · ')}">${parts.join(' · ') || 'No items'}</div>
+            </div>
+            <button type="button" class="action-btn" data-loadout-spawn="${idx}">Spawn</button>
+            <button type="button" class="action-btn action-btn-secondary" data-loadout-remove="${idx}">Remove</button>
+        </div>`;
+    }).join('');
+}
+
+function initLoadoutImport() {
+    const card = document.getElementById('loadout-import-card');
+    if (!card || card.dataset.wired) return;
+    card.dataset.wired = '1';
+    const addCode = async () => {
+        const input = document.getElementById('loadout-code-input');
+        const code = (input?.value || '').trim();
+        if (!code) return;
+        try {
+            const loadout = await invoke('loadout_code_decode', { code });
+            importedLoadouts.unshift({ name: `Loadout ${importedLoadouts.length + 1}`, code, loadout });
+            input.value = '';
+            renderLoadouts();
+        } catch (err) {
+            showToast(String(err), 'error');
+        }
+    };
+    document.getElementById('loadout-code-add')?.addEventListener('click', addCode);
+    document.getElementById('loadout-code-input')?.addEventListener('keydown', e => { if (e.key === 'Enter') addCode(); });
+    document.getElementById('loadout-file-open')?.addEventListener('click', async () => {
+        const path = await openDialog({ multiple: false, title: 'Open presets.data', filters: [{ name: 'Presets', extensions: ['data', 'txt'] }] });
+        if (!path) return;
+        try {
+            const list = await invoke('loadout_presets_import', { path: Array.isArray(path) ? path[0] : path });
+            importedLoadouts.unshift(...list);
+            renderLoadouts();
+        } catch (err) {
+            showToast(String(err), 'error');
+        }
+    });
+    card.addEventListener('click', async (e) => {
+        const rm = e.target.closest('[data-loadout-remove]');
+        if (rm) { importedLoadouts.splice(Number(rm.dataset.loadoutRemove), 1); renderLoadouts(); return; }
+        const sp = e.target.closest('[data-loadout-spawn]');
+        if (!sp) return;
+        const entry = importedLoadouts[Number(sp.dataset.loadoutSpawn)];
+        const batch = loadoutSpawnList(entry.loadout).map(i => ({ wanted_id: String(i.product_id), paint_id: i.paint || null }));
+        try {
+            const n = await withBusy(sp, 'Spawning…', null, () => invoke('spawn_items_batch', { items: batch }));
+            flashButtonLabel(sp, `Spawned ${n}`);
+        } catch (err) {
+            showToast(String(err), 'error');
+        }
+    });
 }
 
 async function initPresence() {
