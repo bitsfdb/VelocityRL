@@ -13,6 +13,7 @@
 //!   ball:      { "<name>": { "Params": { "Diffuse": "ball.png", "Normal": "bump.png" } } }
 //!   boost:     { "<name>": { "Boost": { "Background": "bg.png", "Fill": "fill.png",
 //!                             "Tint": "tint.png", "Glow": "glow.png" } } }
+//!              (or the same keys directly under the name)
 //! Importing checks the format and copies valid packs into the library
 //! (`custom_images/library/<id>/`). Applying a pack copies its images to the
 //! active slot (`custom_images/<kind>/`), which the local proxy serves to the
@@ -141,10 +142,14 @@ fn parse_pack_json(text: &str) -> Result<Vec<PackDef>, String> {
                 .filter_map(|(code, param)| get("Scoreboard", param).map(|f| (code.to_string(), f)))
                 .collect::<Vec<_>>();
             (Kind::Score, files)
-        } else if entry.get("Boost").is_some() {
+        } else if entry.get("Boost").is_some() || BOOST_SLOTS.iter().any(|(_, k)| entry.get(*k).is_some()) {
+            let flat = |param: &str| -> Option<String> {
+                let f = entry.get(param)?.as_str()?.trim();
+                (!f.is_empty()).then(|| f.to_string())
+            };
             let files = BOOST_SLOTS
                 .iter()
-                .filter_map(|(code, param)| get("Boost", param).map(|f| (code.to_string(), f)))
+                .filter_map(|(code, param)| get("Boost", param).or_else(|| flat(param)).map(|f| (code.to_string(), f)))
                 .collect::<Vec<_>>();
             (Kind::Boost, files)
         } else if entry.get("Params").is_some() {
@@ -455,6 +460,24 @@ pub fn served_png(path: &str) -> Option<Vec<u8>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn parses_flat_boost_pack() {
+        let text = "{
+	\"2025 rlcs blue\": {
+        \"Background\": \"rlcs.png\",
+        \"Fill\": \"rlcsblue.png\",
+        \"Tint\": \"tint.png\",
+		\"Glow\": \"tint.png\"
+    }
+}";
+        let packs = parse_pack_json(text).unwrap();
+        assert_eq!(packs.len(), 1);
+        assert_eq!(packs[0].kind, Kind::Boost);
+        assert_eq!(packs[0].name, "2025 rlcs blue");
+        let codes: Vec<_> = packs[0].files.iter().map(|(c, f)| format!("{c}={f}")).collect();
+        assert_eq!(codes, ["BG=rlcs.png", "FL=rlcsblue.png", "TP=tint.png", "GL=tint.png"]);
+    }
 
     #[test]
     fn parses_decal_pack_with_leading_tab() {

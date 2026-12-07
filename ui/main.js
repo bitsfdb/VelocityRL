@@ -9074,6 +9074,20 @@ const hudSkinPicks = { boost: {}, score: {} };
 
 async function hudSkinRefresh() {
     const lib = await invoke('list_custom_library').catch(() => []);
+    const list = document.getElementById('hud-pack-list');
+    if (list) {
+        const packs = lib.filter(p => p.kind === 'boost' || p.kind === 'score');
+        list.innerHTML = packs.length ? packs.map(p => `
+            <div class="rlim-lib-card${p.active ? ' active' : ''}" data-id="${escHtml(p.id)}">
+                <div class="rlim-lib-thumb">${p.thumb ? `<img src="${p.thumb}" alt="">` : ''}</div>
+                <div class="rlim-lib-name" title="${escHtml(p.name)}">${escHtml(p.name)}</div>
+                <div class="rlim-lib-meta">${rlimPackLine(p)}</div>
+                <div class="rlim-lib-actions">
+                    <button type="button" class="action-btn" data-pack-act="apply" ${p.active ? 'disabled' : ''}>${p.active ? 'Active' : 'Apply'}</button>
+                    <button type="button" class="action-btn action-btn-secondary" data-pack-act="delete">Delete</button>
+                </div>
+            </div>`).join('') : '<p class="rlim-cfg-note">No packs yet. Import a .zip, or pick single images below.</p>';
+    }
     for (const kind of ['boost', 'score']) {
         const cur = lib.find(p => p.kind === kind && p.active);
         const info = document.getElementById(`hud-skin-${kind}-active`);
@@ -9087,7 +9101,31 @@ function initHudSkins() {
     const pane = document.getElementById('custom-hudskin-pane');
     if (!pane || pane.dataset.wired) return;
     pane.dataset.wired = '1';
+    document.getElementById('hud-pack-import')?.addEventListener('click', async () => {
+        try {
+            const path = await openDialog({ multiple: false, title: 'Choose a pack (.zip)', filters: [{ name: 'Pack', extensions: ['zip'] }] });
+            if (!path) return;
+            const res = await invoke('import_custom_packs', { path: Array.isArray(path) ? path[0] : path });
+            if (res.skipped?.length) showToast(`Imported ${res.imported.length}, skipped ${res.skipped.length}: ${res.skipped.join('; ')}`, 'error', 12000);
+            await hudSkinRefresh();
+        } catch (err) {
+            showToast(`Could not import that: ${err}`, 'error');
+        }
+    });
     pane.addEventListener('click', async (e) => {
+        const packBtn = e.target.closest('[data-pack-act]');
+        if (packBtn) {
+            const id = packBtn.closest('[data-id]').dataset.id;
+            try {
+                rlimCfg = packBtn.dataset.packAct === 'apply'
+                    ? await invoke('apply_custom_pack', { id })
+                    : await invoke('delete_custom_pack', { id });
+                await hudSkinRefresh();
+            } catch (err) {
+                showToast(String(err), 'error');
+            }
+            return;
+        }
         const pick = e.target.closest('[data-act="pick"]');
         if (pick) {
             const row = pick.closest('.hud-skin-slot');
