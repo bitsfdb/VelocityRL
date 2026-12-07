@@ -938,6 +938,7 @@ async function init() {
             if (paneId === 'custom-boost-pane') initBoostMeterTab();
             if (paneId === 'custom-hudskin-pane') { initHudSkins(); hudSkinRefresh(); initBoostMaker(); }
             if (paneId === 'custom-ads-pane') initAds();
+            if (paneId === 'custom-friends-pane') initFakeFriends();
             if (paneId === 'custom-balls-pane') initBallsTab();
             if (paneId === 'custom-titlescreen-pane') initTitleScreenPane();
             if (paneId === 'restore-pane') refreshBackups();
@@ -9589,6 +9590,53 @@ function initLoadoutImport() {
             showToast(String(err), 'error');
         }
     });
+}
+
+function renderFakeFriends(list) {
+    const host = document.getElementById('friends-list');
+    if (!host) return;
+    host.innerHTML = (list || []).length
+        ? list.map(f => `<div style="display:flex;align-items:center;gap:12px;padding:8px 12px;border:1px solid var(--border);border-radius:10px;">
+            <span style="flex:1;min-width:0;"><span class="switch-title">${escHtml(f.note || 'Friend')}</span><br><span class="field-hint" style="font-family:monospace;">${escHtml(f.account_id)}</span></span>
+            <button type="button" class="action-btn action-btn-secondary" data-friend-remove="${escHtml(f.account_id)}">Remove</button>
+        </div>`).join('')
+        : '<p class="field-hint" style="margin:0;">No fake friends yet.</p>';
+}
+
+async function initFakeFriends() {
+    const pane = document.getElementById('custom-friends-pane');
+    if (!pane) return;
+    if (!pane.dataset.wired) {
+        pane.dataset.wired = '1';
+        const add = async () => {
+            const idEl = document.getElementById('friends-id');
+            const noteEl = document.getElementById('friends-note');
+            try {
+                renderFakeFriends(await invoke('fake_friends_add', { accountId: idEl.value, note: noteEl.value }));
+                flashButtonLabel(document.getElementById('friends-add'), 'Added');
+                idEl.value = '';
+                noteEl.value = '';
+            } catch (err) {
+                showToast(String(err), 'error');
+            }
+        };
+        document.getElementById('friends-add')?.addEventListener('click', add);
+        document.getElementById('friends-id')?.addEventListener('keydown', e => { if (e.key === 'Enter') add(); });
+        document.getElementById('friends-discord-link')?.addEventListener('click', e => {
+            e.preventDefault();
+            invoke('open_external_url', { url: 'https://discord.gg/2HhBNbrGMj' });
+        });
+        pane.addEventListener('click', async e => {
+            const rm = e.target.closest('[data-friend-remove]');
+            if (!rm) return;
+            try {
+                renderFakeFriends(await invoke('fake_friends_remove', { accountId: rm.dataset.friendRemove }));
+            } catch (err) {
+                showToast(String(err), 'error');
+            }
+        });
+    }
+    renderFakeFriends(await invoke('fake_friends_list').catch(() => []));
 }
 
 async function initPresence() {

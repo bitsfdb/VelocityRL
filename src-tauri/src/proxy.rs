@@ -1973,6 +1973,10 @@ async fn handle_forward_intercepted_request(
 
         let mut final_body = resp_bytes;
         let mut body_modified = false;
+        if let Some(next) = crate::fake_friends::patch_friends_reply(&path, &final_body) {
+            final_body = next;
+            body_modified = true;
+        }
         if let Some(ns) = name_spoof {
             if let Ok(mut json_val) = serde_json::from_slice::<serde_json::Value>(&final_body) {
                 let learned_pid_store = get_learned_player_id();

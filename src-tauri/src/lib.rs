@@ -33,6 +33,7 @@ mod weather;
 pub mod boost_file;
 mod merge;
 mod loadout_code;
+mod fake_friends;
 mod custom_images;
 mod vanilla;
 mod ads;
@@ -4348,6 +4349,9 @@ pub fn run() {
             weather::weather_list,
             merge::merge_list,
             loadout_code::loadout_code_decode,
+            fake_friends::fake_friends_list,
+            fake_friends::fake_friends_add,
+            fake_friends::fake_friends_remove,
             loadout_code::loadout_presets_import,
             merge::merge_set,
             ads::ads_get,

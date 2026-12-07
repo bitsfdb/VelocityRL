@@ -468,6 +468,7 @@
                 <div class="subtab-strip" role="tablist">
                     <button type="button" class="subtab-btn active" data-subtab="custom-names-pane" data-i18n="custom.subtab_names">Names</button>
                     <button type="button" class="subtab-btn" data-subtab="custom-status-pane">Status</button>
+                    <button type="button" class="subtab-btn" data-subtab="custom-friends-pane">Friends</button>
                     <button type="button" class="subtab-btn" data-subtab="custom-avatar-pane" data-i18n="custom.subtab_avatar">Avatar</button>
                     <button type="button" class="subtab-btn" data-subtab="custom-palette-pane">Palette</button>
                     <button type="button" class="subtab-btn" data-subtab="custom-titlescreen-pane">Title Screen</button>
@@ -521,6 +522,21 @@
                         <div class="swapper-controls">
                             <button id="name-spoof-save-btn" class="action-btn" type="button" data-i18n="custom.save_name">Save name</button>
                         </div>
+                    </div>
+                </div>
+
+                <div id="custom-friends-pane" class="subtab-pane">
+                    <h2 class="section-title">Fake friends</h2>
+                    <p class="section-desc">Add any player to your friends list in Rocket League. Only you see them.</p>
+                    <div class="card spoof-card">
+                        <p class="switch-hint" style="margin:0 0 10px;">You need the player's Epic account ID. Join our <a href="#" id="friends-discord-link" style="color:var(--accent-blue);">Discord server</a> and run <b>/epicid</b> with the VelocityRL bot to look it up.</p>
+                        <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+                            <input type="text" id="friends-id" placeholder="Epic account ID (32 letters and numbers)" maxlength="40" autocomplete="off" spellcheck="false" style="flex:2;min-width:240px;background:var(--input-bg);color:var(--text);border:1px solid var(--border);border-radius:6px;padding:8px 12px;font-size:12px;">
+                            <input type="text" id="friends-note" placeholder="Note (optional)" maxlength="40" autocomplete="off" spellcheck="false" style="flex:1;min-width:140px;background:var(--input-bg);color:var(--text);border:1px solid var(--border);border-radius:6px;padding:8px 12px;font-size:12px;">
+                            <button type="button" class="action-btn" id="friends-add">Add friend</button>
+                        </div>
+                        <p class="field-hint" style="margin:8px 0 0;">They show up the next time the game loads your friends list (after a restart, or when you sign in).</p>
+                        <div id="friends-list" style="display:flex;flex-direction:column;gap:8px;margin-top:12px;"></div>
                     </div>
                 </div>
 
