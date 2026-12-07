@@ -937,6 +937,7 @@ async function init() {
             if (paneId === 'custom-decals-pane') initDecalsTab();
             if (paneId === 'custom-boost-pane') initBoostMeterTab();
             if (paneId === 'custom-hudskin-pane') { initHudSkins(); hudSkinRefresh(); }
+            if (paneId === 'custom-ads-pane') initAds();
             if (paneId === 'custom-balls-pane') initBallsTab();
             if (paneId === 'custom-titlescreen-pane') initTitleScreenPane();
             if (paneId === 'restore-pane') refreshBackups();
@@ -9217,6 +9218,53 @@ function initWeather() {
             showToast(String(err), 'error');
         }
     });
+}
+
+function renderAds(state) {
+    const pane = document.getElementById('custom-ads-pane');
+    if (!pane || !state) return;
+    pane.querySelectorAll('[data-ads-mode]').forEach(b => {
+        b.classList.toggle('action-btn-secondary', b.dataset.adsMode !== state.mode);
+    });
+    const shapes = document.getElementById('ads-shapes');
+    if (shapes) shapes.style.display = state.mode === 'custom' ? 'flex' : 'none';
+    pane.querySelectorAll('.ads-shape').forEach(row => {
+        const shape = row.dataset.shape;
+        const img = row.querySelector('img');
+        if (img && state.images?.[shape]) img.src = state.images[shape];
+        const reset = row.querySelector('[data-ads-act="clear"]');
+        if (reset) reset.disabled = !(state.custom || []).includes(shape);
+    });
+}
+
+async function initAds() {
+    const pane = document.getElementById('custom-ads-pane');
+    if (!pane) return;
+    if (!pane.dataset.wired) {
+        pane.dataset.wired = '1';
+        pane.addEventListener('click', async (e) => {
+            try {
+                const modeBtn = e.target.closest('[data-ads-mode]');
+                if (modeBtn) {
+                    renderAds(await invoke('ads_set_mode', { mode: modeBtn.dataset.adsMode }));
+                    return;
+                }
+                const act = e.target.closest('[data-ads-act]');
+                if (!act) return;
+                const shape = act.closest('.ads-shape').dataset.shape;
+                if (act.dataset.adsAct === 'pick') {
+                    const path = await openDialog({ multiple: false, title: 'Choose a banner image', filters: [{ name: 'Image', extensions: ['png', 'jpg', 'jpeg', 'webp', 'bmp'] }] });
+                    if (!path) return;
+                    renderAds(await invoke('ads_set_image', { shape, path: Array.isArray(path) ? path[0] : path }));
+                } else {
+                    renderAds(await invoke('ads_clear_image', { shape }));
+                }
+            } catch (err) {
+                showToast(String(err), 'error');
+            }
+        });
+    }
+    renderAds(await invoke('ads_get').catch(() => null));
 }
 
 async function initPresence() {

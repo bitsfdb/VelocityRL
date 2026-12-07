@@ -473,6 +473,7 @@
                      <button type="button" class="subtab-btn" data-subtab="custom-mmr-pane">MMR</button>
                      <button type="button" class="subtab-btn" data-subtab="custom-hud-pane">HUD</button>
                      <button type="button" class="subtab-btn" data-subtab="custom-match-pane">After match</button>
+                     <button type="button" class="subtab-btn" data-subtab="custom-ads-pane">Banners</button>
                      <button type="button" class="subtab-btn" data-subtab="custom-hudskin-pane">Boost meter</button>
                      <button type="button" class="subtab-btn" data-subtab="custom-images-pane">Decal &amp; Ball</button>
                      <button type="button" class="subtab-btn" data-subtab="custom-anon-pane">Anonymize</button>
@@ -833,6 +834,41 @@
                         <div class="rlim-img-actions">
                             <button type="button" class="action-btn" data-hud-apply="boost">Apply</button>
                             <button type="button" class="action-btn action-btn-secondary" data-hud-clear="boost">Remove</button>
+                        </div>
+                    </div>
+                </div>
+
+                <div id="custom-ads-pane" class="subtab-pane">
+                    <h2 class="section-title">Stadium banners</h2>
+                    <p class="section-desc">The ad billboards around the arena. Only you see them. Changes show the next time the game asks for ads, for example when a match loads.</p>
+                    <div class="card spoof-card rlim-cfg-card">
+                        <div class="rlim-choice-block">
+                            <span class="rlim-cfg-label">Banners</span>
+                            <div id="ads-mode-grid" style="display:flex;gap:8px;flex-wrap:wrap;">
+                                <button type="button" class="action-btn action-btn-secondary" data-ads-mode="off">Off</button>
+                                <button type="button" class="action-btn action-btn-secondary" data-ads-mode="velocityrl">VelocityRL</button>
+                                <button type="button" class="action-btn action-btn-secondary" data-ads-mode="custom">Custom</button>
+                            </div>
+                        </div>
+                        <div id="ads-shapes" style="display:flex;flex-direction:column;gap:10px;margin-top:12px;">
+                        <div class="ads-shape" data-shape="4x1" style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;">
+                            <img alt="" style="height:64px;max-width:256px;object-fit:contain;border-radius:6px;background:rgba(255,255,255,0.04);">
+                            <span class="switch-title" style="min-width:150px;">Wide strip (4:1)</span>
+                            <button type="button" class="action-btn action-btn-secondary" data-ads-act="pick">Choose image</button>
+                            <button type="button" class="action-btn action-btn-secondary" data-ads-act="clear">Reset</button>
+                        </div>
+                        <div class="ads-shape" data-shape="2x1" style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;">
+                            <img alt="" style="height:64px;max-width:256px;object-fit:contain;border-radius:6px;background:rgba(255,255,255,0.04);">
+                            <span class="switch-title" style="min-width:150px;">Banner (2:1)</span>
+                            <button type="button" class="action-btn action-btn-secondary" data-ads-act="pick">Choose image</button>
+                            <button type="button" class="action-btn action-btn-secondary" data-ads-act="clear">Reset</button>
+                        </div>
+                        <div class="ads-shape" data-shape="1x2" style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;">
+                            <img alt="" style="height:64px;max-width:256px;object-fit:contain;border-radius:6px;background:rgba(255,255,255,0.04);">
+                            <span class="switch-title" style="min-width:150px;">Tall banner (1:2)</span>
+                            <button type="button" class="action-btn action-btn-secondary" data-ads-act="pick">Choose image</button>
+                            <button type="button" class="action-btn action-btn-secondary" data-ads-act="clear">Reset</button>
+                        </div>
                         </div>
                     </div>
                 </div>

@@ -3403,7 +3403,7 @@ async fn handle_broker_request(
                 .status(StatusCode::OK)
                 .header("Content-Type", "image/png")
                 .header("Content-Length", png.len().to_string())
-                .body(full_body(png.to_vec()))
+                .body(full_body(png))
                 .unwrap(),
             None => Response::builder()
                 .status(StatusCode::NOT_FOUND)
@@ -4682,7 +4682,7 @@ pub async fn patch_ws_frame_binary(frame: &[u8], from_server: bool) -> (Vec<u8>,
     }
 
     // Stadium billboards: answer Ads/Get with VelocityRL's banners.
-    if from_server && answered_svc.starts_with("ads/get") {
+    if from_server && answered_svc.starts_with("ads/get") && crate::ads::enabled() {
         current_body = crate::ads::patch_reply(&current_body);
         any_changed = true;
         crate::applog::event("ads: replaced Ads/Get reply with VelocityRL banners");
