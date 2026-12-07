@@ -5,10 +5,11 @@
  * Licensed under the GNU General Public License v3.0.
  * unauthorized rebranding or stripping of this copyright notice is strictly prohibited.
  */
-//! Epic's live connection (`connect.epicgames.dev`): presence and social
-//! notifications pushed to the game over a WebSocket. The relay forwards
-//! every byte unchanged and records each text message in the network log, so
-//! the message format can be read from an exported diagnostics file.
+//! Epic's live connections: `connect.epicgames.dev` and the WebSockets on
+//! `api.epicgames.dev` (notifications, where presence changes are pushed, and
+//! lobbies). The relay forwards every byte unchanged and records each text
+//! message in the network log, so the message format can be read from an
+//! exported diagnostics file.
 
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 
@@ -91,7 +92,7 @@ impl FrameReader {
     }
 }
 
-fn record(direction: &str, op: u8, payload: &[u8]) {
+fn record(host: &str, direction: &str, op: u8, payload: &[u8]) {
     let (kind, text) = match op {
         1 => ("text", String::from_utf8_lossy(payload).into_owned()),
         2 => ("binary", format!("{} bytes", payload.len())),
@@ -100,11 +101,11 @@ fn record(direction: &str, op: u8, payload: &[u8]) {
         _ => ("other", format!("opcode {op}, {} bytes", payload.len())),
     };
     let preview: String = text.chars().take(8000).collect();
-    crate::proxy::record_network_event(&format!("EPIC_WS_{direction}"), direction, HOST, kind, "Epic live connection", &preview, false);
+    crate::proxy::record_network_event(&format!("EPIC_WS_{direction}"), direction, host, kind, "Epic live connection", &preview, false);
 }
 
 /// Copy one direction, logging the messages that pass.
-async fn pump<R, W>(mut from: R, mut to: W, direction: &'static str) -> std::io::Result<()>
+async fn pump<R, W>(mut from: R, mut to: W, host: String, direction: &'static str) -> std::io::Result<()>
 where
     R: AsyncRead + Unpin,
     W: AsyncWrite + Unpin,
@@ -118,24 +119,24 @@ where
             return Ok(());
         }
         for (op, payload) in reader.feed(&buf[..n]) {
-            record(direction, op, &payload);
+            record(&host, direction, op, &payload);
         }
         to.write_all(&buf[..n]).await?;
     }
 }
 
 /// Relay the upgraded connection between the game and Epic.
-pub async fn relay<C, U>(client: C, upstream: U)
+pub async fn relay<C, U>(client: C, upstream: U, host: String)
 where
     C: AsyncRead + AsyncWrite + Unpin + Send + 'static,
     U: AsyncRead + AsyncWrite + Unpin + Send + 'static,
 {
-    crate::applog::event("epic live connection: relaying (messages go to the network log)");
+    crate::applog::event(&format!("epic live connection: relaying {host} (messages go to the network log)"));
     let (cr, cw) = tokio::io::split(client);
     let (ur, uw) = tokio::io::split(upstream);
     tokio::select! {
-        _ = pump(cr, uw, "C2S") => {}
-        _ = pump(ur, cw, "S2C") => {}
+        _ = pump(cr, uw, host.clone(), "C2S") => {}
+        _ = pump(ur, cw, host, "S2C") => {}
     }
 }
 

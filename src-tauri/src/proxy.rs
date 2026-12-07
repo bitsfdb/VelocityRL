@@ -1716,7 +1716,8 @@ async fn handle_forward_websocket(
     let path_and_query = req.uri().path_and_query().map(|pq| pq.as_str()).unwrap_or("/").to_string();
     // Epic's live connection is relayed frame by frame; without compression
     // its messages stay readable.
-    let tap = upstream_host.eq_ignore_ascii_case(crate::epic_ws::HOST);
+    let tap = upstream_host.eq_ignore_ascii_case(crate::epic_ws::HOST)
+        || upstream_host.eq_ignore_ascii_case("api.epicgames.dev");
     let mut req_raw = format!("{method} {path_and_query} HTTP/1.1\r\n");
     req_raw.push_str(&format!("Host: {upstream_host}\r\n"));
     for (k, v) in req.headers() {
@@ -1784,6 +1785,7 @@ async fn handle_forward_websocket(
         }
     }
 
+    let tap_host = upstream_host.to_string();
     tokio::spawn(async move {
         match hyper::upgrade::on(req).await {
             Ok(upgraded) => {
@@ -1792,7 +1794,7 @@ async fn handle_forward_websocket(
                     let _ = client_stream.write_all(&extra_data).await;
                 }
                 if tap {
-                    crate::epic_ws::relay(client_stream, tls_upstream).await;
+                    crate::epic_ws::relay(client_stream, tls_upstream, tap_host).await;
                 } else {
                     let _ = tokio::io::copy_bidirectional(&mut client_stream, &mut tls_upstream).await;
                 }
