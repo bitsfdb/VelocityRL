@@ -15,6 +15,7 @@ pub mod palette;
 pub mod decal_compiler;
 pub mod rlim_engine;
 pub mod package;
+pub mod mapscan;
 
 pub use swapper::{
     TagameSwapItem, TagameSwapperStatus, TagameSwapError, ensure_projectx_patched, is_projectx_file_patched, is_tagame_file_crash_patched, tagame_has_rlim_patch,
