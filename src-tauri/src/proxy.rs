@@ -1871,10 +1871,11 @@ async fn handle_forward_intercepted_request(
             .unwrap());
     }
 
-    if path_lower.contains("products/unlockcontainer")
+    if (path_lower.contains("products/unlockcontainer")
         || path_lower.contains("unlockcontainer")
         || path_lower.contains("products/opencontainer")
-        || path_lower.contains("opencontainer")
+        || path_lower.contains("opencontainer"))
+        && is_spawned_unlock(&req_body_bytes)
     {
         if let Some(resp_json) = generate_simulated_unlock_container_payload(&req_body_bytes) {
             let resp_bytes = serde_json::to_vec(&resp_json).unwrap_or_default();
@@ -2593,6 +2594,24 @@ fn pick_authentic_non_crate_item(tier: &str, rng: &mut impl rand::Rng) -> (i32, 
             pool[idx]
         }
     }
+}
+
+/// Items spawned by VelocityRL carry instance IDs of the form
+/// `<product:08x><paint:08x>` followed by sixteen zeros; real ones are random.
+fn is_spawned_instance_id(id: &str) -> bool {
+    id.len() == 32 && id.ends_with("0000000000000000") && id.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+/// A crate opening that uses a spawned crate or key: only those get a
+/// simulated drop. Real crates go to the server so the real drop shows.
+fn is_spawned_unlock(body: &[u8]) -> bool {
+    let Ok(root) = serde_json::from_slice::<serde_json::Value>(body) else { return false };
+    let root = root.get("Params").unwrap_or(&root);
+    ["InstanceIDs", "KeyInstanceIDs"].iter().any(|k| {
+        root.get(*k)
+            .and_then(|v| v.as_array())
+            .is_some_and(|a| a.iter().filter_map(|v| v.as_str()).any(is_spawned_instance_id))
+    })
 }
 
 fn generate_simulated_unlock_container_payload(body: &[u8]) -> Option<serde_json::Value> {
@@ -3654,10 +3673,11 @@ async fn handle_broker_request(
             .unwrap());
     }
 
-    if path_lower.contains("products/unlockcontainer")
+    if (path_lower.contains("products/unlockcontainer")
         || path_lower.contains("unlockcontainer")
         || path_lower.contains("products/opencontainer")
-        || path_lower.contains("opencontainer")
+        || path_lower.contains("opencontainer"))
+        && is_spawned_unlock(&body_bytes)
     {
         crate::applog::event(&format!("broker: intercepted unlock container request {path_lower} body={}", String::from_utf8_lossy(&body_bytes)));
         if let Some(resp_json) = generate_simulated_unlock_container_payload(&body_bytes) {
@@ -4516,7 +4536,12 @@ pub async fn patch_ws_frame_binary(frame: &[u8], from_server: bool) -> (Vec<u8>,
             || body_lower.contains("unlockcontainer")
             || body_lower.contains("opencontainer")));
 
-    if is_unlock_container_resp {
+    let real_unlock = is_unlock_container_resp
+        && pending_req_body.as_deref().is_some_and(|req| !is_spawned_unlock(req));
+    if real_unlock {
+        crate::applog::event(&format!("proxy: WS unlock container (resp_id='{resp_id}') is a real crate -> server's own drop kept"));
+    }
+    if is_unlock_container_resp && !real_unlock {
         let unlock_input_body = pending_req_body.as_deref().unwrap_or(body_part);
         crate::applog::event(&format!(
             "proxy: WS unlock container response intercepted (resp_id='{resp_id}') -> rewriting to 200 OK with authentic drop"
@@ -9507,6 +9532,18 @@ pub fn inspect_active_upk_payload() -> (String, serde_json::Value) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn spawned_crates_are_told_from_real_ones() {
+        let spawned = br#"{"InstanceIDs":["0000123400000000" ,"x"],"KeyInstanceIDs":[]}"#;
+        assert!(!super::is_spawned_unlock(spawned));
+        let spawned = br#"{"InstanceIDs":["000012340000000a0000000000000000"],"KeyInstanceIDs":[]}"#;
+        assert!(super::is_spawned_unlock(spawned));
+        let spawned_key = br#"{"Params":{"InstanceIDs":["9f3a1c2be4d5a6b7c8d9e0f1a2b3c4d5"],"KeyInstanceIDs":["00001b2c000000000000000000000000"]}}"#;
+        assert!(super::is_spawned_unlock(spawned_key));
+        let real = br#"{"InstanceIDs":["9f3a1c2be4d5a6b7c8d9e0f1a2b3c4d5"],"KeyInstanceIDs":["1e2d3c4b5a69788796a5b4c3d2e1f001"]}"#;
+        assert!(!super::is_spawned_unlock(real));
+    }
+
     #[test]
     fn crash_uploads_switched_off() {
         let body = br#"{"PsyNetConfig":{"Class":"PsyNetConfig_X","bAllowBacktraceUploads":true,"bAllowBacktraceLogUploads":true,"BacktraceURL":"https:\/\/psyonix.sp.Backtrace.io:6098\/post","BacktraceToken":"x"}}"#;
