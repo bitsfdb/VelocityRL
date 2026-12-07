@@ -5728,6 +5728,12 @@ async fn handle_http_config(
         ));
     }
 
+    if let Some(next) = disable_crash_uploads(&out_body) {
+        out_body = next;
+        patched = true;
+        crate::applog::event("proxy: crash report uploads off in config");
+    }
+
     if !patched {
         crate::applog::event(&format!(
             "proxy: unpatched config ({} bytes, Psysignature generated)",
@@ -5774,6 +5780,35 @@ async fn handle_http_config(
     resp_builder = resp_builder.header("Content-Length", out_body.len().to_string());
     let resp = resp_builder.body(full_body(out_body)).unwrap();
     Ok(resp)
+}
+
+/// Turn off the game's crash dump and log uploads (PsyNetConfig
+/// bAllowBacktraceUploads / bAllowBacktraceLogUploads, BacktraceURL).
+fn disable_crash_uploads(body: &[u8]) -> Option<Vec<u8>> {
+    let mut out = body.to_vec();
+    let mut changed = false;
+    for key in [&b"\"bAllowBacktraceUploads\":true"[..], &b"\"bAllowBacktraceLogUploads\":true"[..]] {
+        while let Some(i) = find_bytes(&out, key) {
+            let end = i + key.len();
+            out.splice(end - 4..end, b"false".iter().copied());
+            changed = true;
+        }
+    }
+    let url_key = b"\"BacktraceURL\":\"";
+    let mut from = 0;
+    while let Some(rel) = find_bytes(&out[from..], url_key) {
+        let start = from + rel + url_key.len();
+        let mut end = start;
+        while end < out.len() && !(out[end] == b'"' && out[end - 1] != b'\\') {
+            end += 1;
+        }
+        if end > start && end < out.len() {
+            out.drain(start..end);
+            changed = true;
+        }
+        from = start;
+    }
+    changed.then_some(out)
 }
 
 fn resign_config_cdn(body: &[u8]) -> String {
@@ -9472,6 +9507,17 @@ pub fn inspect_active_upk_payload() -> (String, serde_json::Value) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn crash_uploads_switched_off() {
+        let body = br#"{"PsyNetConfig":{"Class":"PsyNetConfig_X","bAllowBacktraceUploads":true,"bAllowBacktraceLogUploads":true,"BacktraceURL":"https:\/\/psyonix.sp.Backtrace.io:6098\/post","BacktraceToken":"x"}}"#;
+        let out = String::from_utf8(super::disable_crash_uploads(body).unwrap()).unwrap();
+        assert!(out.contains(r#""bAllowBacktraceUploads":false"#));
+        assert!(out.contains(r#""bAllowBacktraceLogUploads":false"#));
+        assert!(out.contains(r#""BacktraceURL":"","#));
+        assert!(serde_json::from_str::<serde_json::Value>(&out).is_ok());
+        assert!(super::disable_crash_uploads(out.as_bytes()).is_none());
+    }
+
     use super::*;
 
     #[test]
