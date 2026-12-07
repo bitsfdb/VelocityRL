@@ -9130,16 +9130,7 @@ function initHudSkins() {
                 if (act === 'apply') {
                     const card = packBtn.closest('[data-id]');
                     const name = card.querySelector('.rlim-lib-name')?.textContent || '';
-                    const team = boostTeamFromName(name);
-                    if (!team) {
-                        packBtn.closest('.rlim-lib-actions').innerHTML = ['both', 'blue', 'orange']
-                            .map(t => `<button type="button" class="action-btn action-btn-secondary" data-pack-act="team" data-team="${t}">${{ both: 'Both teams', blue: 'Blue', orange: 'Orange' }[t]}</button>`)
-                            .join('');
-                        return;
-                    }
-                    rlimCfg = await invoke('apply_boost_team', { id, team });
-                } else if (act === 'team') {
-                    rlimCfg = await invoke('apply_boost_team', { id, team: packBtn.dataset.team });
+                    rlimCfg = await invoke('apply_boost_team', { id, team: boostTeamFromName(name) || 'both' });
                 } else {
                     rlimCfg = await invoke('delete_custom_pack', { id });
                 }
