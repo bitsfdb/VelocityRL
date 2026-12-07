@@ -384,6 +384,17 @@ pub fn import_hud_images(kind: String, name: String, files: BTreeMap<String, Str
     apply_custom_pack(entry.id)
 }
 
+/// Images of the active boost meter for the override file (slot code ->
+/// PNG). A file holds one look, so this is the blue or both-teams pack.
+pub fn active_boost_images() -> BTreeMap<String, PathBuf> {
+    let dir = active_dir(Kind::Boost);
+    BOOST_SLOTS
+        .iter()
+        .map(|(code, _)| (code.to_string(), dir.join(format!("{code}.png"))))
+        .filter(|(_, p)| p.is_file())
+        .collect()
+}
+
 /// Boost pack ids in use: (blue or both teams, orange only).
 fn boost_teams() -> (Option<String>, Option<String>) {
     let read = |f: &str| std::fs::read_to_string(active_dir(Kind::Boost).join(f)).ok().filter(|s| !s.is_empty());
@@ -404,6 +415,7 @@ fn set_boost_teams(blue: Option<String>, orange: Option<String>) -> Result<BTree
     let Some(blue) = blue else {
         changes.insert(Kind::Boost.hash_key().to_string(), String::new());
         changes.insert(Kind::Boost.slots_key().to_string(), String::new());
+        crate::boost_file::follow(false);
         return crate::rlim_cfg::save(&changes);
     };
     std::fs::create_dir_all(&dst).map_err(|e| format!("Could not create {}: {e}", dst.display()))?;
@@ -432,6 +444,7 @@ fn set_boost_teams(blue: Option<String>, orange: Option<String>) -> Result<BTree
     changes.insert(Kind::Boost.hash_key().to_string(), hash);
     changes.insert(Kind::Boost.slots_key().to_string(), format!(",{},", slots.join(",")));
     crate::applog::event(&format!("custom_images: boost meter blue={blue} orange={}", orange.as_deref().unwrap_or("-")));
+    crate::boost_file::follow(crate::proxy::is_proxy_running());
     crate::rlim_cfg::save(&changes)
 }
 
@@ -478,6 +491,9 @@ pub fn apply_custom_pack(id: String) -> Result<BTreeMap<String, String>, String>
 pub fn clear_custom_image(kind: String) -> Result<BTreeMap<String, String>, String> {
     let kind = Kind::parse(&kind)?;
     let _ = std::fs::remove_dir_all(active_dir(kind));
+    if kind == Kind::Boost {
+        crate::boost_file::follow(false);
+    }
     let mut changes = BTreeMap::new();
     changes.insert(kind.hash_key().to_string(), String::new());
     changes.insert(kind.slots_key().to_string(), String::new());

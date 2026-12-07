@@ -88,28 +88,6 @@ fn backup(cooked: &Path, stem: &str) -> PathBuf {
     cooked.join(format!("{stem}.upk.{BACKUP_EXT}"))
 }
 
-/// Byte offset of the package GUID in a package's plaintext summary.
-fn guid_offset(data: &[u8]) -> Option<usize> {
-    if data.len() < 16 || u32::from_le_bytes(data[0..4].try_into().ok()?) != 0x9E2A_83C1 {
-        return None;
-    }
-    let len = i32::from_le_bytes(data[12..16].try_into().ok()?);
-    let folder = if len >= 0 { len as usize } else { (-(len as i64)) as usize * 2 };
-    let off = 16 + folder + 12 * 4;
-    (data.len() >= off + 16).then_some(off)
-}
-
-fn package_guid(path: &Path) -> Result<[u8; 16], String> {
-    use std::io::Read;
-    let mut head = vec![0u8; 4096];
-    let n = std::fs::File::open(path)
-        .and_then(|mut f| f.read(&mut head))
-        .map_err(|e| format!("{}: {e}", path.display()))?;
-    head.truncate(n);
-    let off = guid_offset(&head).ok_or_else(|| format!("{} is not a game package", path.display()))?;
-    Ok(head[off..off + 16].try_into().unwrap())
-}
-
 fn locked_error(stem: &str, e: &std::io::Error) -> String {
     if e.raw_os_error() == Some(32) {
         format!("Rocket League has {stem} loaded. Go back to the main menu and try again.")
@@ -345,31 +323,6 @@ pub async fn weather_set(app: tauri::AppHandle, arena: String, variant: Option<S
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn summary(folder: &str) -> Vec<u8> {
-        let mut d = Vec::new();
-        d.extend_from_slice(&0x9E2A_83C1u32.to_le_bytes());
-        d.extend_from_slice(&[0u8; 8]);
-        d.extend_from_slice(&((folder.len() + 1) as i32).to_le_bytes());
-        d.extend_from_slice(folder.as_bytes());
-        d.push(0);
-        d.extend_from_slice(&[0u8; 48]);
-        d.extend_from_slice(&[7u8; 16]);
-        d.extend_from_slice(&[0u8; 32]);
-        d
-    }
-
-    #[test]
-    fn finds_guid_after_folder_name() {
-        let d = summary("None");
-        let off = guid_offset(&d).unwrap();
-        assert_eq!(&d[off..off + 16], &[7u8; 16]);
-    }
-
-    #[test]
-    fn rejects_non_packages() {
-        assert!(guid_offset(&[0u8; 200]).is_none());
-    }
 
     #[test]
     fn arena_ids_are_unique() {

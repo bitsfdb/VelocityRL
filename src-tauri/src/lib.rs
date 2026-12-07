@@ -30,6 +30,7 @@ mod bitpatch;
 mod rlim_cfg;
 mod presence;
 mod weather;
+pub mod boost_file;
 mod custom_images;
 mod vanilla;
 mod ads;
