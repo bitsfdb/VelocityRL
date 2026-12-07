@@ -75,3 +75,6 @@ windows-sys = { version = "0.59", features = [
 
 [profile.release]
 strip = true
+
+[patch.crates-io]
+tao = { path = "vendor/tao" }
