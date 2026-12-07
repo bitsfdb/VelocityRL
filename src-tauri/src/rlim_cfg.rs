@@ -22,7 +22,7 @@ use std::sync::Mutex;
 static PENDING: Mutex<VecDeque<String>> = Mutex::new(VecDeque::new());
 static ROTATION: AtomicUsize = AtomicUsize::new(0);
 
-pub const KEYS: [&str; 39] = [
+pub const KEYS: [&str; 41] = [
     "RLIM.MMR.v1",
     "RLIM.MMRSource.v1",
     "RLIM.MMRWho.v1",
@@ -62,6 +62,8 @@ pub const KEYS: [&str; 39] = [
     "RLIM.PostLeave.v1",
     "RLIM.BoostImg.v1",
     "RLIM.BoostSlots.v1",
+    "RLIM.ScoreImg.v1",
+    "RLIM.ScoreSlots.v1",
 ];
 
 fn default_for(key: &str) -> &'static str {
@@ -100,11 +102,11 @@ fn valid_value(key: &str, value: &str) -> bool {
         "RLIM.PostLeave.v1" => matches!(value, "0" | "1" | "2"),
         "RLIM.AutoGGText.v1" => !value.is_empty() && value.len() <= 60 && value.bytes().all(|b| (0x20..0x7f).contains(&b)),
         // Image hashes: empty (off) or up to 16 hex characters.
-        "RLIM.BallImg.v1" | "RLIM.DecalImg.v1" | "RLIM.BoostImg.v1" => {
+        "RLIM.BallImg.v1" | "RLIM.DecalImg.v1" | "RLIM.BoostImg.v1" | "RLIM.ScoreImg.v1" => {
             value.len() <= 16 && value.bytes().all(|b| b.is_ascii_hexdigit())
         }
         // Slot codes present in a pack, e.g. "BD,BS" or "D,N".
-        "RLIM.BallSlots.v1" | "RLIM.DecalSlots.v1" | "RLIM.BoostSlots.v1" => {
+        "RLIM.BallSlots.v1" | "RLIM.DecalSlots.v1" | "RLIM.BoostSlots.v1" | "RLIM.ScoreSlots.v1" => {
             value.len() <= 20 && value.bytes().all(|b| b.is_ascii_uppercase() || b == b',')
         }
         // Car body product ID the decal is for, or empty for any.

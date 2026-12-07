@@ -473,6 +473,7 @@
                      <button type="button" class="subtab-btn" data-subtab="custom-mmr-pane">MMR</button>
                      <button type="button" class="subtab-btn" data-subtab="custom-hud-pane">HUD</button>
                      <button type="button" class="subtab-btn" data-subtab="custom-match-pane">After match</button>
+                     <button type="button" class="subtab-btn" data-subtab="custom-hudskin-pane">HUD skins</button>
                      <button type="button" class="subtab-btn" data-subtab="custom-images-pane">Decal &amp; Ball</button>
                      <button type="button" class="subtab-btn" data-subtab="custom-anon-pane">Anonymize</button>
                 </div>
@@ -778,6 +779,78 @@
                     </div>
                     <h3 class="rlim-lib-title">Library</h3>
                     <div id="rlim-library" class="rlim-library"><p class="rlim-cfg-note">No packs yet. Import one above.</p></div>
+                </div>
+
+                <div id="custom-hudskin-pane" class="subtab-pane">
+                    <h2 class="section-title">HUD skins</h2>
+                    <p class="section-desc">Your own images in place of the game's boost meter and top time and score bar. Only you see them. Pick only the images you want to change; the rest stay as the game draws them.</p>
+                    <div class="card spoof-card rlim-cfg-card" id="hud-skin-boost">
+                        <h3 class="rlim-img-title">Boost meter</h3>
+                        <p class="section-desc" style="margin:4px 0 10px;">Background and fill are 256×256, glow is 64×64. The team-tinted fill is the part the game colours blue or orange.</p>
+                        <p class="rlim-img-info" id="hud-skin-boost-active">Nothing applied</p>
+                        <div style="display:flex;flex-direction:column;gap:8px;margin:10px 0;">
+                            <div class="hud-skin-slot" data-kind="boost" data-slot="BG">
+                                <span class="rlim-cfg-label">Background</span>
+                                <span class="hud-skin-file" style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--text-secondary);font-size:12px;">Game default</span>
+                                <button type="button" class="action-btn action-btn-secondary" data-act="pick">Choose PNG</button>
+                            </div>
+                            <div class="hud-skin-slot" data-kind="boost" data-slot="FL">
+                                <span class="rlim-cfg-label">Fill</span>
+                                <span class="hud-skin-file" style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--text-secondary);font-size:12px;">Game default</span>
+                                <button type="button" class="action-btn action-btn-secondary" data-act="pick">Choose PNG</button>
+                            </div>
+                            <div class="hud-skin-slot" data-kind="boost" data-slot="TP">
+                                <span class="rlim-cfg-label">Team-tinted fill</span>
+                                <span class="hud-skin-file" style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--text-secondary);font-size:12px;">Game default</span>
+                                <button type="button" class="action-btn action-btn-secondary" data-act="pick">Choose PNG</button>
+                            </div>
+                            <div class="hud-skin-slot" data-kind="boost" data-slot="GL">
+                                <span class="rlim-cfg-label">Glow</span>
+                                <span class="hud-skin-file" style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--text-secondary);font-size:12px;">Game default</span>
+                                <button type="button" class="action-btn action-btn-secondary" data-act="pick">Choose PNG</button>
+                            </div>
+                        </div>
+                        <div class="rlim-img-actions">
+                            <button type="button" class="action-btn" data-hud-apply="boost">Apply</button>
+                            <button type="button" class="action-btn action-btn-secondary" data-hud-clear="boost">Remove</button>
+                        </div>
+                    </div>
+                    <div class="card spoof-card rlim-cfg-card" id="hud-skin-score">
+                        <h3 class="rlim-img-title">Top bar</h3>
+                        <p class="section-desc" style="margin:4px 0 10px;">The clock box is 256×128, team score boxes 128×128 (the game tints them blue and orange), divider 32×128, glow 256×128, caption strip 256×64.</p>
+                        <p class="rlim-img-info" id="hud-skin-score-active">Nothing applied</p>
+                        <div style="display:flex;flex-direction:column;gap:8px;margin:10px 0;">
+                            <div class="hud-skin-slot" data-kind="score" data-slot="TB">
+                                <span class="rlim-cfg-label">Clock box</span>
+                                <span class="hud-skin-file" style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--text-secondary);font-size:12px;">Game default</span>
+                                <button type="button" class="action-btn action-btn-secondary" data-act="pick">Choose PNG</button>
+                            </div>
+                            <div class="hud-skin-slot" data-kind="score" data-slot="SB">
+                                <span class="rlim-cfg-label">Team score box</span>
+                                <span class="hud-skin-file" style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--text-secondary);font-size:12px;">Game default</span>
+                                <button type="button" class="action-btn action-btn-secondary" data-act="pick">Choose PNG</button>
+                            </div>
+                            <div class="hud-skin-slot" data-kind="score" data-slot="SD">
+                                <span class="rlim-cfg-label">Divider</span>
+                                <span class="hud-skin-file" style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--text-secondary);font-size:12px;">Game default</span>
+                                <button type="button" class="action-btn action-btn-secondary" data-act="pick">Choose PNG</button>
+                            </div>
+                            <div class="hud-skin-slot" data-kind="score" data-slot="SG">
+                                <span class="rlim-cfg-label">Glow</span>
+                                <span class="hud-skin-file" style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--text-secondary);font-size:12px;">Game default</span>
+                                <button type="button" class="action-btn action-btn-secondary" data-act="pick">Choose PNG</button>
+                            </div>
+                            <div class="hud-skin-slot" data-kind="score" data-slot="TC">
+                                <span class="rlim-cfg-label">Caption strip</span>
+                                <span class="hud-skin-file" style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--text-secondary);font-size:12px;">Game default</span>
+                                <button type="button" class="action-btn action-btn-secondary" data-act="pick">Choose PNG</button>
+                            </div>
+                        </div>
+                        <div class="rlim-img-actions">
+                            <button type="button" class="action-btn" data-hud-apply="score">Apply</button>
+                            <button type="button" class="action-btn action-btn-secondary" data-hud-clear="score">Remove</button>
+                        </div>
+                    </div>
                 </div>
 
                 <div id="custom-match-pane" class="subtab-pane">

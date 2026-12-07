@@ -3414,7 +3414,7 @@ async fn handle_broker_request(
     }
 
     // Custom ball / decal images for the TAGame hooks (any hash in the path).
-    if path_str.starts_with("/rlim/ball/") || path_str.starts_with("/rlim/decal/") || path_str.starts_with("/rlim/boost/") {
+    if path_str.starts_with("/rlim/ball/") || path_str.starts_with("/rlim/decal/") || path_str.starts_with("/rlim/boost/") || path_str.starts_with("/rlim/score/") {
         return Ok(match crate::custom_images::served_png(&path_str) {
             Some(png) => Response::builder()
                 .status(StatusCode::OK)

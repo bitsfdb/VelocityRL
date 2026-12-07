@@ -4278,6 +4278,7 @@ pub fn run() {
             custom_images::import_custom_packs,
             custom_images::list_custom_library,
             custom_images::apply_custom_pack,
+            custom_images::import_hud_images,
             custom_images::delete_custom_pack,
             custom_images::clear_custom_image,
             set_rlim_cfg,

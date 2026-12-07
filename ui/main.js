@@ -936,6 +936,7 @@ async function init() {
             if (paneId === 'custom-palette-pane') initMiscTab();
             if (paneId === 'custom-decals-pane') initDecalsTab();
             if (paneId === 'custom-boost-pane') initBoostMeterTab();
+            if (paneId === 'custom-hudskin-pane') { initHudSkins(); hudSkinRefresh(); }
             if (paneId === 'custom-balls-pane') initBallsTab();
             if (paneId === 'custom-titlescreen-pane') initTitleScreenPane();
             if (paneId === 'restore-pane') refreshBackups();
@@ -8622,18 +8623,19 @@ async function initWorkshopTab() {
 
         const dropArea = document.getElementById('workshop-drop-area');
         const pickAndInstall = async () => {
-            const picked = await open({
+            const picked = await openDialog({
                 multiple: false,
                 directory: false,
                 title: 'Pick a map (.zip, .upk or .udk)',
                 filters: [{ name: 'Map', extensions: ['zip', 'upk', 'udk'] }],
             });
             if (!picked) return;
+            const pickedPath = Array.isArray(picked) ? picked[0] : picked;
             try {
-                let sourcePath = picked;
-                let suggested = picked.split(/[\/]/).pop().replace(/\.(zip|upk|udk)$/i, '');
-                if (/\.zip$/i.test(picked)) {
-                    const imported = await invoke('workshop_import_local_zip', { path: picked });
+                let sourcePath = pickedPath;
+                let suggested = pickedPath.split(/[\/]/).pop().replace(/\.(zip|upk|udk)$/i, '');
+                if (/\.zip$/i.test(pickedPath)) {
+                    const imported = await invoke('workshop_import_local_zip', { path: pickedPath });
                     sourcePath = imported.path;
                     suggested = imported.name || suggested;
                 }
@@ -9067,6 +9069,65 @@ function installUiDiagnostics() {
     window.addEventListener('unhandledrejection', event => log(`ui rejection: ${String(event.reason?.stack || event.reason).slice(0, 2000)}`));
 }
 
+const hudSkinPicks = { boost: {}, score: {} };
+
+async function hudSkinRefresh() {
+    const lib = await invoke('list_custom_library').catch(() => []);
+    for (const kind of ['boost', 'score']) {
+        const cur = lib.find(p => p.kind === kind && p.active);
+        const info = document.getElementById(`hud-skin-${kind}-active`);
+        if (info) info.innerHTML = cur ? `Active: <b>${escHtml(cur.name)}</b> &middot; ${cur.slots.map(c => RLIM_SLOT_NAMES[c] || c).join(', ')}` : 'Nothing applied';
+        const clear = document.querySelector(`[data-hud-clear="${kind}"]`);
+        if (clear) clear.disabled = !cur;
+    }
+}
+
+function initHudSkins() {
+    const pane = document.getElementById('custom-hudskin-pane');
+    if (!pane || pane.dataset.wired) return;
+    pane.dataset.wired = '1';
+    pane.addEventListener('click', async (e) => {
+        const pick = e.target.closest('[data-act="pick"]');
+        if (pick) {
+            const row = pick.closest('.hud-skin-slot');
+            const path = await openDialog({ multiple: false, title: 'Choose an image', filters: [{ name: 'Image', extensions: ['png', 'jpg', 'jpeg', 'webp', 'tga', 'bmp'] }] });
+            if (!path) return;
+            const file = Array.isArray(path) ? path[0] : path;
+            hudSkinPicks[row.dataset.kind][row.dataset.slot] = file;
+            row.querySelector('.hud-skin-file').textContent = file.split(/[\\/]/).pop();
+            return;
+        }
+        const apply = e.target.closest('[data-hud-apply]');
+        if (apply) {
+            const kind = apply.dataset.hudApply;
+            const files = hudSkinPicks[kind];
+            if (!Object.keys(files).length) { showToast('Choose at least one image first.', 'error'); return; }
+            try {
+                rlimCfg = await invoke('import_hud_images', { kind, name: kind === 'boost' ? 'Boost meter' : 'Top bar', files });
+                flashButtonLabel(apply, 'Applied');
+                await hudSkinRefresh();
+                rlimRefreshImages().catch(() => {});
+            } catch (err) {
+                showToast(String(err), 'error');
+            }
+            return;
+        }
+        const clear = e.target.closest('[data-hud-clear]');
+        if (clear) {
+            const kind = clear.dataset.hudClear;
+            try {
+                rlimCfg = await invoke('clear_custom_image', { kind });
+                hudSkinPicks[kind] = {};
+                pane.querySelectorAll(`.hud-skin-slot[data-kind="${kind}"] .hud-skin-file`).forEach(el => { el.textContent = 'Game default'; });
+                flashButtonLabel(clear, 'Removed');
+                await hudSkinRefresh();
+            } catch (err) {
+                showToast(String(err), 'error');
+            }
+        }
+    });
+}
+
 async function initPresence() {
     const on = document.getElementById('presence-enabled');
     const text = document.getElementById('presence-text');
@@ -9079,7 +9140,7 @@ async function initPresence() {
         try {
             const saved = await invoke('set_presence_config', { config: { enabled: on.checked, text: text.value } });
             text.value = saved.text;
-            if (announce) showToast(saved.enabled && saved.text ? 'Status saved' : 'Custom status off');
+            if (announce) flashButtonLabel(btn, saved.enabled && saved.text ? 'Saved' : 'Saved (off)');
         } catch (err) {
             showToast(String(err), 'error');
         }
@@ -9991,6 +10052,7 @@ const RLIM_SLOT_NAMES = {
     BD: 'Body colors', BS: 'Body mask', CD: 'Chassis colors', CM: 'Chassis mask',
     D: 'Colors', N: 'Bump', M: 'Mask',
     BG: 'Background', FL: 'Fill', TP: 'Team-tinted fill', GL: 'Glow',
+    TB: 'Clock box', TC: 'Caption strip', SB: 'Team score box', SD: 'Divider', SG: 'Glow',
 };
 
 // The car's name for a body product ID, or '' when it isn't in the item list.
@@ -10002,7 +10064,7 @@ function rlimCarName(bodyId) {
 
 function rlimPackLine(p) {
     const car = p.kind === 'decal' ? rlimCarName(p.body) : '';
-    const label = { ball: 'Ball', boost: 'Boost meter' }[p.kind] || 'Decal';
+    const label = { ball: 'Ball', boost: 'Boost meter', score: 'Top bar' }[p.kind] || 'Decal';
     const parts = [p.kind === 'decal' ? (car ? `Decal for ${escHtml(car)}` : 'Decal') : label];
     parts.push(p.slots.map(c => RLIM_SLOT_NAMES[c] || c).join(', '));
     return parts.join(' &middot; ');
