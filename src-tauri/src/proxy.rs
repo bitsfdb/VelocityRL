@@ -1714,9 +1714,15 @@ async fn handle_forward_websocket(
 
     let method = req.method().clone();
     let path_and_query = req.uri().path_and_query().map(|pq| pq.as_str()).unwrap_or("/").to_string();
+    // Epic's live connection is relayed frame by frame; without compression
+    // its messages stay readable.
+    let tap = upstream_host.eq_ignore_ascii_case(crate::epic_ws::HOST);
     let mut req_raw = format!("{method} {path_and_query} HTTP/1.1\r\n");
     req_raw.push_str(&format!("Host: {upstream_host}\r\n"));
     for (k, v) in req.headers() {
+        if tap && k.as_str().eq_ignore_ascii_case("sec-websocket-extensions") {
+            continue;
+        }
         if !k.as_str().eq_ignore_ascii_case("host") {
             if let Ok(v_str) = v.to_str() {
                 req_raw.push_str(&format!("{}: {}\r\n", k.as_str(), v_str));
@@ -1785,7 +1791,11 @@ async fn handle_forward_websocket(
                 if !extra_data.is_empty() {
                     let _ = client_stream.write_all(&extra_data).await;
                 }
-                let _ = tokio::io::copy_bidirectional(&mut client_stream, &mut tls_upstream).await;
+                if tap {
+                    crate::epic_ws::relay(client_stream, tls_upstream).await;
+                } else {
+                    let _ = tokio::io::copy_bidirectional(&mut client_stream, &mut tls_upstream).await;
+                }
             }
             Err(e) => {
                 log::debug!("forward proxy ws upgrade on(req) failed: {e}");

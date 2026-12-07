@@ -1151,8 +1151,14 @@ pub fn active_config_host_pairs() -> Vec<(&'static str, &'static str)> {
         .and_then(|c| c.name_spoof.as_ref())
         .map(|n| n.enabled)
         .unwrap_or(false);
-    if name_spoof_on {
+    let presence = crate::presence::load();
+    let presence_on = (presence.enabled && !presence.text.trim().is_empty()) || presence.hide_game;
+    let fake_friends_on = !crate::fake_friends::load().is_empty();
+    if name_spoof_on || presence_on || fake_friends_on {
         pairs.push(("127.0.0.1", "api.epicgames.dev"));
+    }
+    if fake_friends_on {
+        pairs.push(("127.0.0.1", crate::epic_ws::HOST));
     }
     pairs
 }
@@ -1162,6 +1168,7 @@ const HOSTS_MANAGED_MARKERS: &[&str] = &[
     "api.rlpp.psynet.gg",
     "ws.rlpp.psynet.gg",
     "api.epicgames.dev",
+    "connect.epicgames.dev",
 ];
 
 fn hosts_line_is_managed(line: &str) -> bool {

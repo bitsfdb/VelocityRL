@@ -34,6 +34,7 @@ pub mod boost_file;
 mod merge;
 mod loadout_code;
 mod fake_friends;
+mod epic_ws;
 mod custom_images;
 mod vanilla;
 mod ads;
