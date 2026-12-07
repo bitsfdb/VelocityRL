@@ -32,7 +32,7 @@ pub const ARENAS: &[Arena] = &[
     Arena { id: "salty", name: "Salty Shores", variants: &[("Beach_P", "Default"), ("Beach_Night_P", "Night"), ("Beach_Night_GRS_P", "Salty Fest")] },
     Arena { id: "farmstead", name: "Farmstead", variants: &[("Farm_P", "Default"), ("Farm_Night_P", "Night"), ("Farm_HW_P", "Spooky"), ("Farm_GRS_P", "Pitched")] },
     Arena { id: "woods", name: "Drift Woods", variants: &[("Woods_P", "Default"), ("Woods_Night_P", "Night")] },
-    Arena { id: "champions", name: "Champions Field", variants: &[("CS_P", "Default"), ("CS_Day_P", "Day"), ("CS_HW_P", "Spooky")] },
+    Arena { id: "champions", name: "Champions Field", variants: &[("CS_P", "Default"), ("CS_Day_P", "Day"), ("CS_HW_P", "Rivals Arena")] },
     Arena { id: "temple", name: "Forbidden Temple", variants: &[("CHN_Stadium_P", "Default"), ("CHN_Stadium_Day_P", "Day")] },
     Arena { id: "neotokyo", name: "Neo Tokyo", variants: &[("NeoTokyo_Standard_P", "Default"), ("NeoTokyo_Toon_P", "Comic"), ("NeoTokyo_Hax_P", "Hacked"), ("NeoTokyo_Arcade_P", "Arcade")] },
     Arena { id: "aquadome", name: "AquaDome", variants: &[("Underwater_P", "Default"), ("Underwater_GRS_P", "Salty Shallows")] },

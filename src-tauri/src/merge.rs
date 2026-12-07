@@ -7,8 +7,13 @@
  */
 //! Merged arenas: a scenery arena around a core arena (see `upk::mapmerge`).
 //! The core arena's main level is replaced (original kept as `.vrl_bak`) and
-//! the scenery package goes in `CookedPCConsole\mods`. Like the weather
-//! override, merges are on while the proxy runs and undone when it stops.
+//! the scenery package is added next to it. Like the weather override, merges
+//! are on while the proxy runs and undone when it stops.
+//!
+//! The game lists its package files once at startup, so a merge may only be
+//! installed or removed while Rocket League is closed: a level that loads a
+//! scenery package the game has not listed crashes it. While the game runs,
+//! changes wait and are applied as soon as it closes.
 
 use crate::upk::mapmerge;
 use serde::{Deserialize, Serialize};
@@ -61,6 +66,10 @@ fn scene_name(scenery: &str) -> String {
     format!("vrl_scene_{}", scenery.to_ascii_lowercase())
 }
 fn scene_path(cooked: &Path, scenery: &str) -> PathBuf {
+    cooked.join(format!("{}.upk", scene_name(scenery)))
+}
+
+fn old_scene_path(cooked: &Path, scenery: &str) -> PathBuf {
     cooked.join("mods").join(format!("{}.upk", scene_name(scenery)))
 }
 /// The game's own copy of an arena (its backup while something replaced it).
@@ -82,9 +91,8 @@ fn install(cooked: &Path, m: &Merge) -> Result<(), String> {
     let b = std::fs::read(original(cooked, &m.core)).map_err(|e| format!("{}: {e}", m.core))?;
     let scene = mapmerge::build_scene(&a, &keys)?;
     let core = mapmerge::build_core(&b, &keys, &scene, &scene_name(&m.scenery), mapmerge::has_ground(&a, &keys))?;
-    let mods = cooked.join("mods");
-    std::fs::create_dir_all(&mods).map_err(|e| format!("{}: {e}", mods.display()))?;
     std::fs::write(scene_path(cooked, &m.scenery), &scene.bytes).map_err(|e| locked(&m.scenery, &e))?;
+    let _ = std::fs::remove_file(old_scene_path(cooked, &m.scenery));
     let target = upk(cooked, &m.core);
     if !backup(cooked, &m.core).exists() {
         std::fs::rename(&target, backup(cooked, &m.core)).map_err(|e| locked(&m.core, &e))?;
@@ -105,15 +113,48 @@ fn remove(cooked: &Path, m: &Merge, still_used: bool) -> Result<(), String> {
     }
     if !still_used {
         let _ = std::fs::remove_file(scene_path(cooked, &m.scenery));
+        let _ = std::fs::remove_file(old_scene_path(cooked, &m.scenery));
     }
     crate::applog::event(&format!("merge: {} restored", m.core));
     Ok(())
 }
 
+static WAITING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Apply the merges once Rocket League has closed.
+fn apply_after_game_closes(cooked: PathBuf, active: bool) {
+    if WAITING.swap(true, std::sync::atomic::Ordering::SeqCst) {
+        return;
+    }
+    std::thread::spawn(move || {
+        while crate::psynet::rocket_league_running() {
+            std::thread::sleep(std::time::Duration::from_secs(5));
+        }
+        WAITING.store(false, std::sync::atomic::Ordering::SeqCst);
+        let active = active && crate::proxy::is_proxy_running();
+        sync_with(&cooked, active);
+    });
+}
+
 fn sync_with(cooked: &Path, active: bool) -> Vec<String> {
+    if crate::psynet::rocket_league_running() {
+        let want: Vec<Merge> = if active { read_json::<Settings>(&settings_path()).merges } else { Vec::new() };
+        let installed: Installed = read_json(&installed_path());
+        if want == installed.merges {
+            return Vec::new();
+        }
+        apply_after_game_closes(cooked.to_path_buf(), active);
+        return vec!["Rocket League is open: the merge applies as soon as you close it.".into()];
+    }
     let _guard = LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let want: Vec<Merge> = if active { read_json::<Settings>(&settings_path()).merges } else { Vec::new() };
     let mut installed: Installed = read_json(&installed_path());
+    for m in &installed.merges {
+        let (new, old) = (scene_path(cooked, &m.scenery), old_scene_path(cooked, &m.scenery));
+        if !new.exists() && old.exists() {
+            let _ = std::fs::rename(&old, &new);
+        }
+    }
     let mut errors = Vec::new();
     let stale: Vec<Merge> = installed.merges.iter().filter(|m| !want.contains(m)).cloned().collect();
     for m in stale {

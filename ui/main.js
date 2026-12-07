@@ -9410,7 +9410,10 @@ async function withBusy(btn, label, lock, work) {
 
 const mergeState = { arenas: [], merges: [], pick: { core: null, scenery: null }, slot: 'core' };
 const mapThumb = (stem) => `https://api.velocityrl.tech/thumbnails/maps/${stem.toLowerCase()}.png`;
-const arenaLabel = (stem) => stem.replace(/_P$/i, '').replace(/_/g, ' ');
+// In-game arena names by file (ui/maps.json); unknown files fall back to the file name.
+let ARENA_NAMES = {};
+fetch('maps.json').then(r => r.json()).then(n => { ARENA_NAMES = n || {}; }).catch(() => {});
+const arenaLabel = (stem) => ARENA_NAMES[String(stem).toLowerCase()] || stem.replace(/_P$/i, '').replace(/_/g, ' ');
 
 function renderMerge() {
     const pane = document.getElementById('merge-pane');
@@ -9438,7 +9441,8 @@ function renderMerge() {
         : '<p class="field-hint" style="margin:0;">No merges yet.</p>';
     const q = (document.getElementById('merge-search')?.value || '').trim().toLowerCase();
     document.getElementById('merge-grid').innerHTML = mergeState.arenas
-        .filter(s => !q || arenaLabel(s).toLowerCase().includes(q))
+        .filter(s => !q || arenaLabel(s).toLowerCase().includes(q) || s.toLowerCase().includes(q))
+        .sort((x, y) => arenaLabel(x).localeCompare(arenaLabel(y)))
         .map(s => `<button type="button" data-merge-arena="${escHtml(s)}" style="position:relative;height:112px;border-radius:10px;overflow:hidden;padding:0;border:2px solid ${Object.values(mergeState.pick).includes(s) ? 'var(--accent-blue, #4f8cff)' : 'transparent'};background:#15171c;cursor:pointer;">
                 <img src="${mapThumb(s)}" alt="" loading="lazy" onerror="this.remove()" style="position:absolute;inset:0;width:100%;height:100%;object-fit:cover;">
                 <span style="position:absolute;left:0;right:0;bottom:0;padding:6px 8px;font-size:12px;font-weight:600;color:#fff;text-align:left;background:linear-gradient(transparent,rgba(0,0,0,0.85));">${escHtml(arenaLabel(s))}</span>
@@ -9456,6 +9460,7 @@ async function initMerge() {
     const pane = document.getElementById('merge-pane');
     if (!pane) return;
     try {
+        if (!Object.keys(ARENA_NAMES).length) ARENA_NAMES = await fetch('maps.json').then(r => r.json()).catch(() => ({}));
         const st = await invoke('merge_list');
         mergeState.arenas = st.arenas || [];
         mergeState.merges = st.merges || [];

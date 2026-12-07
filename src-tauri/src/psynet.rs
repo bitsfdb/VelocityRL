@@ -1121,7 +1121,7 @@ pub fn rocket_league_lock_holder() -> Option<String> {
     rocket_league_process().map(|(name, pid)| format!("{name}, PID {pid}"))
 }
 
-fn rocket_league_running() -> bool {
+pub(crate) fn rocket_league_running() -> bool {
     rocket_league_process().is_some()
 }
 
