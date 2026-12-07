@@ -9192,12 +9192,21 @@ async function renderWeather() {
         host.innerHTML = `<p class="field-hint">${escHtml(String(err))}</p>`;
         return;
     }
+    const thumb = (stem) => `https://api.velocityrl.tech/thumbnails/maps/${stem.toLowerCase()}.png`;
+    const card = (a, stem, label, installed) => {
+        const on = (a.chosen || '') === stem;
+        return `<button type="button" class="weather-card${on ? ' active' : ''}" data-variant="${escHtml(stem)}" ${installed ? '' : 'disabled title="Not in your game files"'}
+            style="position:relative;width:168px;height:96px;border-radius:10px;overflow:hidden;padding:0;border:2px solid ${on ? 'var(--accent-blue, #4f8cff)' : 'transparent'};background:#15171c;cursor:${installed ? 'pointer' : 'not-allowed'};opacity:${installed ? 1 : 0.4};">
+            ${stem ? `<img src="${thumb(stem)}" alt="" loading="lazy" onerror="this.remove()" style="position:absolute;inset:0;width:100%;height:100%;object-fit:cover;">` : ''}
+            <span style="position:absolute;left:0;right:0;bottom:0;padding:6px 8px;font-size:12px;font-weight:600;color:#fff;text-align:left;background:linear-gradient(transparent,rgba(0,0,0,0.85));">${escHtml(label)}</span>
+        </button>`;
+    };
     host.innerHTML = arenas.map(a => `
-        <div class="weather-row" data-arena="${escHtml(a.id)}" style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;">
-            <span class="switch-title" style="min-width:150px;">${escHtml(a.name)}</span>
-            <div style="display:flex;gap:6px;flex-wrap:wrap;">
-                <button type="button" class="action-btn ${a.chosen ? 'action-btn-secondary' : ''}" data-variant="">Game's choice</button>
-                ${a.variants.map(v => `<button type="button" class="action-btn ${a.chosen === v.stem ? '' : 'action-btn-secondary'}" data-variant="${escHtml(v.stem)}" ${v.installed ? '' : 'disabled title="Not in your game files"'}>${escHtml(v.label)}</button>`).join('')}
+        <div class="weather-row" data-arena="${escHtml(a.id)}" style="display:flex;flex-direction:column;gap:8px;">
+            <span class="switch-title">${escHtml(a.name)}</span>
+            <div style="display:flex;gap:8px;flex-wrap:wrap;">
+                ${card(a, '', "Game's choice", true)}
+                ${a.variants.map(v => card(a, v.stem, v.label, v.installed)).join('')}
             </div>
         </div>`).join('');
 }
