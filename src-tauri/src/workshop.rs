@@ -102,145 +102,6 @@ fn verify_session_token(tok: &str) -> Result<serde_json::Value, String> {
     Ok(val)
 }
 
-#[tauri::command]
-pub async fn workshop_search_maps(_app: AppHandle, query: String) -> Result<Vec<WorkshopMap>, String> {
-    let client = reqwest::Client::builder()
-        .user_agent(crate::app_user_agent())
-        .timeout(std::time::Duration::from_secs(20))
-        .build()
-        .map_err(|e| e.to_string())?;
-    let mut url = format!("{API_BASE}/v2/rl/workshop/maps");
-    if !query.trim().is_empty() {
-        url.push_str(&format!("?q={}", url_encode(&query)));
-    }
-    let resp = client
-        .get(url)
-        .send()
-        .await
-        .map_err(|e| format!("network: {e}"))?;
-    if !resp.status().is_success() {
-        return Err(format!("server {}", resp.status().as_u16()));
-    }
-    let v: serde_json::Value = resp.json().await.map_err(|e| e.to_string())?;
-    let mut out = Vec::new();
-    if let Some(list) = v.get("maps").and_then(|m| m.as_array()) {
-        for m in list {
-            out.push(WorkshopMap {
-                id: m.get("id").and_then(|x| x.as_str()).unwrap_or("").to_string(),
-                name: m.get("name").and_then(|x| x.as_str()).unwrap_or("").to_string(),
-                author: m.get("author").and_then(|x| x.as_str()).map(|s| s.to_string()),
-                size_bytes: m.get("size_bytes").and_then(|x| x.as_u64()),
-                preview_url: m.get("preview_url").and_then(|x| x.as_str()).map(|s| s.to_string()),
-                download_url: m.get("download_url").and_then(|x| x.as_str()).map(|s| s.to_string()),
-            });
-        }
-    }
-    Ok(out)
-}
-
-#[tauri::command]
-pub async fn workshop_fetch_bakkes_maps(
-    page: Option<u32>,
-    query: Option<String>,
-) -> Result<serde_json::Value, String> {
-    let p = page.unwrap_or(1).max(1);
-    let mut url = format!("https://bakkesplugins.com/api/rocket-league-maps?page={p}&pageSize=20");
-    if let Some(ref q) = query {
-        let trimmed = q.trim();
-        if !trimmed.is_empty() {
-            url.push_str(&format!("&search={}", url_encode(trimmed)));
-        }
-    }
-
-    crate::applog::event(&format!("workshop: fetching maps from {url}"));
-
-    let client = reqwest::Client::builder()
-        .user_agent(crate::app_user_agent())
-        .timeout(std::time::Duration::from_secs(15))
-        .build()
-        .map_err(|e| e.to_string())?;
-
-    let resp = client
-        .get(&url)
-        .header("Accept", "application/json, text/plain, */*")
-        .header("Accept-Language", "en-US,en;q=0.9")
-        .send()
-        .await
-        .map_err(|e| {
-            let msg = format!("Network request failed: {e}");
-            crate::applog::event(&format!("workshop: maps request error: {msg}"));
-            msg
-        })?;
-
-    let status = resp.status();
-    crate::applog::event(&format!("workshop: maps response status {status}"));
-
-    if !status.is_success() {
-        return Err(format!("BakkesPlugins returned HTTP {}", status.as_u16()));
-    }
-
-    let json: serde_json::Value = resp
-        .json()
-        .await
-        .map_err(|e| {
-            let msg = format!("JSON parsing failed: {e}");
-            crate::applog::event(&format!("workshop: maps json parse error: {msg}"));
-            msg
-        })?;
-
-    Ok(json)
-}
-
-#[tauri::command]
-pub async fn workshop_fetch_bakkes_versions(
-    map_id: u64,
-) -> Result<serde_json::Value, String> {
-    let client = reqwest::Client::builder()
-        .user_agent(crate::app_user_agent())
-        .timeout(std::time::Duration::from_secs(15))
-        .build()
-        .map_err(|e| e.to_string())?;
-
-    let url = format!("https://bakkesplugins.com/api/rocket-league-maps/{map_id}/versions");
-    crate::applog::event(&format!("workshop: fetching map versions from {url}"));
-
-    let resp = client
-        .get(&url)
-        .header("Accept", "application/json, text/plain, */*")
-        .header("Accept-Language", "en-US,en;q=0.9")
-        .send()
-        .await
-        .map_err(|e| {
-            let msg = format!("Network request failed: {e}");
-            crate::applog::event(&format!("workshop: map versions error: {msg}"));
-            msg
-        })?;
-
-    let status = resp.status();
-    crate::applog::event(&format!("workshop: map versions response status {status}"));
-
-    if !status.is_success() {
-        return Err(format!("BakkesPlugins returned HTTP {}", status.as_u16()));
-    }
-
-    let json: serde_json::Value = resp
-        .json()
-        .await
-        .map_err(|e| format!("JSON parsing failed: {e}"))?;
-
-    Ok(json)
-}
-
-fn url_encode(s: &str) -> String {
-    let mut out = String::new();
-    for b in s.bytes() {
-        match b {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => out.push(b as char),
-            other => out.push_str(&format!("%{other:02X}")),
-        }
-    }
-    out
-}
 
 pub fn current_installed_map(app: &AppHandle) -> (Option<String>, Option<String>) {
     match read_installed(app) {
@@ -771,6 +632,15 @@ pub fn workshop_delete_map_preset(app: AppHandle, id: String) -> Result<(), Stri
     presets.retain(|p| p.id != id);
     save_map_presets(&app, &presets);
     Ok(())
+}
+
+#[tauri::command]
+pub async fn workshop_import_local_zip(app: AppHandle, path: String) -> Result<CustomMapEntry, String> {
+    let zip_path = PathBuf::from(&path);
+    if !zip_path.is_file() {
+        return Err("Selected file no longer exists.".into());
+    }
+    import_local_zip(app, &zip_path).await
 }
 
 pub async fn import_local_zip(app: AppHandle, zip_path: &Path) -> Result<CustomMapEntry, String> {

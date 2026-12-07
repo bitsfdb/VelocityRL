@@ -942,7 +942,6 @@ async function init() {
             if (paneId === 'presets-pane') refreshPresets();
             if (paneId === 'maplib-pane') refreshWorkshopLibrary();
             if (paneId === 'mappresets-pane') refreshWorkshopPresets();
-            if (paneId === 'browser-pane') loadWorkshopCatalog(1, workshopCatalogQuery);
         };
     });
 
@@ -8539,220 +8538,9 @@ async function openChangelog(forceRefresh = false) {
     }
 }
 
-let workshopCatalogPage = 1;
-let workshopCatalogTotalPages = 1;
-let workshopCatalogQuery = '';
-let isCatalogLoading = false;
-
-async function loadWorkshopCatalog(page = 1, query = '') {
-    const grid = document.getElementById('workshop-catalog-grid');
-    const pageInfo = document.getElementById('workshop-catalog-page-info');
-    const prevBtn = document.getElementById('workshop-catalog-prev-btn');
-    const nextBtn = document.getElementById('workshop-catalog-next-btn');
-    if (!grid) return;
-
-    workshopCatalogPage = Number(page) || 1;
-    workshopCatalogQuery = String(query || '').trim();
-    isCatalogLoading = true;
-
-    grid.innerHTML = `
-        <div style="grid-column: 1 / -1; text-align: center; padding: 48px 20px; color: var(--text-secondary);">
-            <div class="spinner" style="width: 28px; height: 28px; margin: 0 auto 12px; border: 3px solid rgba(255,255,255,0.1); border-top-color: var(--accent-blue); border-radius: 50%; animation: spin 1s linear infinite;"></div>
-            <div>Loading maps…</div>
-        </div>
-    `;
-
-    try {
-        const timeoutPromise = new Promise((_, reject) =>
-            setTimeout(() => reject(new Error('BakkesPlugins request timed out after 15s. Check internet connection.')), 15000)
-        );
-
-        const fetchPromise = invoke('workshop_fetch_bakkes_maps', {
-            page: workshopCatalogPage,
-            query: workshopCatalogQuery || null,
-        });
-
-        const data = await Promise.race([fetchPromise, timeoutPromise]);
-
-        const items = data.items || [];
-        workshopCatalogTotalPages = data.totalPages || 1;
-
-        if (pageInfo) pageInfo.textContent = `Page ${data.page || workshopCatalogPage} of ${workshopCatalogTotalPages}`;
-        if (prevBtn) prevBtn.disabled = (data.page || workshopCatalogPage) <= 1;
-        if (nextBtn) nextBtn.disabled = !data.hasNextPage;
-
-        if (items.length === 0) {
-            grid.innerHTML = `
-                <div style="grid-column: 1 / -1; text-align: center; padding: 48px 20px; color: var(--text-secondary);">
-                    <div style="font-size: 15px; font-weight: 700; color: #fff; margin-bottom: 6px;">No maps found</div>
-                    <div style="font-size: 12px;">Try searching for different keywords (e.g. "Rings", "Dribble", "Aerial")</div>
-                </div>
-            `;
-            return;
-        }
-
-        grid.innerHTML = '';
-        items.forEach(map => {
-            const card = document.createElement('div');
-            card.className = 'map-catalog-card';
-
-            const sizeMb = map.latestVersionFileSizeBytes ? (map.latestVersionFileSizeBytes / (1024 * 1024)).toFixed(1) + ' MB' : '';
-            const banner = map.bannerUrl || '';
-            if (banner) {
-                try {
-                    localStorage.setItem('vrl_map_thumb_' + map.name.toLowerCase().trim(), banner);
-                    if (map.id) localStorage.setItem('vrl_map_thumb_id_' + map.id, banner);
-                } catch {}
-            }
-            const author = (map.member && map.member.displayName) ? map.member.displayName : 'Community';
-            const desc = map.shortDescription || '';
-            const tags = (map.tags || []).slice(0, 3).map(t => `<span class="tracker-badge neutral" style="font-size:10px; padding:2px 8px;">${escHtml(t.shortName || t.key)}</span>`).join('');
-
-            card.innerHTML = `
-                <div class="map-catalog-thumb">
-                    <span class="map-catalog-thumb-placeholder">MAP</span>
-                    ${banner ? `<img src="${escHtml(banner)}" alt="${escHtml(map.name)}" onerror="this.style.opacity='0';">` : ''}
-                    ${sizeMb ? `<span class="map-catalog-size-badge">${sizeMb}</span>` : ''}
-                </div>
-                <div class="map-catalog-content">
-                    <div class="map-catalog-title" title="${escHtml(map.name)}">${escHtml(map.name)}</div>
-                    <div class="map-catalog-author">by ${escHtml(author)}</div>
-                    <div class="map-catalog-desc">${escHtml(desc || 'Rocket League custom workshop map.')}</div>
-                    <div class="map-catalog-tags">
-                        ${tags}
-                    </div>
-                    <button type="button" class="action-btn map-catalog-install-btn" data-id="${map.id}" data-name="${escHtml(map.name)}" style="margin-top:8px; width:100%; font-size:12px; padding:7px 0; font-weight:600;">Download & Install</button>
-                </div>
-            `;
-            grid.appendChild(card);
-        });
-
-        // Wire install buttons
-        grid.querySelectorAll('.map-catalog-install-btn').forEach(btn => {
-            btn.onclick = async (e) => {
-                e.preventDefault();
-                const mapId = btn.dataset.id;
-                const mapName = btn.dataset.name;
-                const mapItem = items.find(m => String(m.id) === String(mapId));
-                const banner = mapItem?.bannerUrl || '';
-                btn.disabled = true;
-                btn.textContent = 'Fetching version…';
-
-                const progressWrap = document.getElementById('workshop-url-progress');
-                const progressFill = document.getElementById('workshop-url-progress-fill');
-                const progressText = document.getElementById('workshop-url-progress-text');
-
-                if (progressWrap) {
-                    progressWrap.style.display = 'flex';
-                    if (progressFill) { progressFill.classList.add('indeterminate'); progressFill.style.width = '100%'; }
-                    if (progressText) progressText.textContent = `Resolving download for ${mapName}…`;
-                }
-
-                try {
-                    const versions = await invoke('workshop_fetch_bakkes_versions', {
-                        mapId: parseInt(mapId, 10),
-                    });
-
-                    let edgeUrl = null;
-                    if (Array.isArray(versions) && versions.length > 0) {
-                        edgeUrl = versions[0].edgeUrl || versions[0].url;
-                    } else if (versions && typeof versions === 'object') {
-                        edgeUrl = versions.edgeUrl || versions.url;
-                    }
-
-                    if (!edgeUrl) {
-                        throw new Error('No valid download files found for this map.');
-                    }
-
-                    btn.textContent = 'Downloading…';
-                    if (progressText) progressText.textContent = `Downloading ${mapName}…`;
-
-                    if (edgeUrl.toLowerCase().endsWith('.zip')) {
-                        const imported = await invoke('workshop_import_bakkes_zip', { zipUrl: edgeUrl });
-                        await invoke('workshop_install_custom_map', {
-                            sourcePath: imported.path,
-                            name: mapName,
-                        });
-                        if (banner) {
-                            try {
-                                localStorage.setItem('vrl_map_thumb_' + mapName.toLowerCase().trim(), banner);
-                                localStorage.setItem('vrl_map_thumb_path_' + imported.path, banner);
-                            } catch {}
-                            await invoke('workshop_set_map_thumbnail', { pathOrName: imported.path, thumbnailUrl: banner }).catch(() => {});
-                        }
-                    } else {
-                        await invoke('workshop_install_map_from_url', {
-                            url: edgeUrl,
-                            name: mapName,
-                        });
-                        if (banner) {
-                            try {
-                                localStorage.setItem('vrl_map_thumb_' + mapName.toLowerCase().trim(), banner);
-                            } catch {}
-                            await invoke('workshop_set_map_thumbnail', { pathOrName: mapName, thumbnailUrl: banner }).catch(() => {});
-                        }
-                    }
-
-                    showToast(`"${mapName}" installed! In Rocket League: select Underpass in Free Play or Exhibition to play.`, 'success');
-                    btn.textContent = 'Installed';
-                    btn.style.background = '#1b5e20';
-                    await refreshWorkshopInstalled();
-                } catch (err) {
-                    showToast(`Download failed: ${err.message || err}`, 'error');
-                    btn.disabled = false;
-                    btn.textContent = 'Download & Install';
-                } finally {
-                    if (progressWrap) {
-                        setTimeout(() => { progressWrap.style.display = 'none'; }, 2000);
-                    }
-                }
-            };
-        });
-
-    } catch (e) {
-        grid.innerHTML = `
-            <div style="grid-column: 1 / -1; text-align: center; padding: 48px 20px; color: var(--text-secondary);">
-                <div style="font-size: 14px; color: #ff5252; margin-bottom: 8px;">Failed to load BakkesPlugins map catalog</div>
-                <div style="font-size: 12px; margin-bottom: 12px;">${escHtml(e.message || e)}</div>
-                <button type="button" class="action-btn action-btn-secondary" id="workshop-catalog-retry-btn">Retry</button>
-            </div>
-        `;
-        document.getElementById('workshop-catalog-retry-btn')?.addEventListener('click', () => loadWorkshopCatalog(1, ''));
-    } finally {
-        isCatalogLoading = false;
-    }
-}
-
 async function initWorkshopTab() {
     if (!initWorkshopTab._wired) {
         initWorkshopTab._wired = true;
-
-        const searchInput = document.getElementById('workshop-catalog-search');
-        const searchBtn = document.getElementById('workshop-catalog-search-btn');
-        const prevBtn = document.getElementById('workshop-catalog-prev-btn');
-        const nextBtn = document.getElementById('workshop-catalog-next-btn');
-
-        if (searchBtn && searchInput) {
-            const doSearch = () => loadWorkshopCatalog(1, searchInput.value);
-            searchBtn.onclick = doSearch;
-            searchInput.onkeydown = (e) => { if (e.key === 'Enter') doSearch(); };
-        }
-
-        if (prevBtn) {
-            prevBtn.onclick = () => {
-                if (workshopCatalogPage > 1) {
-                    loadWorkshopCatalog(workshopCatalogPage - 1, workshopCatalogQuery);
-                }
-            };
-        }
-
-        if (nextBtn) {
-            nextBtn.onclick = () => {
-                if (workshopCatalogPage < workshopCatalogTotalPages) {
-                    loadWorkshopCatalog(workshopCatalogPage + 1, workshopCatalogQuery);
-                }
-            };
-        }
 
         const progressWrap = document.getElementById('workshop-url-progress');
         const progressFill = document.getElementById('workshop-url-progress-fill');
@@ -8837,24 +8625,30 @@ async function initWorkshopTab() {
             const picked = await open({
                 multiple: false,
                 directory: false,
-                title: 'Pick a map .upk file',
-                filters: [{ name: 'Unreal package', extensions: ['upk'] }],
+                title: 'Pick a map (.zip, .upk or .udk)',
+                filters: [{ name: 'Map', extensions: ['zip', 'upk', 'udk'] }],
             });
             if (!picked) return;
-            const name = await appDialog({
-                title: 'Name this map',
-                message: 'What should this map show as in VelocityRL?',
-                input: picked.split(/[\\/]/).pop().replace(/\.upk$/i, ''),
-                okLabel: 'Install',
-            });
-
-            if (name === null) return;
             try {
+                let sourcePath = picked;
+                let suggested = picked.split(/[\/]/).pop().replace(/\.(zip|upk|udk)$/i, '');
+                if (/\.zip$/i.test(picked)) {
+                    const imported = await invoke('workshop_import_local_zip', { path: picked });
+                    sourcePath = imported.path;
+                    suggested = imported.name || suggested;
+                }
+                const name = await appDialog({
+                    title: 'Name this map',
+                    message: 'What should this map show as in VelocityRL?',
+                    input: suggested,
+                    okLabel: 'Install',
+                });
+                if (name === null) { await refreshWorkshopLibrary(); return; }
                 const inst = await invoke('workshop_install_custom_map', {
-                    sourcePath: picked,
+                    sourcePath,
                     name: (name || '').trim() || null,
                 });
-                showToast(`"${inst.map_name}" loaded! Join Underpass in Rocket League (Free Play or Exhibition) to play.`, 'success');
+                showToast(`"${escHtml(inst.map_name)}" loaded! Join Underpass in Rocket League (Free Play or Exhibition) to play.`, 'success');
                 await refreshWorkshopInstalled();
                 await refreshWorkshopLibrary();
             } catch (e) {
@@ -8898,7 +8692,6 @@ async function initWorkshopTab() {
 
     if (!initWorkshopTab._loaded) {
         initWorkshopTab._loaded = true;
-        loadWorkshopCatalog(workshopCatalogPage, workshopCatalogQuery);
         await refreshWorkshopLibrary();
         await refreshWorkshopInstalled();
         await refreshWorkshopPresets();
@@ -8939,19 +8732,7 @@ function getMapThumbnailUrl(name, path, explicitThumb) {
 
 async function autoFetchMissingThumbnail(mapName) {
     if (!mapName) return null;
-    const clean = mapName.toLowerCase().trim();
-    if (localStorage.getItem('vrl_map_thumb_' + clean)) return localStorage.getItem('vrl_map_thumb_' + clean);
-    try {
-        const firstWord = mapName.replace(/[^a-zA-Z0-9 ]/g, ' ').trim().split(' ')[0];
-        const res = await invoke('workshop_fetch_bakkes_maps', { page: 1, query: firstWord });
-        const items = res?.items || [];
-        const match = items.find(m => m.name.toLowerCase().includes(clean) || clean.includes(m.name.toLowerCase()) || m.name.toLowerCase().startsWith(clean.slice(0, 8)));
-        if (match && match.bannerUrl) {
-            localStorage.setItem('vrl_map_thumb_' + clean, match.bannerUrl);
-            return match.bannerUrl;
-        }
-    } catch {}
-    return null;
+    return localStorage.getItem('vrl_map_thumb_' + mapName.toLowerCase().trim());
 }
 
 async function refreshWorkshopLibrary() {
@@ -9262,77 +9043,6 @@ async function refreshWorkshopInstalled() {
     }
 }
 
-async function searchWorkshopMaps() {
-    const input = document.getElementById('workshop-search-input');
-    const results = document.getElementById('workshop-results');
-    if (!input || !results) return;
-    const q = input.value.trim();
-    results.innerHTML = '<p class="field-hint">Searching…</p>';
-    try {
-        const maps = await invoke('workshop_search_maps', { query: q });
-        results.innerHTML = '';
-        if (!maps.length) {
-            results.innerHTML = '<p class="field-hint">No maps found.</p>';
-            return;
-        }
-        const grid = document.createElement('div');
-        grid.style.cssText = 'display:grid;grid-template-columns:repeat(3, minmax(0, 1fr));gap:10px;';
-        for (const m of maps) {
-            const card = document.createElement('div');
-            card.style.cssText = 'border:1px solid var(--border);border-radius:10px;overflow:hidden;display:flex;flex-direction:column;background:rgba(255,255,255,0.02);';
-            if (m.preview_url) {
-                const img = document.createElement('img');
-                img.src = m.preview_url;
-                img.alt = m.name;
-                img.loading = 'lazy';
-                img.style.cssText = 'width:100%;aspect-ratio:16/9;object-fit:cover;display:block;background:#1a1a1a;';
-                img.onerror = () => img.remove();
-                card.appendChild(img);
-            }
-            const body = document.createElement('div');
-            body.style.cssText = 'padding:8px 10px 10px;display:flex;flex-direction:column;gap:2px;flex:1;min-width:0;';
-            const nm = document.createElement('div');
-            nm.style.cssText = 'font-weight:600;font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;';
-            nm.textContent = m.name;
-            nm.title = m.name;
-            const sub = document.createElement('div');
-            sub.className = 'field-hint';
-            sub.style.cssText = 'margin:0;font-size:11px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;';
-            const sizeTxt = m.size_bytes ? ` — ${(m.size_bytes / (1024 * 1024)).toFixed(1)} MB` : '';
-            sub.textContent = [m.author, m.id + sizeTxt].filter(Boolean).join(' — ');
-            sub.title = sub.textContent;
-            const btn = document.createElement('button');
-            btn.className = 'action-btn';
-            btn.type = 'button';
-            btn.style.cssText = 'margin-top:8px;width:100%;';
-            btn.textContent = 'Install';
-            btn.addEventListener('click', async () => {
-                btn.disabled = true;
-                btn.textContent = 'Installing…';
-                try {
-                    await invoke('workshop_install_map', { mapId: m.id, mapName: m.name });
-                    showToast(`"${m.name}" loaded. Start an Underpass match in-game.`, 'success');
-                    await refreshWorkshopInstalled();
-                } catch (e) {
-                    showToast(String(e), 'error');
-                } finally {
-                    btn.disabled = false;
-                    btn.textContent = 'Install';
-                }
-            });
-            body.appendChild(nm);
-            body.appendChild(sub);
-            body.appendChild(btn);
-            card.appendChild(body);
-            grid.appendChild(card);
-        }
-        results.appendChild(grid);
-    } catch (e) {
-        results.innerHTML = '';
-        const msg = String(e);
-        results.innerHTML = `<p class="field-hint">${escHtml(msg)}</p>`;
-    }
-}
 
 document.addEventListener('contextmenu', (e) => e.preventDefault());
 
