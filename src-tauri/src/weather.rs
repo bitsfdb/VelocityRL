@@ -257,6 +257,14 @@ pub fn follow(active: bool) {
     }
 }
 
+/// Is this arena file part of a saved weather override?
+pub fn overrides_arena(stem: &str) -> bool {
+    let settings: Settings = read_json(&settings_path());
+    ARENAS.iter().any(|a| {
+        settings.overrides.contains_key(a.id) && a.variants.iter().any(|(s, _)| s.eq_ignore_ascii_case(stem))
+    })
+}
+
 #[derive(Serialize)]
 pub struct WeatherArena {
     id: String,

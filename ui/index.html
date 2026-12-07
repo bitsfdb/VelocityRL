@@ -1270,6 +1270,7 @@
                     <button type="button" class="subtab-btn active" data-subtab="maplib-pane" data-i18n="maps.subtab_library">Library</button>
                     <button type="button" class="subtab-btn" data-subtab="mappresets-pane" data-i18n="maps.subtab_presets">Presets</button>
                     <button type="button" class="subtab-btn" data-subtab="weather-pane">Weather</button>
+                    <button type="button" class="subtab-btn" data-subtab="merge-pane">Merge</button>
                 </div>
 
                 <div id="workshop-url-progress" style="display:none;flex-direction:column;gap:4px;background:rgba(255,255,255,0.03);padding:10px;border-radius:8px;border:1px solid var(--border);margin-bottom:8px;">
@@ -1299,6 +1300,36 @@
                             <p class="switch-title" style="font-weight:600;font-size:13px;flex:1;margin:0;" data-i18n="maps.your_maps">Your custom maps</p>
                         </div>
                         <div id="workshop-library-list" class="backup-list" style="margin-top:6px;"></div>
+                    </div>
+                </div>
+
+                <div id="merge-pane" class="subtab-pane">
+                    <h2 class="section-title">Map merge</h2>
+                    <p class="section-desc">One arena's scenery around another arena's field. You play in the field arena with all its goals, walls and game objects; everything around it comes from the scenery arena. Only you see it. On while VelocityRL runs; the original arenas come back when it closes.</p>
+                    <div class="card spoof-card rlim-cfg-card">
+                        <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;">
+                            <button type="button" class="merge-slot" data-merge-slot="core" style="flex:1;min-width:220px;display:flex;align-items:center;gap:12px;padding:10px;border-radius:12px;border:2px solid var(--border);background:rgba(255,255,255,0.02);text-align:left;cursor:pointer;">
+                                <span style="width:22px;height:22px;border-radius:50%;background:var(--accent-blue,#4f8cff);color:#fff;font-size:12px;font-weight:700;display:flex;align-items:center;justify-content:center;flex-shrink:0;">1</span>
+                                <span class="merge-slot-thumb" style="width:96px;height:54px;border-radius:8px;background:#15171c center/cover no-repeat;flex-shrink:0;"></span>
+                                <span style="min-width:0;"><span class="rlim-cfg-label">FIELD · where you play</span><br><span class="merge-slot-name switch-title">—</span></span>
+                            </button>
+                            <span style="font-size:20px;color:var(--muted);">+</span>
+                            <button type="button" class="merge-slot" data-merge-slot="scenery" style="flex:1;min-width:220px;display:flex;align-items:center;gap:12px;padding:10px;border-radius:12px;border:2px solid var(--border);background:rgba(255,255,255,0.02);text-align:left;cursor:pointer;">
+                                <span style="width:22px;height:22px;border-radius:50%;background:var(--accent-blue,#4f8cff);color:#fff;font-size:12px;font-weight:700;display:flex;align-items:center;justify-content:center;flex-shrink:0;">2</span>
+                                <span class="merge-slot-thumb" style="width:96px;height:54px;border-radius:8px;background:#15171c center/cover no-repeat;flex-shrink:0;"></span>
+                                <span style="min-width:0;"><span class="rlim-cfg-label">SCENERY · what you see around</span><br><span class="merge-slot-name switch-title">—</span></span>
+                            </button>
+                            <button type="button" class="action-btn" id="merge-add" disabled>Add merge</button>
+                        </div>
+                        <p class="field-hint" id="merge-hint" style="margin:8px 0 0;">Pick a field and a scenery.</p>
+                        <div id="merge-list" style="display:flex;flex-direction:column;gap:8px;margin-top:12px;"></div>
+                    </div>
+                    <div class="card spoof-card rlim-cfg-card">
+                        <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:10px;">
+                            <span class="switch-title" id="merge-grid-title" style="flex:1;">1 · Field</span>
+                            <input type="text" id="merge-search" placeholder="Search arena" autocomplete="off" spellcheck="false" style="min-width:220px;background:var(--input-bg);color:var(--text);border:1px solid var(--border);border-radius:8px;padding:8px 12px;font-size:12px;">
+                        </div>
+                        <div id="merge-grid" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:10px;"></div>
                     </div>
                 </div>
 

@@ -45,6 +45,7 @@ pub fn set_game_dir(game_dir: &Path) {
     }
     crate::weather::set_game_dir(game_dir);
     crate::boost_file::set_game_dir(game_dir);
+    crate::merge::set_game_dir(game_dir);
 }
 
 /// Read the game folder from the app's saved config (config.json).
@@ -63,6 +64,7 @@ pub fn init_from_config(app: &tauri::AppHandle) {
 pub fn write(enabled: bool) {
     crate::weather::follow(enabled);
     crate::boost_file::follow(enabled);
+    crate::merge::follow(enabled);
     let Some(path) = FLAG_PATH.lock().ok().and_then(|p| p.clone()) else { return };
     let Some(dir) = path.parent() else { return };
     if !dir.is_dir() {

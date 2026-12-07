@@ -31,6 +31,7 @@ mod rlim_cfg;
 mod presence;
 mod weather;
 pub mod boost_file;
+mod merge;
 mod custom_images;
 mod vanilla;
 mod ads;
@@ -4344,6 +4345,8 @@ pub fn run() {
             presence::get_presence_config,
             presence::set_presence_config,
             weather::weather_list,
+            merge::merge_list,
+            merge::merge_set,
             ads::ads_get,
             boost_file::boost_preview,
             boost_file::boost_apply_style,
