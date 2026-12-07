@@ -9081,9 +9081,11 @@ async function hudSkinRefresh() {
             <div class="rlim-lib-card${p.active ? ' active' : ''}" data-id="${escHtml(p.id)}">
                 <div class="rlim-lib-thumb">${p.thumb ? `<img src="${p.thumb}" alt="">` : ''}</div>
                 <div class="rlim-lib-name" title="${escHtml(p.name)}">${escHtml(p.name)}</div>
-                <div class="rlim-lib-meta">${rlimPackLine(p)}</div>
+                <div class="rlim-lib-meta">${rlimPackLine(p)}${p.team ? ` &middot; <b>${{ both: 'Both teams', blue: 'Blue team', orange: 'Orange team' }[p.team]}</b>` : ''}</div>
                 <div class="rlim-lib-actions">
-                    <button type="button" class="action-btn" data-pack-act="apply" ${p.active ? 'disabled' : ''}>${p.active ? 'Active' : 'Apply'}</button>
+                    ${p.kind === 'boost'
+                        ? ['both', 'blue', 'orange'].map(t => `<button type="button" class="action-btn ${p.team === t ? '' : 'action-btn-secondary'}" data-pack-act="team" data-team="${t}">${{ both: 'Both teams', blue: 'Blue', orange: 'Orange' }[t]}</button>`).join('')
+                        : `<button type="button" class="action-btn" data-pack-act="apply" ${p.active ? 'disabled' : ''}>${p.active ? 'Active' : 'Apply'}</button>`}
                     <button type="button" class="action-btn action-btn-secondary" data-pack-act="delete">Delete</button>
                 </div>
             </div>`).join('') : '<p class="rlim-cfg-note">No packs yet. Import a .zip, or pick single images below.</p>';
@@ -9117,9 +9119,12 @@ function initHudSkins() {
         if (packBtn) {
             const id = packBtn.closest('[data-id]').dataset.id;
             try {
-                rlimCfg = packBtn.dataset.packAct === 'apply'
-                    ? await invoke('apply_custom_pack', { id })
-                    : await invoke('delete_custom_pack', { id });
+                const act = packBtn.dataset.packAct;
+                rlimCfg = act === 'team'
+                    ? await invoke('apply_boost_team', { id, team: packBtn.dataset.team })
+                    : act === 'apply'
+                        ? await invoke('apply_custom_pack', { id })
+                        : await invoke('delete_custom_pack', { id });
                 await hudSkinRefresh();
             } catch (err) {
                 showToast(String(err), 'error');

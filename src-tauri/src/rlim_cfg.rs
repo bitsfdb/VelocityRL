@@ -106,9 +106,11 @@ fn valid_value(key: &str, value: &str) -> bool {
             value.len() <= 16 && value.bytes().all(|b| b.is_ascii_hexdigit())
         }
         // Slot codes present in a pack, e.g. "BD,BS" or "D,N".
-        "RLIM.BallSlots.v1" | "RLIM.DecalSlots.v1" | "RLIM.BoostSlots.v1" | "RLIM.ScoreSlots.v1" => {
+        "RLIM.BallSlots.v1" | "RLIM.DecalSlots.v1" | "RLIM.ScoreSlots.v1" => {
             value.len() <= 20 && value.bytes().all(|b| b.is_ascii_uppercase() || b == b',')
         }
+        // Blue (or both teams) and orange-only ("O" prefix) slots, comma-wrapped.
+        "RLIM.BoostSlots.v1" => value.len() <= 40 && value.bytes().all(|b| b.is_ascii_uppercase() || b == b','),
         // Car body product ID the decal is for, or empty for any.
         "RLIM.DecalBody.v1" => value.len() <= 7 && value.bytes().all(|b| b.is_ascii_digit()),
         k if k.starts_with("RLIM.AnonLook.v1.") => {

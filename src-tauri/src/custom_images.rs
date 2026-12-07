@@ -330,14 +330,17 @@ pub struct LibraryItem {
     entry: LibraryEntry,
     thumb: Option<String>,
     active: bool,
+    /// Boost packs: "both", "blue" or "orange" while active.
+    team: Option<&'static str>,
 }
 
 #[tauri::command]
 pub fn list_custom_library() -> Vec<LibraryItem> {
-    let active: Vec<String> = [Kind::Ball, Kind::Decal]
+    let active: Vec<String> = [Kind::Ball, Kind::Decal, Kind::Score]
         .iter()
         .filter_map(|k| std::fs::read_to_string(active_dir(*k).join("id.txt")).ok())
         .collect();
+    let (blue, orange) = boost_teams();
     let mut out: Vec<LibraryItem> = std::fs::read_dir(library_dir())
         .into_iter()
         .flatten()
@@ -345,8 +348,17 @@ pub fn list_custom_library() -> Vec<LibraryItem> {
         .filter_map(|d| read_entry(&d.file_name().to_string_lossy()))
         .map(|entry| {
             let thumb = std::fs::read(library_dir().join(&entry.id).join("thumb.png")).ok().map(|p| data_url(&p));
-            let is_active = active.contains(&entry.id);
-            LibraryItem { entry, thumb, active: is_active }
+            let team = if entry.kind != Kind::Boost {
+                None
+            } else if blue.as_deref() == Some(entry.id.as_str()) {
+                Some(if orange.is_some() { "blue" } else { "both" })
+            } else if orange.as_deref() == Some(entry.id.as_str()) {
+                Some("orange")
+            } else {
+                None
+            };
+            let is_active = active.contains(&entry.id) || team.is_some();
+            LibraryItem { entry, thumb, active: is_active, team }
         })
         .collect();
     out.sort_by(|a, b| b.entry.imported_at.cmp(&a.entry.imported_at));
@@ -387,10 +399,76 @@ pub fn import_hud_images(kind: String, name: String, files: BTreeMap<String, Str
     apply_custom_pack(entry.id)
 }
 
+/// Boost pack ids in use: (blue or both teams, orange only).
+fn boost_teams() -> (Option<String>, Option<String>) {
+    let read = |f: &str| std::fs::read_to_string(active_dir(Kind::Boost).join(f)).ok().filter(|s| !s.is_empty());
+    (read("id.txt"), read("orange.txt"))
+}
+
+/// Rebuild the active boost meter from a blue (or both teams) pack and an
+/// optional orange pack, whose images are served with an "O" prefix.
+fn set_boost_teams(blue: Option<String>, orange: Option<String>) -> Result<BTreeMap<String, String>, String> {
+    let (blue, orange) = match (blue, orange) {
+        (None, Some(o)) => (Some(o), None),
+        (b, o) if b == o => (b, None),
+        other => other,
+    };
+    let dst = active_dir(Kind::Boost);
+    let _ = std::fs::remove_dir_all(&dst);
+    let mut changes = BTreeMap::new();
+    let Some(blue) = blue else {
+        changes.insert(Kind::Boost.hash_key().to_string(), String::new());
+        changes.insert(Kind::Boost.slots_key().to_string(), String::new());
+        return crate::rlim_cfg::save(&changes);
+    };
+    std::fs::create_dir_all(&dst).map_err(|e| format!("Could not create {}: {e}", dst.display()))?;
+    let mut slots = Vec::new();
+    for (id, prefix) in [(Some(blue.as_str()), ""), (orange.as_deref(), "O")] {
+        let Some(id) = id else { continue };
+        let entry = read_entry(id).ok_or("That pack is no longer in the library")?;
+        if entry.kind != Kind::Boost {
+            return Err("That is not a boost meter pack".into());
+        }
+        for code in &entry.slots {
+            std::fs::copy(library_dir().join(id).join(format!("{code}.png")), dst.join(format!("{prefix}{code}.png")))
+                .map_err(|e| format!("Could not copy an image: {e}"))?;
+            slots.push(format!("{prefix}{code}"));
+        }
+    }
+    std::fs::write(dst.join("id.txt"), &blue).ok();
+    if let Some(o) = &orange {
+        std::fs::write(dst.join("orange.txt"), o).ok();
+    }
+    let hash: String = Sha256::digest(format!("{blue}/{}", orange.clone().unwrap_or_default()).as_bytes())
+        .iter()
+        .take(6)
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    changes.insert(Kind::Boost.hash_key().to_string(), hash);
+    changes.insert(Kind::Boost.slots_key().to_string(), format!(",{},", slots.join(",")));
+    crate::applog::event(&format!("custom_images: boost meter blue={blue} orange={}", orange.as_deref().unwrap_or("-")));
+    crate::rlim_cfg::save(&changes)
+}
+
+/// Use a boost pack for "both" teams, or only for "blue" or "orange".
+#[tauri::command]
+pub fn apply_boost_team(id: String, team: String) -> Result<BTreeMap<String, String>, String> {
+    let (blue, orange) = boost_teams();
+    match team.as_str() {
+        "both" => set_boost_teams(Some(id), None),
+        "blue" => set_boost_teams(Some(id), orange),
+        "orange" => set_boost_teams(blue, Some(id)),
+        _ => Err("Unknown team".into()),
+    }
+}
+
 /// Make a library pack the active decal or ball.
 #[tauri::command]
 pub fn apply_custom_pack(id: String) -> Result<BTreeMap<String, String>, String> {
     let entry = read_entry(&id).ok_or("That pack is no longer in the library")?;
+    if entry.kind == Kind::Boost {
+        return set_boost_teams(Some(id), None);
+    }
     let src = library_dir().join(&id);
     let dst = active_dir(entry.kind);
     let _ = std::fs::remove_dir_all(&dst);
@@ -428,6 +506,14 @@ pub fn clear_custom_image(kind: String) -> Result<BTreeMap<String, String>, Stri
 #[tauri::command]
 pub fn delete_custom_pack(id: String) -> Result<BTreeMap<String, String>, String> {
     let entry = read_entry(&id).ok_or("That pack is no longer in the library")?;
+    if entry.kind == Kind::Boost {
+        let (blue, orange) = boost_teams();
+        let keep = |t: Option<String>| t.filter(|t| *t != id);
+        let in_use = blue.as_deref() == Some(id.as_str()) || orange.as_deref() == Some(id.as_str());
+        let result = if in_use { set_boost_teams(keep(blue), keep(orange)) } else { Ok(crate::rlim_cfg::load()) };
+        let _ = std::fs::remove_dir_all(library_dir().join(&id));
+        return result;
+    }
     let active = std::fs::read_to_string(active_dir(entry.kind).join("id.txt")).ok();
     let _ = std::fs::remove_dir_all(library_dir().join(&id));
     if active.as_deref() == Some(id.as_str()) {
@@ -448,7 +534,7 @@ pub fn served_png(path: &str) -> Option<Vec<u8>> {
     let known = match kind {
         Kind::Decal => DECAL_SLOTS.iter().any(|(c, _, _)| *c == slot),
         Kind::Ball => BALL_SLOTS.iter().any(|(c, _)| *c == slot),
-        Kind::Boost => BOOST_SLOTS.iter().any(|(c, _)| *c == slot),
+        Kind::Boost => BOOST_SLOTS.iter().any(|(c, _)| *c == slot.strip_prefix('O').filter(|s| s.len() == 2).unwrap_or(slot)),
         Kind::Score => SCORE_SLOTS.iter().any(|(c, _)| *c == slot),
     };
     if !known {
