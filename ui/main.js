@@ -9503,8 +9503,13 @@ async function initMerge() {
                     const add = { core: mergeState.pick.core, scenery: mergeState.pick.scenery };
                     const hint = document.getElementById('merge-hint');
                     if (hint) hint.textContent = `Merging ${arenaLabel(add.scenery)} scenery around ${arenaLabel(add.core)}… this takes a few seconds.`;
-                    await withBusy(addBtn, 'Merging…', card, () => saveMerges([...mergeState.merges.filter(m => m.core !== add.core), add]));
-                    if (hint) hint.textContent = 'Merged. Load the field arena in game to see it.';
+                    try {
+                        await withBusy(addBtn, 'Merging…', card, () => saveMerges([...mergeState.merges.filter(m => m.core !== add.core), add]));
+                        if (hint) hint.textContent = 'Merged. Load the field arena in game to see it.';
+                    } catch (err) {
+                        if (hint) hint.textContent = String(err);
+                        throw err;
+                    }
                     mergeState.pick = { core: null, scenery: null };
                     mergeState.slot = 'core';
                     renderMerge();

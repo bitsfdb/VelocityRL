@@ -237,6 +237,9 @@ pub fn merge_list() -> Result<MergeState, String> {
 #[tauri::command]
 pub async fn merge_set(merges: Vec<Merge>) -> Result<Vec<String>, String> {
     let cooked = cooked()?;
+    if tauri::async_runtime::spawn_blocking(crate::psynet::rocket_league_running).await.unwrap_or(true) {
+        return Err("Close Rocket League first: arenas can only be merged or restored while the game is closed.".into());
+    }
     let known = arenas(&cooked);
     let mut seen = std::collections::HashSet::new();
     for m in &merges {
