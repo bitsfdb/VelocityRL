@@ -82,6 +82,16 @@ fn replace_status(value: &mut serde_json::Value, text: &str) -> usize {
             changed += 1;
         } else if key.eq_ignore_ascii_case("props") {
             changed += replace_props(v, text);
+        } else if key == "own" || key == "perNs" {
+            // Epic's stored form: {"own":{"perNs":[{"activity":{...},"props":{...}}]}}
+            match v {
+                serde_json::Value::Array(items) => {
+                    for item in items.iter_mut() {
+                        changed += replace_status(item, text);
+                    }
+                }
+                other => changed += replace_status(other, text),
+            }
         }
     }
     changed
@@ -189,6 +199,17 @@ mod tests {
         assert_eq!(v["props"]["EOS_RichText"], "AFK");
         assert_eq!(v["props"]["Other"], "x");
         assert_eq!(v["status"], "online");
+    }
+
+    #[test]
+    fn replaces_nested_per_namespace_status() {
+        let mut v = json!({"own": {"status": "online", "perNs": [
+            {"status": "online", "ns": "_"},
+            {"status": "online", "activity": {"value": "Main Menu"}, "props": {"EOS_ProductName": "Rocket League"}}
+        ]}});
+        assert_eq!(replace_status(&mut v, "AFK"), 1);
+        assert_eq!(v["own"]["perNs"][1]["activity"]["value"], "AFK");
+        assert_eq!(v["own"]["status"], "online");
     }
 
     #[test]

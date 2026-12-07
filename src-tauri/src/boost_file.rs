@@ -134,7 +134,15 @@ pub fn sync(active: bool) -> Result<(), String> {
     let Some(cooked) = COOKED.lock().ok().and_then(|d| d.clone()) else { return Ok(()) };
     let _guard = LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let images = crate::custom_images::active_boost_images();
-    let result = if active && !images.is_empty() { install(&cooked, &images) } else { remove(&cooked) };
+    let result = if active && !images.is_empty() {
+        // A failed rebuild (e.g. the game updated its HUD) must not leave an
+        // override from an older game version behind.
+        install(&cooked, &images).inspect_err(|_| {
+            let _ = remove(&cooked);
+        })
+    } else {
+        remove(&cooked)
+    };
     if let Err(e) = &result {
         crate::applog::event(&format!("boost meter: {e}"));
     }
