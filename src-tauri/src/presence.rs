@@ -20,6 +20,8 @@ pub struct PresenceConfig {
     pub enabled: bool,
     #[serde(default)]
     pub text: String,
+    #[serde(default)]
+    pub appear_offline: bool,
 }
 
 fn path() -> PathBuf {
@@ -43,7 +45,7 @@ fn clean_text(text: &str) -> String {
 }
 
 pub fn save(cfg: PresenceConfig) -> Result<PresenceConfig, String> {
-    let cfg = PresenceConfig { enabled: cfg.enabled, text: clean_text(&cfg.text) };
+    let cfg = PresenceConfig { enabled: cfg.enabled, text: clean_text(&cfg.text), appear_offline: cfg.appear_offline };
     let json = serde_json::to_string_pretty(&cfg).map_err(|e| e.to_string())?;
     std::fs::write(path(), json).map_err(|e| format!("Could not save status: {e}"))?;
     Ok(cfg)
@@ -112,6 +114,17 @@ fn replace_props(props: &mut serde_json::Value, text: &str) -> usize {
     changed
 }
 
+/// Presence state the game reports ("online", "away", ...) set to "offline".
+fn set_offline(value: &mut serde_json::Value) -> usize {
+    match value.as_object_mut().and_then(|o| o.get_mut("status")) {
+        Some(v) if v.is_string() => {
+            *v = serde_json::Value::String("offline".into());
+            1
+        }
+        _ => 0,
+    }
+}
+
 fn describe_shape(value: &serde_json::Value) -> String {
     match value {
         serde_json::Value::Object(map) => {
@@ -137,11 +150,15 @@ fn describe_shape(value: &serde_json::Value) -> String {
 pub fn rewrite_body(body: &[u8]) -> Option<Vec<u8>> {
     static SHAPE_LOGGED: AtomicBool = AtomicBool::new(false);
     let cfg = load();
-    if !cfg.enabled || cfg.text.is_empty() {
+    let custom_text = cfg.enabled && !cfg.text.is_empty();
+    if !custom_text && !cfg.appear_offline {
         return None;
     }
     let mut value: serde_json::Value = serde_json::from_slice(body).ok()?;
-    let changed = replace_status(&mut value, &cfg.text);
+    let mut changed = if custom_text { replace_status(&mut value, &cfg.text) } else { 0 };
+    if cfg.appear_offline {
+        changed += set_offline(&mut value);
+    }
     if !SHAPE_LOGGED.swap(true, Ordering::Relaxed) {
         crate::applog::event(&format!(
             "presence: update fields {} -> replaced {changed}",
@@ -189,6 +206,14 @@ mod tests {
         assert_eq!(replace_status(&mut v, "Hi"), 1);
         assert_eq!(v["props"][0]["value"], "Hi");
         assert_eq!(v["props"][1]["value"], "DFH");
+    }
+
+    #[test]
+    fn appear_offline_sets_status() {
+        let mut v = json!({"status": "online", "activity": {"value": "In Menus"}});
+        assert_eq!(set_offline(&mut v), 1);
+        assert_eq!(v["status"], "offline");
+        assert_eq!(v["activity"]["value"], "In Menus");
     }
 
     #[test]

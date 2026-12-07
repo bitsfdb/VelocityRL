@@ -9214,13 +9214,15 @@ async function initPresence() {
     const on = document.getElementById('presence-enabled');
     const text = document.getElementById('presence-text');
     const btn = document.getElementById('presence-save-btn');
+    const offline = document.getElementById('presence-offline');
     if (!on || !text || !btn) return;
     const cfg = await invoke('get_presence_config');
     on.checked = !!cfg?.enabled;
+    if (offline) offline.checked = !!cfg?.appear_offline;
     text.value = cfg?.text || '';
     const save = async (announce) => {
         try {
-            const saved = await invoke('set_presence_config', { config: { enabled: on.checked, text: text.value } });
+            const saved = await invoke('set_presence_config', { config: { enabled: on.checked, text: text.value, appear_offline: !!offline?.checked } });
             text.value = saved.text;
             if (announce) flashButtonLabel(btn, saved.enabled && saved.text ? 'Saved' : 'Saved (off)');
         } catch (err) {
@@ -9228,6 +9230,7 @@ async function initPresence() {
         }
     };
     on.addEventListener('change', () => save(true));
+    offline?.addEventListener('change', () => save(true));
     btn.addEventListener('click', () => save(true));
     text.addEventListener('keydown', (e) => { if (e.key === 'Enter') save(true); });
 }
