@@ -9990,6 +9990,7 @@ function rlimSyncControls() {
 const RLIM_SLOT_NAMES = {
     BD: 'Body colors', BS: 'Body mask', CD: 'Chassis colors', CM: 'Chassis mask',
     D: 'Colors', N: 'Bump', M: 'Mask',
+    BG: 'Background', FL: 'Fill', TP: 'Team-tinted fill', GL: 'Glow',
 };
 
 // The car's name for a body product ID, or '' when it isn't in the item list.
@@ -10001,14 +10002,15 @@ function rlimCarName(bodyId) {
 
 function rlimPackLine(p) {
     const car = p.kind === 'decal' ? rlimCarName(p.body) : '';
-    const parts = [p.kind === 'decal' ? (car ? `Decal for ${escHtml(car)}` : 'Decal') : 'Ball'];
+    const label = { ball: 'Ball', boost: 'Boost meter' }[p.kind] || 'Decal';
+    const parts = [p.kind === 'decal' ? (car ? `Decal for ${escHtml(car)}` : 'Decal') : label];
     parts.push(p.slots.map(c => RLIM_SLOT_NAMES[c] || c).join(', '));
     return parts.join(' &middot; ');
 }
 
 async function rlimRefreshImages() {
     const lib = await invoke('list_custom_library').catch(() => []);
-    for (const kind of ['decal', 'ball']) {
+    for (const kind of ['decal', 'ball', 'boost']) {
         const cur = lib.find(p => p.kind === kind && p.active);
         const box = document.getElementById(`rlim-${kind}-preview`);
         if (box) box.innerHTML = cur?.thumb ? `<img src="${cur.thumb}" alt="">` : '<span>None</span>';
@@ -10047,7 +10049,7 @@ function rlimWireImagePickers() {
             showToast(`Could not import that: ${e}`, 'error');
         }
     });
-    for (const kind of ['decal', 'ball']) {
+    for (const kind of ['decal', 'ball', 'boost']) {
         document.getElementById(`rlim-${kind}-clear`)?.addEventListener('click', async () => {
             try {
                 rlimCfg = await invoke('clear_custom_image', { kind });

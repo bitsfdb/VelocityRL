@@ -11,12 +11,14 @@
 //!   car decal: { "<name>": { "BodyID": 4284, "Body": { "Diffuse": "a.png", "Skin": "b.png" },
 //!                             "Chassis": { "Diffuse": "", "Masks": "" } } }
 //!   ball:      { "<name>": { "Params": { "Diffuse": "ball.png", "Normal": "bump.png" } } }
+//!   boost:     { "<name>": { "Boost": { "Background": "bg.png", "Fill": "fill.png",
+//!                             "Tint": "tint.png", "Glow": "glow.png" } } }
 //! Importing checks the format and copies valid packs into the library
 //! (`custom_images/library/<id>/`). Applying a pack copies its images to the
 //! active slot (`custom_images/<kind>/`), which the local proxy serves to the
 //! game hooks (`/rlim/<kind>/<hash>/<slot>.png`). Settings sent to the game:
-//!   RLIM.DecalImg.v1 / RLIM.BallImg.v1      hash of the active pack (empty = off)
-//!   RLIM.DecalSlots.v1 / RLIM.BallSlots.v1  slots present, e.g. "BD,BS" / "D,N"
+//!   RLIM.DecalImg.v1 / RLIM.BallImg.v1 / RLIM.BoostImg.v1      hash of the active pack (empty = off)
+//!   RLIM.DecalSlots.v1 / RLIM.BallSlots.v1 / RLIM.BoostSlots.v1  slots present, e.g. "BD,BS" / "D,N" / "BG,FL"
 //!   RLIM.DecalBody.v1                       body product ID the decal is for
 
 use serde::{Deserialize, Serialize};
@@ -36,6 +38,7 @@ const MAX_FILE_BYTES: u64 = 64 * 1024 * 1024;
 pub enum Kind {
     Ball,
     Decal,
+    Boost,
 }
 
 impl Kind {
@@ -43,6 +46,7 @@ impl Kind {
         match kind {
             "ball" => Ok(Kind::Ball),
             "decal" => Ok(Kind::Decal),
+            "boost" => Ok(Kind::Boost),
             other => Err(format!("Unknown kind {other:?}")),
         }
     }
@@ -50,24 +54,28 @@ impl Kind {
         match self {
             Kind::Ball => "ball",
             Kind::Decal => "decal",
+            Kind::Boost => "boost",
         }
     }
     fn hash_key(self) -> &'static str {
         match self {
             Kind::Ball => "RLIM.BallImg.v1",
             Kind::Decal => "RLIM.DecalImg.v1",
+            Kind::Boost => "RLIM.BoostImg.v1",
         }
     }
     fn slots_key(self) -> &'static str {
         match self {
             Kind::Ball => "RLIM.BallSlots.v1",
             Kind::Decal => "RLIM.DecalSlots.v1",
+            Kind::Boost => "RLIM.BoostSlots.v1",
         }
     }
     fn main_slot(self) -> &'static str {
         match self {
             Kind::Ball => "D",
             Kind::Decal => "BD",
+            Kind::Boost => "BG",
         }
     }
 }
@@ -80,6 +88,8 @@ const DECAL_SLOTS: [(&str, &str, &str); 4] = [
     ("CM", "Chassis", "Masks"),
 ];
 const BALL_SLOTS: [(&str, &str); 3] = [("D", "Diffuse"), ("N", "Normal"), ("M", "Masks")];
+/// Slot code -> pack key; each replaces one of the boost meter's HUD textures.
+const BOOST_SLOTS: [(&str, &str); 4] = [("BG", "Background"), ("FL", "Fill"), ("TP", "Tint"), ("GL", "Glow")];
 
 fn root() -> PathBuf {
     crate::psynet::config_dir().join("custom_images")
@@ -117,6 +127,12 @@ fn parse_pack_json(text: &str) -> Result<Vec<PackDef>, String> {
                 .filter_map(|(code, section, param)| get(section, param).map(|f| (code.to_string(), f)))
                 .collect::<Vec<_>>();
             (Kind::Decal, files)
+        } else if entry.get("Boost").is_some() {
+            let files = BOOST_SLOTS
+                .iter()
+                .filter_map(|(code, param)| get("Boost", param).map(|f| (code.to_string(), f)))
+                .collect::<Vec<_>>();
+            (Kind::Boost, files)
         } else if entry.get("Params").is_some() {
             let files = BALL_SLOTS
                 .iter()
@@ -133,7 +149,7 @@ fn parse_pack_json(text: &str) -> Result<Vec<PackDef>, String> {
         out.push(PackDef { name: name.clone(), kind, body, files });
     }
     if out.is_empty() {
-        return Err("no decal or ball packs in it (not an AlphaConsole-style pack)".into());
+        return Err("no decal, ball or boost meter packs in it".into());
     }
     Ok(out)
 }
@@ -379,6 +395,7 @@ pub fn served_png(path: &str) -> Option<Vec<u8>> {
     let known = match kind {
         Kind::Decal => DECAL_SLOTS.iter().any(|(c, _, _)| *c == slot),
         Kind::Ball => BALL_SLOTS.iter().any(|(c, _)| *c == slot),
+        Kind::Boost => BOOST_SLOTS.iter().any(|(c, _)| *c == slot),
     };
     if !known {
         return None;
