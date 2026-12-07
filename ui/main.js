@@ -9945,6 +9945,14 @@ const RLIM_CARS = (team, opp) => {
     return `<div class="rlim-preview rlim-preview-cars">${car(team, 'Team')}${car(opp, 'Opponent')}</div>`;
 };
 const RLIM_CHOICES = {
+    'rlim-post-leave-grid': {
+        key: 'RLIM.PostLeave.v1', fallback: '0',
+        options: [
+            { value: '0', name: 'Stay', meta: 'Stay on the end screen', thumb: `<div class="rlim-preview"><div class="rlim-preview-row"><b>Stay</b></div></div>` },
+            { value: '1', name: 'Main menu', meta: 'Leave to the main menu', thumb: `<div class="rlim-preview"><div class="rlim-preview-row"><b>Main menu</b></div></div>` },
+            { value: '2', name: 'Free play', meta: 'Leave to free play', thumb: `<div class="rlim-preview"><div class="rlim-preview-row"><b>Free play</b></div></div>` },
+        ],
+    },
     'rlim-hud-pos-grid': {
         key: 'RLIM.HudBallPos.v1', fallback: '0',
         options: [
@@ -10232,14 +10240,22 @@ async function rlimRenderLookGrid() {
     rlimRenderPagination(totalPages);
 }
 
+const RLIM_SWITCHES = [
+    ['rlim-hud-fps', 'RLIM.HudFps.v1'], ['rlim-hud-ball', 'RLIM.HudBall.v1'],
+    ['rlim-autogg', 'RLIM.AutoGG.v1'], ['rlim-post-queue', 'RLIM.PostQueue.v1'],
+];
+
 function rlimSyncControls() {
     const mmrOn = document.getElementById('rlim-mmr-enabled');
     const anonOn = document.getElementById('rlim-anon-enabled');
     if (mmrOn) mmrOn.checked = rlimCfg['RLIM.MMR.v1'] === '1';
-    for (const [id, key] of [['rlim-hud-fps', 'RLIM.HudFps.v1'], ['rlim-hud-ball', 'RLIM.HudBall.v1']]) {
+    for (const [id, key] of RLIM_SWITCHES) {
         const el = document.getElementById(id);
         if (el) el.checked = rlimCfg[key] === '1';
     }
+    const ggText = document.getElementById('rlim-autogg-text');
+    if (ggText && document.activeElement !== ggText) ggText.value = rlimCfg['RLIM.AutoGGText.v1'] || 'gg';
+    rlimRenderChoices('rlim-post-leave-grid');
     const anon = rlimCfg['RLIM.AnonCars.v1'] || '0';
     if (anonOn) anonOn.checked = anon !== '0';
     if (anon !== '0') rlimAnonTarget = anon;
@@ -10378,9 +10394,14 @@ async function initRlimCfg() {
     alphaEl?.addEventListener('change', () =>
         rlimSave({ 'RLIM.HudA.v1': String(Math.round(Number(alphaEl.value) * 2.55)) }));
     document.getElementById('rlim-hud-color-hex')?.addEventListener('change', e => saveHudColor(e.target.value));
-    for (const [id, key] of [['rlim-hud-fps', 'RLIM.HudFps.v1'], ['rlim-hud-ball', 'RLIM.HudBall.v1']]) {
+    for (const [id, key] of RLIM_SWITCHES) {
         document.getElementById(id)?.addEventListener('change', e => rlimSave({ [key]: e.target.checked ? '1' : '0' }));
     }
+    document.getElementById('rlim-autogg-text')?.addEventListener('change', e => {
+        const text = e.target.value.replace(/[^ -~]/g, '').trim().slice(0, 60) || 'gg';
+        e.target.value = text;
+        rlimSave({ 'RLIM.AutoGGText.v1': text });
+    });
     const anonOn = document.getElementById('rlim-anon-enabled');
     anonOn?.addEventListener('change', async () => {
         await rlimSave({ 'RLIM.AnonCars.v1': anonOn.checked ? rlimAnonTarget : '0' });

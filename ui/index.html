@@ -472,6 +472,7 @@
                     <button type="button" class="subtab-btn" data-subtab="custom-drops-pane">Drops & Crates</button>
                      <button type="button" class="subtab-btn" data-subtab="custom-mmr-pane">MMR</button>
                      <button type="button" class="subtab-btn" data-subtab="custom-hud-pane">HUD</button>
+                     <button type="button" class="subtab-btn" data-subtab="custom-match-pane">After match</button>
                      <button type="button" class="subtab-btn" data-subtab="custom-images-pane">Decal &amp; Ball</button>
                      <button type="button" class="subtab-btn" data-subtab="custom-anon-pane">Anonymize</button>
                 </div>
@@ -765,6 +766,47 @@
                     </div>
                     <h3 class="rlim-lib-title">Library</h3>
                     <div id="rlim-library" class="rlim-library"><p class="rlim-cfg-note">No packs yet. Import one above.</p></div>
+                </div>
+
+                <div id="custom-match-pane" class="subtab-pane">
+                    <h2 class="section-title">After match</h2>
+                    <p class="section-desc">Runs when an online match ends. Tournaments are skipped.</p>
+                    <div class="card spoof-card rlim-cfg-card">
+                        <div class="swapper-header">
+                            <label class="switch-row" for="rlim-autogg">
+                                <input type="checkbox" id="rlim-autogg" class="switch-input" role="switch">
+                                <span class="switch-ui" aria-hidden="true">
+                                    <span class="switch-track"><span class="switch-thumb"></span></span>
+                                    <span class="switch-state"><span class="switch-state-on">On</span><span class="switch-state-off">Off</span></span>
+                                </span>
+                                <span class="switch-copy">
+                                    <span class="switch-title">AutoGG</span>
+                                    <span class="switch-desc">Sends a message to match chat as soon as the match ends.</span>
+                                </span>
+                            </label>
+                        </div>
+                        <div class="settings-group">
+                            <label for="rlim-autogg-text">AutoGG message</label>
+                            <input type="text" id="rlim-autogg-text" placeholder="gg" maxlength="60" autocomplete="off" spellcheck="false">
+                        </div>
+                        <div class="swapper-header">
+                            <label class="switch-row" for="rlim-post-queue">
+                                <input type="checkbox" id="rlim-post-queue" class="switch-input" role="switch">
+                                <span class="switch-ui" aria-hidden="true">
+                                    <span class="switch-track"><span class="switch-thumb"></span></span>
+                                    <span class="switch-state"><span class="switch-state-on">On</span><span class="switch-state-off">Off</span></span>
+                                </span>
+                                <span class="switch-copy">
+                                    <span class="switch-title">Instant queue</span>
+                                    <span class="switch-desc">Starts searching for your selected playlists one second after the match ends.</span>
+                                </span>
+                            </label>
+                        </div>
+                        <div class="rlim-choice-block">
+                            <span class="rlim-cfg-label">Then go to</span>
+                            <div id="rlim-post-leave-grid" class="catalog-grid rlim-choice-grid" role="radiogroup" aria-label="After the match, go to"></div>
+                        </div>
+                    </div>
                 </div>
 
                 <div id="custom-hud-pane" class="subtab-pane">

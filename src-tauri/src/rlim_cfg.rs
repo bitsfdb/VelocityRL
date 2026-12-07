@@ -22,7 +22,7 @@ use std::sync::Mutex;
 static PENDING: Mutex<VecDeque<String>> = Mutex::new(VecDeque::new());
 static ROTATION: AtomicUsize = AtomicUsize::new(0);
 
-pub const KEYS: [&str; 33] = [
+pub const KEYS: [&str; 37] = [
     "RLIM.MMR.v1",
     "RLIM.MMRSource.v1",
     "RLIM.MMRWho.v1",
@@ -56,6 +56,10 @@ pub const KEYS: [&str; 33] = [
     "RLIM.AnonLook.v1.13",
     "RLIM.AnonLook.v1.14",
     "RLIM.AnonLook.v1.15",
+    "RLIM.AutoGG.v1",
+    "RLIM.AutoGGText.v1",
+    "RLIM.PostQueue.v1",
+    "RLIM.PostLeave.v1",
 ];
 
 fn default_for(key: &str) -> &'static str {
@@ -73,6 +77,10 @@ fn default_for(key: &str) -> &'static str {
         // Ball speed opacity, 0-255 (36%).
         "RLIM.HudA.v1" => "92",
         "RLIM.AnonCars.v1" => "0",
+        "RLIM.AutoGG.v1" | "RLIM.PostQueue.v1" => "0",
+        "RLIM.AutoGGText.v1" => "gg",
+        // "0" stay, "1" main menu, "2" free play.
+        "RLIM.PostLeave.v1" => "0",
         _ => "",
     }
 }
@@ -86,6 +94,9 @@ fn valid_value(key: &str, value: &str) -> bool {
         "RLIM.HudFps.v1" | "RLIM.HudBall.v1" | "RLIM.HudBallUnit.v1" | "RLIM.HudBallPos.v1" => matches!(value, "0" | "1"),
         "RLIM.HudR.v1" | "RLIM.HudG.v1" | "RLIM.HudB.v1" | "RLIM.HudA.v1" => value.parse::<u8>().is_ok() && !value.starts_with('+'),
         "RLIM.AnonCars.v1" => matches!(value, "0" | "1" | "2" | "3"),
+        "RLIM.AutoGG.v1" | "RLIM.PostQueue.v1" => matches!(value, "0" | "1"),
+        "RLIM.PostLeave.v1" => matches!(value, "0" | "1" | "2"),
+        "RLIM.AutoGGText.v1" => !value.is_empty() && value.len() <= 60 && value.bytes().all(|b| (0x20..0x7f).contains(&b)),
         // Image hashes: empty (off) or up to 16 hex characters.
         "RLIM.BallImg.v1" | "RLIM.DecalImg.v1" => {
             value.len() <= 16 && value.bytes().all(|b| b.is_ascii_hexdigit())
