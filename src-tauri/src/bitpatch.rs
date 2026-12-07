@@ -225,19 +225,41 @@ fn splice_name_in_url(url: &str, new_name: &str) -> Option<String> {
     let end_rel = rest
         .find(|c: char| c == '?' || c == '&' || c == '/')
         .unwrap_or(rest.len());
-    let mut out = String::with_capacity(url.len() + new_name.len());
+    let safe_name = url_safe_name(new_name);
+    let mut out = String::with_capacity(url.len() + safe_name.len());
     out.push_str(&url[..start]);
-    out.push_str(new_name);
+    out.push_str(&safe_name);
     out.push_str(&url[start + end_rel..]);
     Some(out)
 }
 
-/// Build the raw FString field bits (32-bit SaveNum + ANSI bytes + NUL) for
-/// an arbitrary string.
+/// The connect URL splits options on `?` and treats `#` as the portal, so a
+/// name holding either reaches the server cut short. The fullwidth forms look
+/// the same in game and leave the URL intact.
+fn url_safe_name(name: &str) -> String {
+    name.chars()
+        .map(|c| match c {
+            '?' => '\u{FF1F}',
+            '#' => '\u{FF03}',
+            c => c,
+        })
+        .collect()
+}
+
+/// Build the raw FString field bits for an arbitrary string: a positive
+/// SaveNum with ANSI bytes when it is plain ASCII, otherwise a negative
+/// SaveNum with UTF-16LE code units. Both end with a NUL.
 fn build_fstring_field(s: &str) -> Vec<u8> {
-    let mut bytes: Vec<u8> = s.as_bytes().to_vec();
-    bytes.push(0);
-    let save_num = bytes.len() as u32;
+    let (save_num, bytes): (u32, Vec<u8>) = if s.is_ascii() {
+        let mut bytes = s.as_bytes().to_vec();
+        bytes.push(0);
+        (bytes.len() as u32, bytes)
+    } else {
+        let mut units: Vec<u16> = s.encode_utf16().collect();
+        units.push(0);
+        let bytes = units.iter().flat_map(|u| u.to_le_bytes()).collect();
+        ((-(units.len() as i32)) as u32, bytes)
+    };
     let mut w = BitWriter::default();
     for i in 0..32 {
         w.write_bit(((save_num >> i) & 1) as u8);
@@ -420,6 +442,28 @@ mod tests {
             bunches1.iter().find_map(|(_, p)| extract_url(p)).as_deref(),
             Some(expected.as_str())
         );
+    }
+
+    #[test]
+    fn question_mark_name_stays_one_option() {
+        let url = "127.0.0.1:7777?Name=Bob&SplitscreenCount=1";
+        let spliced = splice_name_in_url(url, "Bits (?) #1").unwrap();
+        assert_eq!(spliced, "127.0.0.1:7777?Name=Bits (\u{FF1F}) \u{FF03}1&SplitscreenCount=1");
+        assert_eq!(spliced.matches('?').count(), 1);
+
+        let packet = build_synthetic_packet(url);
+        let patched = repoint_c2s_name(&packet, "Bits (?)").expect("should patch");
+        let (_, bunches) = decode_for_check(&patched);
+        let field = pack_bits_to_bytes(&bunches[1].1[3..]);
+        let save_num = i32::from_le_bytes(field[..4].try_into().unwrap());
+        let expected = "127.0.0.1:7777?Name=Bits (\u{FF1F})&SplitscreenCount=1";
+        let units: Vec<u16> = expected.encode_utf16().chain(std::iter::once(0)).collect();
+        assert_eq!(save_num, -(units.len() as i32));
+        let decoded: Vec<u16> = field[4..4 + units.len() * 2]
+            .chunks_exact(2)
+            .map(|c| u16::from_le_bytes([c[0], c[1]]))
+            .collect();
+        assert_eq!(decoded, units);
     }
 
     #[test]
