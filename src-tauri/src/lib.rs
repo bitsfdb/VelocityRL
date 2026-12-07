@@ -4352,6 +4352,7 @@ pub fn run() {
             loadout_code::loadout_code_decode,
             fake_friends::fake_friends_list,
             fake_friends::fake_friends_add,
+            fake_friends::fake_friends_update,
             fake_friends::fake_friends_remove,
             loadout_code::loadout_presets_import,
             merge::merge_set,

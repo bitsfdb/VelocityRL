@@ -17,6 +17,18 @@ pub struct FakeFriend {
     pub account_id: String,
     #[serde(default)]
     pub note: String,
+    /// "online", "away", "dnd" or "offline".
+    #[serde(default = "default_status")]
+    pub status: String,
+    #[serde(default)]
+    pub in_game: bool,
+    /// Activity line, e.g. "Ranked Doubles".
+    #[serde(default)]
+    pub activity: String,
+}
+
+fn default_status() -> String {
+    "online".into()
 }
 
 fn path() -> PathBuf {
@@ -87,7 +99,28 @@ pub fn fake_friends_add(account_id: String, note: String) -> Result<Vec<FakeFrie
     if list.len() >= 100 {
         return Err("You can have up to 100 fake friends.".into());
     }
-    list.push(FakeFriend { account_id: id, note: note.trim().chars().take(40).collect() });
+    list.push(FakeFriend {
+        account_id: id,
+        note: note.trim().chars().take(40).collect(),
+        status: default_status(),
+        in_game: false,
+        activity: String::new(),
+    });
+    save(&list)?;
+    Ok(list)
+}
+
+/// Change how a fake friend shows up: status, in a match or not, activity.
+#[tauri::command]
+pub fn fake_friends_update(account_id: String, status: String, in_game: bool, activity: String) -> Result<Vec<FakeFriend>, String> {
+    if !matches!(status.as_str(), "online" | "away" | "dnd" | "offline") {
+        return Err("Unknown status".into());
+    }
+    let mut list = load();
+    let f = list.iter_mut().find(|f| f.account_id == account_id).ok_or("That friend is no longer in the list")?;
+    f.status = status;
+    f.in_game = in_game;
+    f.activity = activity.chars().filter(|c| !c.is_control()).take(80).collect::<String>().trim().to_string();
     save(&list)?;
     Ok(list)
 }

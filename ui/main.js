@@ -9595,12 +9595,32 @@ function initLoadoutImport() {
 function renderFakeFriends(list) {
     const host = document.getElementById('friends-list');
     if (!host) return;
+    const opt = (v, label, cur) => `<option value="${v}" ${cur === v ? 'selected' : ''}>${label}</option>`;
     host.innerHTML = (list || []).length
-        ? list.map(f => `<div style="display:flex;align-items:center;gap:12px;padding:8px 12px;border:1px solid var(--border);border-radius:10px;">
-            <span style="flex:1;min-width:0;"><span class="switch-title">${escHtml(f.note || 'Friend')}</span><br><span class="field-hint" style="font-family:monospace;">${escHtml(f.account_id)}</span></span>
+        ? list.map(f => `<div class="fake-friend" data-friend="${escHtml(f.account_id)}" style="display:flex;align-items:center;gap:10px;padding:10px 12px;border:1px solid var(--border);border-radius:10px;flex-wrap:wrap;">
+            <span class="field-hint" style="font-family:monospace;min-width:250px;">${escHtml(f.account_id)}</span>
+            <select data-ff="status" style="background:var(--input-bg);color:var(--text);border:1px solid var(--border);border-radius:6px;padding:6px 8px;font-size:12px;">
+                ${opt('online', 'Online', f.status)}${opt('away', 'Away', f.status)}${opt('dnd', 'Do not disturb', f.status)}${opt('offline', 'Offline', f.status)}
+            </select>
+            <label style="display:flex;align-items:center;gap:6px;font-size:12px;"><input type="checkbox" data-ff="in_game" ${f.in_game ? 'checked' : ''}> In a match</label>
+            <input type="text" data-ff="activity" value="${escHtml(f.activity || '')}" placeholder="Activity, e.g. Ranked Doubles" maxlength="80" style="flex:1;min-width:180px;background:var(--input-bg);color:var(--text);border:1px solid var(--border);border-radius:6px;padding:6px 10px;font-size:12px;">
             <button type="button" class="action-btn action-btn-secondary" data-friend-remove="${escHtml(f.account_id)}">Remove</button>
         </div>`).join('')
         : '<p class="field-hint" style="margin:0;">No fake friends yet.</p>';
+}
+
+async function saveFakeFriend(row) {
+    const get = k => row.querySelector(`[data-ff="${k}"]`);
+    try {
+        await invoke('fake_friends_update', {
+            accountId: row.dataset.friend,
+            status: get('status').value,
+            inGame: get('in_game').checked,
+            activity: get('activity').value,
+        });
+    } catch (err) {
+        showToast(String(err), 'error');
+    }
 }
 
 async function initFakeFriends() {
@@ -9610,12 +9630,10 @@ async function initFakeFriends() {
         pane.dataset.wired = '1';
         const add = async () => {
             const idEl = document.getElementById('friends-id');
-            const noteEl = document.getElementById('friends-note');
             try {
-                renderFakeFriends(await invoke('fake_friends_add', { accountId: idEl.value, note: noteEl.value }));
+                renderFakeFriends(await invoke('fake_friends_add', { accountId: idEl.value, note: '' }));
                 flashButtonLabel(document.getElementById('friends-add'), 'Added');
                 idEl.value = '';
-                noteEl.value = '';
             } catch (err) {
                 showToast(String(err), 'error');
             }
@@ -9625,6 +9643,10 @@ async function initFakeFriends() {
         document.getElementById('friends-discord-link')?.addEventListener('click', e => {
             e.preventDefault();
             invoke('open_external_url', { url: 'https://discord.gg/2HhBNbrGMj' });
+        });
+        pane.addEventListener('change', e => {
+            const row = e.target.closest('.fake-friend');
+            if (row && e.target.matches('[data-ff]')) saveFakeFriend(row);
         });
         pane.addEventListener('click', async e => {
             const rm = e.target.closest('[data-friend-remove]');
