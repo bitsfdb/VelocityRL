@@ -9218,11 +9218,11 @@ async function initPresence() {
     if (!on || !text || !btn) return;
     const cfg = await invoke('get_presence_config');
     on.checked = !!cfg?.enabled;
-    if (offline) offline.checked = !!cfg?.appear_offline;
+    if (offline) offline.checked = !!cfg?.hide_game;
     text.value = cfg?.text || '';
     const save = async (announce) => {
         try {
-            const saved = await invoke('set_presence_config', { config: { enabled: on.checked, text: text.value, appear_offline: !!offline?.checked } });
+            const saved = await invoke('set_presence_config', { config: { enabled: on.checked, text: text.value, hide_game: !!offline?.checked } });
             text.value = saved.text;
             if (announce) flashButtonLabel(btn, saved.enabled && saved.text ? 'Saved' : 'Saved (off)');
         } catch (err) {

@@ -20,8 +20,9 @@ pub struct PresenceConfig {
     pub enabled: bool,
     #[serde(default)]
     pub text: String,
-    #[serde(default)]
-    pub appear_offline: bool,
+    /// Stay online but show no game activity.
+    #[serde(default, alias = "appear_offline")]
+    pub hide_game: bool,
 }
 
 fn path() -> PathBuf {
@@ -45,7 +46,7 @@ fn clean_text(text: &str) -> String {
 }
 
 pub fn save(cfg: PresenceConfig) -> Result<PresenceConfig, String> {
-    let cfg = PresenceConfig { enabled: cfg.enabled, text: clean_text(&cfg.text), appear_offline: cfg.appear_offline };
+    let cfg = PresenceConfig { enabled: cfg.enabled, text: clean_text(&cfg.text), hide_game: cfg.hide_game };
     let json = serde_json::to_string_pretty(&cfg).map_err(|e| e.to_string())?;
     std::fs::write(path(), json).map_err(|e| format!("Could not save status: {e}"))?;
     Ok(cfg)
@@ -114,17 +115,6 @@ fn replace_props(props: &mut serde_json::Value, text: &str) -> usize {
     changed
 }
 
-/// Presence state the game reports ("online", "away", ...) set to "offline".
-fn set_offline(value: &mut serde_json::Value) -> usize {
-    match value.as_object_mut().and_then(|o| o.get_mut("status")) {
-        Some(v) if v.is_string() => {
-            *v = serde_json::Value::String("offline".into());
-            1
-        }
-        _ => 0,
-    }
-}
-
 fn describe_shape(value: &serde_json::Value) -> String {
     match value {
         serde_json::Value::Object(map) => {
@@ -151,14 +141,15 @@ pub fn rewrite_body(body: &[u8]) -> Option<Vec<u8>> {
     static SHAPE_LOGGED: AtomicBool = AtomicBool::new(false);
     let cfg = load();
     let custom_text = cfg.enabled && !cfg.text.is_empty();
-    if !custom_text && !cfg.appear_offline {
+    if !custom_text && !cfg.hide_game {
         return None;
     }
     let mut value: serde_json::Value = serde_json::from_slice(body).ok()?;
-    let mut changed = if custom_text { replace_status(&mut value, &cfg.text) } else { 0 };
-    if cfg.appear_offline {
-        changed += set_offline(&mut value);
-    }
+    let changed = if cfg.hide_game {
+        replace_status(&mut value, "")
+    } else {
+        replace_status(&mut value, &cfg.text)
+    };
     if !SHAPE_LOGGED.swap(true, Ordering::Relaxed) {
         crate::applog::event(&format!(
             "presence: update fields {} -> replaced {changed}",
@@ -209,11 +200,12 @@ mod tests {
     }
 
     #[test]
-    fn appear_offline_sets_status() {
-        let mut v = json!({"status": "online", "activity": {"value": "In Menus"}});
-        assert_eq!(set_offline(&mut v), 1);
-        assert_eq!(v["status"], "offline");
-        assert_eq!(v["activity"]["value"], "In Menus");
+    fn hide_game_keeps_online() {
+        let mut v = json!({"status": "online", "activity": {"value": "In Menus"}, "props": {"EOS_RichText": "In Menus"}});
+        assert_eq!(replace_status(&mut v, ""), 2);
+        assert_eq!(v["status"], "online");
+        assert_eq!(v["activity"]["value"], "");
+        assert_eq!(v["props"]["EOS_RichText"], "");
     }
 
     #[test]
