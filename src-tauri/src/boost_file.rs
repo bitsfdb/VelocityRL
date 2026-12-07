@@ -71,8 +71,11 @@ fn encode(path: &Path, w: u32, h: u32) -> Result<Vec<u8>, String> {
     } else {
         img
     };
-    let dds = crate::upk::decal_compiler::encode_to_dxt5_dds(&img.to_rgba8());
-    dds.get(128..128 + (w * h) as usize).map(<[u8]>::to_vec).ok_or_else(|| "encoder output too short".to_string())
+    let blocks = crate::upk::decal_compiler::compress_bc3(&img.to_rgba8());
+    if blocks.len() != (w * h) as usize {
+        return Err("encoder output has the wrong size".into());
+    }
+    Ok(blocks)
 }
 
 /// A copy of the stock HUD package with the pack's images in place of the

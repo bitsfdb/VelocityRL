@@ -9595,29 +9595,38 @@ function initLoadoutImport() {
 function renderFakeFriends(list) {
     const host = document.getElementById('friends-list');
     if (!host) return;
-    const opt = (v, label, cur) => `<option value="${v}" ${cur === v ? 'selected' : ''}>${label}</option>`;
+    const STATUSES = [['online', 'Online'], ['away', 'Away'], ['dnd', 'Do not disturb'], ['offline', 'Offline']];
     host.innerHTML = (list || []).length
-        ? list.map(f => `<div class="fake-friend" data-friend="${escHtml(f.account_id)}" style="display:flex;align-items:center;gap:10px;padding:10px 12px;border:1px solid var(--border);border-radius:10px;flex-wrap:wrap;">
-            <span class="field-hint" style="font-family:monospace;min-width:250px;">${escHtml(f.account_id)}</span>
-            <select data-ff="status" style="background:var(--input-bg);color:var(--text);border:1px solid var(--border);border-radius:6px;padding:6px 8px;font-size:12px;">
-                ${opt('online', 'Online', f.status)}${opt('away', 'Away', f.status)}${opt('dnd', 'Do not disturb', f.status)}${opt('offline', 'Offline', f.status)}
-            </select>
-            <label style="display:flex;align-items:center;gap:6px;font-size:12px;"><input type="checkbox" data-ff="in_game" ${f.in_game ? 'checked' : ''}> In a match</label>
-            <input type="text" data-ff="activity" value="${escHtml(f.activity || '')}" placeholder="Activity, e.g. Ranked Doubles" maxlength="80" style="flex:1;min-width:180px;background:var(--input-bg);color:var(--text);border:1px solid var(--border);border-radius:6px;padding:6px 10px;font-size:12px;">
-            <button type="button" class="action-btn action-btn-secondary" data-friend-remove="${escHtml(f.account_id)}">Remove</button>
+        ? list.map(f => `<div class="fake-friend card" data-friend="${escHtml(f.account_id)}" style="display:flex;flex-direction:column;gap:10px;padding:12px 14px;">
+            <div style="display:flex;align-items:center;gap:10px;">
+                <span class="switch-title" style="flex:1;min-width:0;font-family:monospace;font-size:12px;">${escHtml(f.account_id)}</span>
+                <span class="field-hint ff-saved" style="opacity:0;transition:opacity .2s;">Saved</span>
+                <button type="button" class="action-btn action-btn-secondary" data-friend-remove="${escHtml(f.account_id)}">Remove</button>
+            </div>
+            <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+                ${STATUSES.map(([v, label]) => `<button type="button" class="action-btn ${f.status === v ? '' : 'action-btn-secondary'}" data-ff-status="${v}">${label}</button>`).join('')}
+                <label class="switch-row" style="margin:0 0 0 10px;">
+                    <input type="checkbox" class="switch-input" role="switch" data-ff="in_game" ${f.in_game ? 'checked' : ''}>
+                    <span class="switch-ui" aria-hidden="true"><span class="switch-track"><span class="switch-thumb"></span></span></span>
+                    <span class="switch-copy"><span class="switch-title">In a match</span></span>
+                </label>
+            </div>
+            <input type="text" data-ff="activity" value="${escHtml(f.activity || '')}" placeholder="Activity, e.g. Ranked Doubles · 2-1" maxlength="80" style="background:var(--input-bg);color:var(--text);border:1px solid var(--border);border-radius:8px;padding:8px 12px;font-size:12px;">
         </div>`).join('')
         : '<p class="field-hint" style="margin:0;">No fake friends yet.</p>';
 }
 
 async function saveFakeFriend(row) {
-    const get = k => row.querySelector(`[data-ff="${k}"]`);
+    const status = row.querySelector('[data-ff-status]:not(.action-btn-secondary)')?.dataset.ffStatus || 'online';
     try {
         await invoke('fake_friends_update', {
             accountId: row.dataset.friend,
-            status: get('status').value,
-            inGame: get('in_game').checked,
-            activity: get('activity').value,
+            status,
+            inGame: row.querySelector('[data-ff="in_game"]').checked,
+            activity: row.querySelector('[data-ff="activity"]').value,
         });
+        const saved = row.querySelector('.ff-saved');
+        if (saved) { saved.style.opacity = '1'; clearTimeout(saved._t); saved._t = setTimeout(() => { saved.style.opacity = '0'; }, 1200); }
     } catch (err) {
         showToast(String(err), 'error');
     }
@@ -9649,6 +9658,13 @@ async function initFakeFriends() {
             if (row && e.target.matches('[data-ff]')) saveFakeFriend(row);
         });
         pane.addEventListener('click', async e => {
+            const st = e.target.closest('[data-ff-status]');
+            if (st) {
+                const row = st.closest('.fake-friend');
+                row.querySelectorAll('[data-ff-status]').forEach(b => b.classList.toggle('action-btn-secondary', b !== st));
+                saveFakeFriend(row);
+                return;
+            }
             const rm = e.target.closest('[data-friend-remove]');
             if (!rm) return;
             try {

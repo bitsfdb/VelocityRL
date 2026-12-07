@@ -424,71 +424,20 @@ pub fn encode_to_dxt5_dds(img: &RgbaImage) -> Vec<u8> {
     dds_bytes.extend_from_slice(&0u32.to_le_bytes()); // dwReserved2
 
     for mip in &mips {
-        let block_w = (mip.width() + 3) / 4;
-        let block_h = (mip.height() + 3) / 4;
-
-        for by in 0..block_h {
-            for bx in 0..block_w {
-                let mut block_pixels = [[0u8; 4]; 16];
-                for py in 0..4 {
-                    for px in 0..4 {
-                        let gx = (bx * 4 + px).min(mip.width() - 1);
-                        let gy = (by * 4 + py).min(mip.height() - 1);
-                        let p = mip.get_pixel(gx, gy);
-                        block_pixels[(py * 4 + px) as usize] = p.0;
-                    }
-                }
-                encode_dxt5_block(&block_pixels, &mut dds_bytes);
-            }
-        }
+        dds_bytes.extend_from_slice(&compress_bc3(mip));
     }
 
     dds_bytes
 }
 
-fn encode_dxt5_block(pixels: &[[u8; 4]; 16], out: &mut Vec<u8>) {
-    // 1. Alpha block (8 bytes)
-    let min_a = pixels.iter().map(|p| p[3]).min().unwrap_or(0);
-    let max_a = pixels.iter().map(|p| p[3]).max().unwrap_or(255);
-
-    out.push(max_a);
-    out.push(min_a);
-
-    // 6-byte alpha indices (3 bits each)
-    let mut a_indices: u64 = 0;
-    for (i, p) in pixels.iter().enumerate() {
-        let idx = if max_a == min_a {
-            0
-        } else {
-            let norm = (p[3] as f32 - min_a as f32) / (max_a as f32 - min_a as f32);
-            ((1.0 - norm) * 7.0).round() as u64
-        };
-        a_indices |= (idx & 0x7) << (i * 3);
-    }
-
-    for b in 0..6 {
-        out.push(((a_indices >> (b * 8)) & 0xFF) as u8);
-    }
-
-    // 2. Color block (DXT1, 8 bytes)
-    let c0 = rgb888_to_rgb565(pixels[0][0], pixels[0][1], pixels[0][2]);
-    let c1 = rgb888_to_rgb565(pixels[15][0], pixels[15][1], pixels[15][2]);
-
-    out.extend_from_slice(&c0.to_le_bytes());
-    out.extend_from_slice(&c1.to_le_bytes());
-
-    // 4-byte color indices (2 bits each)
-    let mut c_indices: u32 = 0;
-    for (i, _p) in pixels.iter().enumerate() {
-        let idx = if i % 2 == 0 { 0 } else { 1 };
-        c_indices |= (idx & 0x3) << (i * 2);
-    }
-    out.extend_from_slice(&c_indices.to_le_bytes());
-}
-
-#[inline]
-fn rgb888_to_rgb565(r: u8, g: u8, b: u8) -> u16 {
-    ((r as u16 & 0xF8) << 8) | ((g as u16 & 0xFC) << 3) | (b as u16 >> 3)
+/// DXT5 (BC3) blocks for one image, best-quality cluster fit.
+pub fn compress_bc3(img: &RgbaImage) -> Vec<u8> {
+    let (w, h) = (img.width() as usize, img.height() as usize);
+    let format = texpresso::Format::Bc3;
+    let mut out = vec![0u8; format.compressed_size(w, h)];
+    let params = texpresso::Params { algorithm: texpresso::Algorithm::ClusterFit, ..Default::default() };
+    format.compress(img.as_raw(), w, h, params, &mut out);
+    out
 }
 
 #[cfg(test)]
