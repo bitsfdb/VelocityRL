@@ -1989,7 +1989,7 @@ async fn clear_spawned_items(app: tauri::AppHandle) -> Result<(), String> {
         }
     }
     let mut swaps = load_swaps(&app);
-    swaps.retain(|s| !presets::is_drop_item(s));
+    swaps.retain(|s| !presets::is_spawned_entry(s));
     save_swaps(&app, &swaps);
     let _ = app;
     Ok(())

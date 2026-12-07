@@ -108,8 +108,15 @@ fn save_drop_presets(app: &tauri::AppHandle, f: &DropPresetFile) {
 
 /// Spawner/drop items are self-donor swaps (owned_id == wanted_id). They belong
 /// in the Drops & Crates subtab, not in the main spawner Presets/Restore.
-pub fn is_drop_item(s: &SwapEntry) -> bool {
+/// A spawned item (no owned item replaced): owned and wanted are the same.
+pub fn is_spawned_entry(s: &SwapEntry) -> bool {
     s.owned_id == s.wanted_id
+}
+
+/// A spawned drop or crate; those have their own presets in Drops & Crates.
+/// Other spawned items belong in normal presets.
+pub fn is_drop_item(s: &SwapEntry) -> bool {
+    is_spawned_entry(s) && crate::proxy::is_container_or_drop(s.wanted_id)
 }
 
 fn load_preset_file(app: &tauri::AppHandle) -> PresetFile {

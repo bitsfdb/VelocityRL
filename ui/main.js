@@ -2096,7 +2096,7 @@ async function refreshSwapHistory() {
             } catch { return ''; }
         };
         list.innerHTML = history.slice().reverse().map(h => {
-            const what = (h.swaps || []).map(s => `${s.owned_name} is now ${s.wanted_name}`).join(', ');
+            const what = (h.swaps || []).map(s => (s.owned_id === s.wanted_id ? `Spawned ${s.wanted_name}` : `${s.owned_name} is now ${s.wanted_name}`)).join(', ');
             const line = what || h.note || '';
             const action = kindText[h.kind] || h.kind;
             return `<div class="backup-item" style="display:flex;align-items:baseline;gap:10px;padding:8px 12px;font-size:13px;">
