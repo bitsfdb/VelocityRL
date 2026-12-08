@@ -3432,38 +3432,5 @@ exit 0
 
 
 #[cfg(test)]
-mod hosts_encoding_tests {
-    use super::decode_hosts_bytes;
-
-    const LINE: &str = "127.0.0.1 config.psynet.gg";
-
-    #[test]
-    fn decodes_utf8_with_and_without_bom() {
-        assert_eq!(decode_hosts_bytes(LINE.as_bytes()), LINE);
-        let mut bom = vec![0xEF, 0xBB, 0xBF];
-        bom.extend_from_slice(LINE.as_bytes());
-        assert_eq!(decode_hosts_bytes(&bom), LINE);
-    }
-
-    #[test]
-    fn decodes_utf16_le_and_be() {
-        let mut le = vec![0xFF, 0xFE];
-        let mut be = vec![0xFE, 0xFF];
-        for u in LINE.encode_utf16() {
-            le.extend_from_slice(&u.to_le_bytes());
-            be.extend_from_slice(&u.to_be_bytes());
-        }
-        assert_eq!(decode_hosts_bytes(&le), LINE);
-        assert_eq!(decode_hosts_bytes(&be), LINE);
-    }
-
-    #[test]
-    fn decodes_ansi_with_non_ascii_comment() {
-        // "# caf\xe9" is invalid UTF-8 (Windows-1252 é).
-        let mut ansi = b"# caf\xe9\r\n".to_vec();
-        ansi.extend_from_slice(LINE.as_bytes());
-        let text = decode_hosts_bytes(&ansi);
-        assert!(text.lines().any(|l| l == LINE));
-        assert!(text.starts_with("# caf"));
-    }
-}
+#[path = "../local_tests/psynet/hosts_encoding_tests.rs"]
+mod hosts_encoding_tests;

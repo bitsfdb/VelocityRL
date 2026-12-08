@@ -77,12 +77,5 @@ pub fn write(enabled: bool) {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn flag_sits_in_tagame_config() {
-        let p = flag_path_for(Path::new(r"E:\games\rocketleague\TAGame\CookedPCConsole"));
-        assert_eq!(p, PathBuf::from(r"E:\games\rocketleague\TAGame\Config\VelocityRL_enabled.txt"));
-    }
-}
+#[path = "../local_tests/vanilla/tests.rs"]
+mod tests;

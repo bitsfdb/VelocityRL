@@ -9078,14 +9078,6 @@ function installUiDiagnostics() {
 
 const hudSkinPicks = { boost: {} };
 
-// "blue" or "orange" when a boost pack's name says which team it is for.
-function boostTeamFromName(name) {
-    const n = name.toLowerCase();
-    const blue = /(blue|blu|bleu|azul)/.test(n);
-    const orange = /(orange|naranja)/.test(n);
-    if (blue === orange) return null;
-    return blue ? 'blue' : 'orange';
-}
 
 async function hudSkinRefresh() {
     const lib = await invoke('list_custom_library').catch(() => []);
@@ -9096,7 +9088,7 @@ async function hudSkinRefresh() {
             <div class="rlim-lib-card${p.active ? ' active' : ''}" data-id="${escHtml(p.id)}">
                 <div class="rlim-lib-thumb">${p.thumb ? `<img src="${p.thumb}" alt="">` : ''}</div>
                 <div class="rlim-lib-name" title="${escHtml(p.name)}">${escHtml(p.name)}</div>
-                <div class="rlim-lib-meta">${rlimPackLine(p)}${p.team ? ` &middot; <b>${{ both: 'Both teams', blue: 'Blue team', orange: 'Orange team' }[p.team]}</b>` : ''}</div>
+                <div class="rlim-lib-meta">${rlimPackLine(p)}</div>
                 <div class="rlim-lib-actions" style="flex-wrap:wrap;">
                     <button type="button" class="action-btn" data-pack-act="apply" ${p.active ? 'disabled' : ''}>${p.active ? 'Active' : 'Apply'}</button>
                     <button type="button" class="action-btn action-btn-secondary" data-pack-act="delete">Delete</button>
@@ -9134,16 +9126,7 @@ function initHudSkins() {
             try {
                 const act = packBtn.dataset.packAct;
                 if (act === 'apply') {
-                    // Ask which team; the team in the pack's name is suggested.
-                    const card = packBtn.closest('[data-id]');
-                    const name = card.querySelector('.rlim-lib-name')?.textContent || '';
-                    const guess = boostTeamFromName(name) || 'both';
-                    packBtn.closest('.rlim-lib-actions').innerHTML = '<span class="field-hint" style="width:100%;">Apply to:</span>' + ['blue', 'orange', 'both']
-                        .map(t => `<button type="button" class="action-btn ${t === guess ? '' : 'action-btn-secondary'}" data-pack-act="team" data-team="${t}">${{ blue: 'Blue', orange: 'Orange', both: 'Both teams' }[t]}</button>`)
-                        .join('');
-                    return;
-                } else if (act === 'team') {
-                    rlimCfg = await invoke('apply_boost_team', { id, team: packBtn.dataset.team });
+                    rlimCfg = await invoke('apply_custom_pack', { id });
                 } else {
                     rlimCfg = await invoke('delete_custom_pack', { id });
                 }

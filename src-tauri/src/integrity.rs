@@ -612,28 +612,5 @@ pub async fn force_sync_prepatched_upks(app: Option<&tauri::AppHandle>, game_dir
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn no_false_positive_without_swaps() {
-        let state = IntegrityState::default();
-        let report = check_repair(Path::new(""), &state);
-        assert!(!report.repaired);
-        assert_eq!(report.swaps_wiped, 0);
-        assert!(report.message.is_empty());
-    }
-
-    #[test]
-    fn bak_path_appends_bak() {
-        let p = bak_path_for(Path::new("Body_Octane_SF.upk"));
-        assert!(p.file_name().unwrap().to_string_lossy().ends_with(".upk.bak"));
-    }
-
-    #[test]
-    fn pre_swap_check_empty_dir_returns_error() {
-        let report = pre_swap_check(Path::new(""));
-        assert!(!report.ok);
-        assert!(!report.issues.is_empty());
-    }
-}
+#[path = "../local_tests/integrity/tests.rs"]
+mod tests;

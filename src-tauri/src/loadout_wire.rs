@@ -309,57 +309,5 @@ pub fn decode_digits(wire: &str) -> Option<Vec<WireRecord>> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn fennec_roundtrip() {
-        let slots = vec![
-            (4284u32, vec![("Painted".into(), "29".into())]),
-            (0, vec![]), (0, vec![]), (0, vec![]), (0, vec![]),
-            (0, vec![]), (0, vec![]), (0, vec![]), (0, vec![]), (0, vec![]),
-            (0, vec![]), (0, vec![]), (0, vec![]), (0, vec![]),
-        ];
-        let key = encode_loadout(&slots, 1);
-        assert!(key.starts_with("B1:"));
-        let digits = key_to_digits(&key).unwrap();
-        assert!(digits.starts_with("D0100104284129"));
-        assert!(digits.contains("1100104284129"));
-    }
-
-    #[test]
-    fn skip_marker_preserves_slot_index() {
-        let key = "B1:AQUB/UIBAQIyOcaTAdTKAes6AQEBMZwr";
-        let rec = decode_key(key).unwrap();
-        assert_eq!(rec.len(), 10);
-        assert_eq!(rec[0].product, 4284);
-        assert_eq!(rec[0].paint(), 29);
-        assert_eq!(rec[3].index, 3);
-        assert_eq!(rec[3].product, 3763);
-        assert_eq!(rec[3].paint(), 1);
-        assert!(encode_digits(&rec).starts_with("D01001042841290101109"));
-    }
-
-    #[test]
-    fn digits_roundtrip_and_rejects_garbage() {
-        // team0 slot0 4284 paint29 | team1 slot0 21661 paint11 | team0 slot21 3036 (title)
-        let wire = concat!("D", "0100104284129", "1100121661111", "0121103036100");
-        let rec = decode_digits(wire).unwrap();
-        assert_eq!(rec.len(), 3);
-        assert_eq!((rec[0].team, rec[0].index, rec[0].product, rec[0].paint()), (0, 0, 4284, 29));
-        assert_eq!((rec[1].team, rec[1].index, rec[1].product, rec[1].paint()), (1, 0, 21661, 11));
-        assert_eq!((rec[2].index, rec[2].product), (21, 3036));
-        assert_eq!(encode_digits(&rec), wire);
-        assert!(decode_digits("D").unwrap().is_empty());
-        assert!(decode_digits("D01001042841").is_none()); // truncated
-        assert!(decode_digits("D2100104284129").is_none()); // team 2
-        assert!(decode_digits("D0100100000129").is_none()); // product 0
-        assert!(decode_digits("X0100104284129").is_none());
-    }
-
-    #[test]
-    fn key_extraction_from_query_and_json() {
-        assert_eq!(find_key("B1%3AAQEB%2FEI%3D", "").unwrap(), "B1:AQEB/EI=");
-        assert_eq!(find_key("", "{\"Loadout\":\"B1:AQEB/EI=\"}").unwrap(), "B1:AQEB/EI=");
-    }
-}
+#[path = "../local_tests/loadout_wire/tests.rs"]
+mod tests;

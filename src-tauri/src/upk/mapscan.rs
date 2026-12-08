@@ -432,30 +432,5 @@ pub fn classify(m: &MeshPlacement, keep_ground: bool) -> Part {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn rotator_quarter_turn_yaw() {
-        let m = rot_matrix([0, 16384, 0]).unwrap();
-        let x = Xform { l: [0.0; 3], r: Some(m), s: [1.0; 3] };
-        let v = apply(&x, [1.0, 0.0, 0.0]);
-        assert!((v[0]).abs() < 1e-4 && (v[1] - 1.0).abs() < 1e-4);
-    }
-
-    #[test]
-    fn gap_is_zero_inside_field() {
-        let b = Aabb { min: [-100.0, -100.0, 0.0], max: [100.0, 100.0, 100.0] };
-        assert_eq!(field_gap(&b), 0.0);
-        let far = Aabb { min: [9000.0, 0.0, 0.0], max: [9100.0, 10.0, 10.0] };
-        assert!((field_gap(&far) - (9000.0 - FIELD_X)).abs() < 1e-3);
-    }
-
-    #[test]
-    fn sublevel_names() {
-        assert_eq!(sublevel_kind("Stadium_Field"), "field");
-        assert_eq!(sublevel_kind("Park_Sky"), "sky");
-        assert_eq!(sublevel_kind("Park_SFX"), "audio");
-        assert_eq!(sublevel_kind("Park_Trees"), "scenery");
-    }
-}
+#[path = "../../local_tests/upk/mapscan/tests.rs"]
+mod tests;

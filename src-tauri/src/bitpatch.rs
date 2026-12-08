@@ -225,11 +225,49 @@ fn splice_name_in_url(url: &str, new_name: &str) -> Option<String> {
     let end_rel = rest
         .find(|c: char| c == '?' || c == '&' || c == '/')
         .unwrap_or(rest.len());
-    let mut out = String::with_capacity(url.len() + new_name.len());
+    let encoded = encode_url_option(new_name);
+    if percent_decode(&rest[..end_rel]) == new_name || rest[..end_rel] == encoded {
+        return None;
+    }
+    let mut out = String::with_capacity(url.len() + encoded.len());
     out.push_str(&url[..start]);
-    out.push_str(new_name);
+    out.push_str(&encoded);
     out.push_str(&url[start + end_rel..]);
     Some(out)
+}
+
+/// A raw space or delimiter ends the option early in the game's URL parser,
+/// and the server then falls back to the name "Player".
+fn encode_url_option(value: &str) -> String {
+    let mut out = String::with_capacity(value.len());
+    for c in value.chars() {
+        match c {
+            ' ' | ':' | '?' | '&' | '/' | '#' | '=' | '%' | '"' => {
+                out.push_str(&format!("%{:02X}", c as u32));
+            }
+            _ => out.push(c),
+        }
+    }
+    out
+}
+
+fn percent_decode(s: &str) -> String {
+    let b = s.as_bytes();
+    let mut out = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] == b'%' && i + 2 < b.len() {
+            let hex = |c: u8| (c as char).to_digit(16);
+            if let (Some(hi), Some(lo)) = (hex(b[i + 1]), hex(b[i + 2])) {
+                out.push((hi * 16 + lo) as u8);
+                i += 3;
+                continue;
+            }
+        }
+        out.push(b[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
 }
 
 /// Build the raw FString field bits for an arbitrary string: a positive
@@ -321,171 +359,5 @@ pub fn repoint_c2s_name(data: &[u8], new_name: &str) -> Option<Vec<u8>> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn build_synthetic_packet(url: &str) -> Vec<u8> {
-        let mut w = BitWriter::default();
-        w.write_int(12345, UID_BITS_MAX);
-        w.write_int(777, MAX_PACKETID);
-
-        // filler bunch before the login bunch
-        w.write_bit(0);
-        w.write_bit(0);
-        w.write_bit(0);
-        w.write_int(5, MAX_CHANNELS);
-        let filler_bits = [1u8, 0, 1, 1, 0, 0, 1, 0, 1, 0, 1, 1];
-        w.write_int(filler_bits.len() as u64, MAX_PACKET_BITS);
-        w.write_raw_bits(&filler_bits);
-
-        // login bunch: reliable+open control-channel bunch carrying the
-        // connect URL as an FString, with a few extra non-byte-aligned bits
-        // padded around it like the real wire.
-        w.write_bit(0);
-        w.write_bit(1);
-        w.write_bit(1);
-        w.write_bit(0);
-        w.write_bit(1);
-        w.write_int(0, MAX_CHANNELS);
-        w.write_int(3, MAX_CHSEQ);
-        w.write_int(1, CHTYPE_MAX);
-
-        let field = build_fstring_field(url);
-        let mut payload_bits_vec = vec![1u8, 1, 0];
-        payload_bits_vec.extend_from_slice(&field);
-        payload_bits_vec.extend_from_slice(&[0u8, 1, 0, 1]);
-        w.write_int(payload_bits_vec.len() as u64, MAX_PACKET_BITS);
-        w.write_raw_bits(&payload_bits_vec);
-
-        // filler bunch after the login bunch, to prove downstream bits
-        // move correctly regardless of the length delta.
-        w.write_bit(0);
-        w.write_bit(0);
-        w.write_bit(0);
-        w.write_int(9, MAX_CHANNELS);
-        let filler2 = [0u8, 1, 1, 1, 0, 1, 0, 0, 1, 1, 0, 0, 1, 0, 1, 0, 1, 1, 1, 0];
-        w.write_int(filler2.len() as u64, MAX_PACKET_BITS);
-        w.write_raw_bits(&filler2);
-
-        w.finish_with_terminator()
-    }
-
-    fn decode_for_check(data: &[u8]) -> (u64, Vec<(usize, Vec<u8>)>) {
-        let n = payload_bits(data).unwrap();
-        let mut r = BitReader::new(data, n);
-        let _uid = r.read_int(UID_BITS_MAX).unwrap();
-        let packet_id = r.read_int(MAX_PACKETID).unwrap();
-        let mut bunches = Vec::new();
-        while r.pos < n {
-            if r.read_bit().unwrap() != 0 {
-                r.read_int(MAX_PACKETID).unwrap();
-                continue;
-            }
-            let control = r.read_bit().unwrap();
-            let open = if control != 0 { r.read_bit().unwrap() } else { 0 };
-            let _close = if control != 0 { r.read_bit().unwrap() } else { 0 };
-            let reliable = r.read_bit().unwrap();
-            let ch = r.read_int(MAX_CHANNELS).unwrap();
-            if reliable != 0 {
-                r.read_int(MAX_CHSEQ).unwrap();
-            }
-            if reliable != 0 || open != 0 {
-                r.read_int(CHTYPE_MAX).unwrap();
-            }
-            let bits = r.read_int(MAX_PACKET_BITS).unwrap() as usize;
-            let payload = r.read_raw_bits(bits).unwrap();
-            bunches.push((ch as usize, payload));
-        }
-        (packet_id, bunches)
-    }
-
-    fn extract_url(payload_bits_vec: &[u8]) -> Option<String> {
-        let bytes = pack_bits_to_bytes(payload_bits_vec);
-        find_name_field(&bytes, "").map(|(_, _, s)| s)
-    }
-
-    fn assert_round_trip(old_name: &str, new_name: &str) {
-        let base_url = format!("127.0.0.1:7777?Name={}&SplitscreenCount=1", old_name);
-        let packet = build_synthetic_packet(&base_url);
-
-        let (pid0, bunches0) = decode_for_check(&packet);
-        assert_eq!(pid0, 777);
-        assert_eq!(
-            bunches0.iter().find_map(|(_, p)| extract_url(p)).as_deref(),
-            Some(base_url.as_str())
-        );
-
-        let patched = repoint_c2s_name(&packet, new_name).expect("should find and patch the login bunch");
-
-        let (pid1, bunches1) = decode_for_check(&patched);
-        assert_eq!(pid1, 777, "packet_id must be unchanged");
-        assert_eq!(bunches1.len(), 3, "bunch count must be unchanged");
-        assert_eq!(bunches1[0].0, 5, "unrelated bunch before the edit must be unchanged");
-        assert_eq!(bunches1[2].0, 9, "unrelated bunch after the edit must be unchanged");
-
-        let expected = format!("127.0.0.1:7777?Name={}&SplitscreenCount=1", new_name);
-        assert_eq!(
-            bunches1.iter().find_map(|(_, p)| extract_url(p)).as_deref(),
-            Some(expected.as_str())
-        );
-    }
-
-    #[test]
-    fn non_ascii_name_is_sent_as_utf16() {
-        let packet = build_synthetic_packet("127.0.0.1:7777?Name=Bob&SplitscreenCount=1");
-        let patched = repoint_c2s_name(&packet, "Bjørn").expect("should patch");
-        let (_, bunches) = decode_for_check(&patched);
-        let field = pack_bits_to_bytes(&bunches[1].1[3..]);
-        let save_num = i32::from_le_bytes(field[..4].try_into().unwrap());
-        let expected = "127.0.0.1:7777?Name=Bjørn&SplitscreenCount=1";
-        let units: Vec<u16> = expected.encode_utf16().chain(std::iter::once(0)).collect();
-        assert_eq!(save_num, -(units.len() as i32));
-        let decoded: Vec<u16> = field[4..4 + units.len() * 2]
-            .chunks_exact(2)
-            .map(|c| u16::from_le_bytes([c[0], c[1]]))
-            .collect();
-        assert_eq!(decoded, units);
-    }
-
-    #[test]
-    fn shorter_name() {
-        assert_round_trip("Bob", "X");
-    }
-
-    #[test]
-    fn longer_name() {
-        assert_round_trip("Bob", "Alexandria");
-    }
-
-    #[test]
-    fn much_longer_name_crosses_bit_width_threshold() {
-        assert_round_trip("A", "ThisNameIsWayLongerThanTheOriginalOneHere123");
-    }
-
-    #[test]
-    fn much_shorter_name() {
-        assert_round_trip("ReallyLongOriginalPlayerNameHere", "Al");
-    }
-
-    #[test]
-    fn identity_same_length() {
-        assert_round_trip("Same", "Same");
-    }
-
-    #[test]
-    fn no_login_bunch_returns_none() {
-        let mut w = BitWriter::default();
-        w.write_int(1, UID_BITS_MAX);
-        w.write_int(42, MAX_PACKETID);
-        w.write_bit(0);
-        w.write_bit(0);
-        w.write_bit(0);
-        w.write_int(3, MAX_CHANNELS);
-        let filler = [1u8, 0, 1, 0, 1, 0, 1, 0];
-        w.write_int(filler.len() as u64, MAX_PACKET_BITS);
-        w.write_raw_bits(&filler);
-        let packet = w.finish_with_terminator();
-
-        assert!(repoint_c2s_name(&packet, "Whatever").is_none());
-    }
-}
+#[path = "../local_tests/bitpatch/tests.rs"]
+mod tests;

@@ -467,23 +467,5 @@ pub fn open_log_folder(app: AppHandle) -> Result<(), String> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn clean_exit_removes_marker_without_deadlocking() {
-        let dir = std::env::temp_dir().join(format!("vrl-clean-exit-{}", std::process::id()));
-        fs::create_dir_all(&dir).unwrap();
-        fs::write(session_marker(&dir), "x").unwrap();
-        let previous = std::mem::replace(&mut *LOG_DIR.lock().unwrap(), Some(dir.clone()));
-        let (tx, rx) = std::sync::mpsc::channel();
-        std::thread::spawn(move || {
-            mark_clean_exit();
-            let _ = tx.send(());
-        });
-        rx.recv_timeout(std::time::Duration::from_secs(5)).expect("mark_clean_exit deadlocked");
-        assert!(!session_marker(&dir).exists());
-        *LOG_DIR.lock().unwrap() = previous;
-        let _ = fs::remove_dir_all(dir);
-    }
-}
+#[path = "../local_tests/applog/tests.rs"]
+mod tests;

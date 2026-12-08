@@ -991,24 +991,5 @@ pub fn bakkes_download_interceptor()
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn minted_session_verifies() {
-        let tok = mint_session_token();
-        let payload = verify_session_token(&tok).expect("minted token must verify");
-        assert_eq!(payload.get("steam_id").and_then(|v: &serde_json::Value| v.as_str()), Some("local"));
-    }
-
-    #[test]
-    fn forged_session_rejected() {
-        type HmacSha256 = Hmac<Sha256>;
-        let payload = serde_json::json!({ "steam_id": "x", "exp": now_secs() + 60 });
-        let p_b64 = URL_SAFE_NO_PAD.encode(payload.to_string().as_bytes());
-        let mut mac = HmacSha256::new_from_slice(b"wrong-key").unwrap();
-        mac.update(format!("v1.{}", p_b64).as_bytes());
-        let bad = format!("v1.{}.{}", p_b64, URL_SAFE_NO_PAD.encode(mac.finalize().into_bytes()));
-        assert!(verify_session_token(&bad).is_err());
-    }
-}
+#[path = "../local_tests/workshop/tests.rs"]
+mod tests;

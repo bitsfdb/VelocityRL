@@ -250,51 +250,5 @@ fn ipv4_checksum(header: &[u8]) -> u16 {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::udp_proxy::UdpCaptureEntry;
-
-    fn entry(direction: &str, endpoint: &str, payload: &[u8]) -> UdpCaptureEntry {
-        UdpCaptureEntry {
-            timestamp: "2026-11-18T12:00:00Z".into(),
-            direction: direction.into(),
-            endpoint: endpoint.into(),
-            encrypted: true,
-            decrypted: true,
-            payload: payload.to_vec(),
-            raw_wire: payload.to_vec(),
-        }
-    }
-
-    #[test]
-    fn test_pcap_has_header_and_records() {
-        let packets = vec![
-            entry("C2S", "203.0.113.10:7000", b"hello"),
-            entry("S2C", "203.0.113.10:7000", b"world"),
-        ];
-        let pcap = build_pcap(&packets);
-        assert_eq!(&pcap[..4], &0xA1B2C3D4u32.to_le_bytes());
-        assert_eq!(&pcap[20..24], &1u32.to_le_bytes());
-
-        let mut offset = 24;
-        for expected in [b"hello".as_slice(), b"world".as_slice()] {
-            let incl_len = u32::from_le_bytes(pcap[offset + 8..offset + 12].try_into().unwrap()) as usize;
-            assert_eq!(incl_len, 14 + 20 + 8 + expected.len());
-            let frame = &pcap[offset + 16..offset + 16 + incl_len];
-            assert_eq!(&frame[14 + 20 + 8..], expected);
-            offset += 16 + incl_len;
-        }
-    }
-
-    #[test]
-    fn test_ipv4_checksum_is_valid() {
-        let mut header = [0u8; 20];
-        header[0] = 0x45;
-        header[2..4].copy_from_slice(&40u16.to_be_bytes());
-        header[8] = 64;
-        header[9] = 17;
-        let checksum = ipv4_checksum(&header);
-        header[10..12].copy_from_slice(&checksum.to_be_bytes());
-        assert_eq!(ipv4_checksum(&header), 0);
-    }
-}
+#[path = "../local_tests/network_dump/tests.rs"]
+mod tests;

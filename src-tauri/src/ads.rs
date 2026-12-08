@@ -182,25 +182,5 @@ pub fn ads_clear_image(shape: String) -> Result<AdsState, String> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn serves_each_zone_shape() {
-        assert_eq!(shape_for_zone(401), "4x1");
-        assert_eq!(shape_for_zone(101), "1x2");
-        assert_eq!(shape_for_zone(405), "2x1");
-        assert!(served_png("/rlim/ad/999.png").is_none());
-    }
-
-    #[test]
-    fn replaces_ads_and_keeps_reply() {
-        let out = patch_reply(br#"{"Result":{"Ads":[],"Other":1}}"#);
-        let v: serde_json::Value = serde_json::from_slice(&out).unwrap();
-        assert_eq!(v["Result"]["Ads"].as_array().unwrap().len(), ZONES.len());
-        assert_eq!(v["Result"]["Other"], 1);
-        assert_eq!(v["Result"]["Ads"][0]["ZoneID"], 101);
-        let fresh: serde_json::Value = serde_json::from_slice(&patch_reply(b"not json")).unwrap();
-        assert!(fresh["Result"]["Ads"].is_array());
-    }
-}
+#[path = "../local_tests/ads/tests.rs"]
+mod tests;

@@ -295,53 +295,6 @@ async fn sync_inner(app: Option<&tauri::AppHandle>, game: &Path, force: bool) ->
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    fn manifest() -> PrepatchedManifest {
-        serde_json::from_value(serde_json::json!({"game_version":"build-a", "files": {
-            "TAGame.upk":{"sha256":"a".repeat(64),"size":42,"url":"/v2/rl/prepatched/TAGame.upk"},
-            "ProjectX.upk":{"sha256":"b".repeat(64),"size":42,"url":"/v2/rl/prepatched/ProjectX.upk"}
-        }})).unwrap()
-    }
-    #[test] fn rejects_mismatch_alias_and_incomplete_release() {
-        let mut m = manifest(); m.prime_version = "build-b".into();
-        assert!(validate_manifest(&m, "build-b").is_err());
-        assert!(validate_manifest(&m, "build-a").is_ok());
-        m.files.remove("ProjectX.upk"); assert!(validate_manifest(&m, "build-a").is_err());
-    }
-    #[test] fn rejects_bad_hash_size_paths_and_remote_hosts() {
-        for url in ["http://api.velocityrl.tech/v2/rl/prepatched/a", "https://evil.test/a", "//evil.test/a", "/v2/rl/prepatched/../../a"] {
-            assert!(artifact_url(url).is_err(), "{url}");
-        }
-        let mut m = manifest(); m.files.get_mut("TAGame.upk").unwrap().size = 0;
-        assert!(validate_manifest(&m, "build-a").is_err());
-        let mut m = manifest(); m.files.get_mut("TAGame.upk").unwrap().sha256 = "z".repeat(64);
-        assert!(validate_manifest(&m, "build-a").is_err());
-        let mut m = manifest(); let file = m.files.remove("TAGame.upk").unwrap(); m.files.insert("../TAGame.upk".into(), file);
-        assert!(validate_manifest(&m, "build-a").is_err());
-    }
-    #[test] fn interrupted_install_recovers_originals_and_refuses_cross_version_restore() {
-        let root = std::env::temp_dir().join(format!("vrl-transaction-{}-{}", std::process::id(), rand::random::<u64>()));
-        let stage = root.join("stage"); fs::create_dir_all(&stage).unwrap();
-        fs::write(root.join("TAGame.upk"), b"partial-new").unwrap();
-        fs::write(stage.join("TAGame.upk.original"), b"original").unwrap();
-        save_journal(&stage, &Journal {version:"a".into(),files:vec!["TAGame.upk".into()],committed:false}).unwrap();
-        assert!(recover(&root, &stage, "b").is_err());
-        assert_eq!(fs::read(root.join("TAGame.upk")).unwrap(), b"partial-new");
-        recover(&root, &stage, "a").unwrap();
-        assert_eq!(fs::read(root.join("TAGame.upk")).unwrap(), b"original");
-        recover(&root, &stage, "a").unwrap();
-        fs::remove_dir_all(root).unwrap();
-    }
-    #[test] fn completed_install_is_not_rolled_back_after_restart() {
-        let root = std::env::temp_dir().join(format!("vrl-completed-{}-{}", std::process::id(), rand::random::<u64>()));
-        let stage = root.join("stage"); fs::create_dir_all(&stage).unwrap();
-        fs::write(root.join("TAGame.upk"), b"verified-new").unwrap();
-        fs::write(stage.join("TAGame.upk.original"), b"old").unwrap();
-        save_journal(&stage, &Journal {version:"a".into(),files:vec!["TAGame.upk".into()],committed:true}).unwrap();
-        recover(&root, &stage, "b").unwrap();
-        assert_eq!(fs::read(root.join("TAGame.upk")).unwrap(), b"verified-new");
-        fs::remove_dir_all(root).unwrap();
-    }
-}
+#[path = "../local_tests/prepatched/tests.rs"]
+mod tests;
 

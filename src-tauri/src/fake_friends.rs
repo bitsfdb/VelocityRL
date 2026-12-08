@@ -134,13 +134,5 @@ pub fn fake_friends_remove(account_id: String) -> Result<Vec<FakeFriend>, String
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn matches_only_the_friends_list() {
-        assert!(is_friends_list("/epic/friends/v1/5eec9436f96143ae8d630433425538c1"));
-        assert!(!is_friends_list("/epic/friends/v1/5eec9436f96143ae8d630433425538c1/blocklist"));
-        assert!(!is_friends_list("/epic/presence/v1/x"));
-    }
-}
+#[path = "../local_tests/fake_friends/tests.rs"]
+mod tests;

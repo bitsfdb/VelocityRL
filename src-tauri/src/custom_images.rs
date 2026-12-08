@@ -448,18 +448,6 @@ fn set_boost_teams(blue: Option<String>, orange: Option<String>) -> Result<BTree
     crate::rlim_cfg::save(&changes)
 }
 
-/// Use a boost pack for "both" teams, or only for "blue" or "orange".
-#[tauri::command]
-pub fn apply_boost_team(id: String, team: String) -> Result<BTreeMap<String, String>, String> {
-    let (blue, orange) = boost_teams();
-    match team.as_str() {
-        "both" => set_boost_teams(Some(id), None),
-        "blue" => set_boost_teams(Some(id), orange),
-        "orange" => set_boost_teams(blue, Some(id)),
-        _ => Err("Unknown team".into()),
-    }
-}
-
 /// Make a library pack the active decal or ball.
 #[tauri::command]
 pub fn apply_custom_pack(id: String) -> Result<BTreeMap<String, String>, String> {
@@ -544,75 +532,5 @@ pub fn served_png(path: &str) -> Option<Vec<u8>> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn parses_flat_boost_pack() {
-        let text = "{
-	\"2025 rlcs blue\": {
-        \"Background\": \"rlcs.png\",
-        \"Fill\": \"rlcsblue.png\",
-        \"Tint\": \"tint.png\",
-		\"Glow\": \"tint.png\"
-    }
-}";
-        let packs = parse_pack_json(text).unwrap();
-        assert_eq!(packs.len(), 1);
-        assert_eq!(packs[0].kind, Kind::Boost);
-        assert_eq!(packs[0].name, "2025 rlcs blue");
-        let codes: Vec<_> = packs[0].files.iter().map(|(c, f)| format!("{c}={f}")).collect();
-        assert_eq!(codes, ["BG=rlcs.png", "FL=rlcsblue.png", "TP=tint.png", "GL=tint.png"]);
-    }
-
-    #[test]
-    fn parses_decal_pack_with_leading_tab() {
-        let defs = parse_pack_json("\t{\n \"Fennec - Printstream\": { \"BodyID\": 4284, \"SkinID\": 0,\n \"Chassis\": {\"Masks\": \"\", \"Diffuse\": \"\"},\n \"Body\": {\"Diffuse\": \"d.png\", \"Skin\": \"s.png\"} } }").unwrap();
-        assert_eq!(defs.len(), 1);
-        assert_eq!(defs[0].name, "Fennec - Printstream");
-        assert_eq!(defs[0].kind, Kind::Decal);
-        assert_eq!(defs[0].body, Some(4284));
-        let codes: Vec<&str> = defs[0].files.iter().map(|(c, _)| c.as_str()).collect();
-        assert_eq!(codes, ["BD", "BS"]);
-    }
-
-    #[test]
-    fn parses_ball_pack() {
-        let defs = parse_pack_json(r#"{ "DIG 2026 Ball": { "Group": "", "Params": { "Diffuse": "b.png", "Normal": "n.png" } } }"#).unwrap();
-        assert_eq!(defs[0].kind, Kind::Ball);
-        let codes: Vec<&str> = defs[0].files.iter().map(|(c, _)| c.as_str()).collect();
-        assert_eq!(codes, ["D", "N"]);
-    }
-
-    #[test]
-    fn rejects_non_pack_json() {
-        assert!(parse_pack_json(r#"{ "name": "x" }"#).is_err());
-        assert!(parse_pack_json("[1,2]").is_err());
-        assert!(parse_pack_json("not json").is_err());
-    }
-
-    #[test]
-    fn zip_keys_ignore_case_and_separators() {
-        assert_eq!(zip_key("Pack\\Printstream_FEN_Diffuse.png"), "pack/printstream_fen_diffuse.png");
-    }
-
-    #[test]
-    fn slot_lookup_ignores_case() {
-        // Lowercased by the proxy: still a known slot (file may not exist here).
-        let p = "/rlim/decal/abc/bd.png";
-        let rest = p.strip_prefix("/rlim/").unwrap();
-        let slot = rest.split('/').nth(2).unwrap().split(['.', '?']).next().unwrap().to_ascii_uppercase();
-        assert!(DECAL_SLOTS.iter().any(|(c, _, _)| *c == slot));
-    }
-
-    #[test]
-    fn serves_only_known_slots() {
-        assert!(served_png("/rlim/decal/abc/XX.png").is_none());
-        assert!(served_png("/rlim/other/abc/D.png").is_none());
-    }
-
-    #[test]
-    fn library_ids_are_hex_only() {
-        assert!(read_entry("../../etc").is_none());
-    }
-}
+#[path = "../local_tests/custom_images/tests.rs"]
+mod tests;

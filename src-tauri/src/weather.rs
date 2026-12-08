@@ -329,14 +329,5 @@ pub async fn weather_set(app: tauri::AppHandle, arena: String, variant: Option<S
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn arena_ids_are_unique() {
-        let mut ids: Vec<_> = ARENAS.iter().map(|a| a.id).collect();
-        ids.sort();
-        ids.dedup();
-        assert_eq!(ids.len(), ARENAS.len());
-    }
-}
+#[path = "../local_tests/weather/tests.rs"]
+mod tests;

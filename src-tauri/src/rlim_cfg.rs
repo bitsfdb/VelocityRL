@@ -222,48 +222,5 @@ pub fn next_line() -> String {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn keys_match_hook_protocol_order() {
-        assert_eq!(KEYS[0], "RLIM.MMR.v1");
-        assert_eq!(KEYS[1], "RLIM.MMRSource.v1");
-        assert_eq!(KEYS[2], "RLIM.MMRWho.v1");
-        assert_eq!(KEYS[3], "RLIM.HudFps.v1");
-        assert_eq!(KEYS[4], "RLIM.HudBall.v1");
-        assert_eq!(KEYS[5], "RLIM.HudBallUnit.v1");
-        assert_eq!(KEYS[9], "RLIM.HudBallPos.v1");
-        assert_eq!(KEYS[10], "RLIM.HudA.v1");
-        assert_eq!(KEYS[11], "RLIM.BallImg.v1");
-        assert_eq!(KEYS[12], "RLIM.BallSlots.v1");
-        assert_eq!(KEYS[13], "RLIM.DecalImg.v1");
-        assert_eq!(KEYS[14], "RLIM.DecalSlots.v1");
-        assert_eq!(KEYS[15], "RLIM.DecalBody.v1");
-        assert_eq!(KEYS[16], "RLIM.AnonCars.v1");
-        for s in 0..16 {
-            assert_eq!(KEYS[17 + s], format!("RLIM.AnonLook.v1.{s}"));
-        }
-    }
-
-    #[test]
-    fn rejects_bad_values() {
-        assert!(valid_value("RLIM.AnonCars.v1", "3"));
-        assert!(!valid_value("RLIM.AnonCars.v1", "4"));
-        assert!(valid_value("RLIM.AnonLook.v1.0", ""));
-        assert!(valid_value("RLIM.AnonLook.v1.0", "4284"));
-        assert!(!valid_value("RLIM.AnonLook.v1.0", "12;RLIM.MMR.v1=1"));
-        assert!(!valid_value("RLIM.Name.v1", "x"));
-    }
-
-    #[test]
-    fn changed_keys_are_sent_before_the_rotation() {
-        let mut q = PENDING.lock().unwrap();
-        q.clear();
-        q.push_back("RLIM.AnonCars.v1".to_string());
-        drop(q);
-        assert!(next_line().starts_with("RLIM.AnonCars.v1="));
-        let rotated = next_line();
-        assert!(KEYS.iter().any(|k| rotated.starts_with(&format!("{k}="))));
-    }
-}
+#[path = "../local_tests/rlim_cfg/tests.rs"]
+mod tests;

@@ -441,57 +441,6 @@ pub fn compress_bc3(img: &RgbaImage) -> Vec<u8> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn test_parse_alphaconsole_json_schema() {
-        let sample_json = r#"{
-            "Ghost Gaming Fennec": {
-                "BodyID": 4284,
-                "SkinID": 0,
-                "Chassis": {
-                    "Masks": "",
-                    "Diffuse": ""
-                },
-                "Body": {
-                    "Diffuse": "fennec_diffuse.png",
-                    "Skin": "fennec_skin.png",
-                    "Normal": ""
-                }
-            }
-        }"#;
-
-        let parsed = parse_decal_json(sample_json, None).unwrap();
-        assert_eq!(parsed.decal_name, "Ghost Gaming Fennec");
-        assert_eq!(parsed.car_id, 4284);
-        assert_eq!(parsed.car_name, "Fennec");
-        assert_eq!(parsed.package_name, "body_grain_SF");
-        assert_eq!(parsed.diffuse_path.as_deref(), Some("fennec_diffuse.png"));
-        assert_eq!(parsed.skin_path.as_deref(), Some("fennec_skin.png"));
-    }
-
-    #[test]
-    fn test_pack_metallic_roughness_mask() {
-        let img = pack_metallic_roughness_mask(None, None, 64, 64).unwrap();
-        assert_eq!(img.width(), 64);
-        assert_eq!(img.height(), 64);
-        let pixel = img.get_pixel(0, 0);
-        // Red = Metallic (0), Green = Roughness (128), Blue = AO (255), Alpha = Decal Mask (255)
-        assert_eq!(pixel.0[0], 0);
-        assert_eq!(pixel.0[1], 128);
-        assert_eq!(pixel.0[2], 255);
-        assert_eq!(pixel.0[3], 255);
-    }
-
-    #[test]
-    fn test_car_id_mappings() {
-        assert_eq!(car_id_to_package(23), "Body_Octane_SF");
-        assert_eq!(car_id_to_package(4284), "body_grain_SF");
-        assert_eq!(car_id_to_package(403), "body_musclecar_SF");
-        assert_eq!(car_id_to_name(23), "Octane");
-        assert_eq!(car_id_to_name(4284), "Fennec");
-        assert_eq!(car_id_to_name(403), "Dominus");
-    }
-}
+#[path = "../../local_tests/upk/decal_compiler/tests.rs"]
+mod tests;
 

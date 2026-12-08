@@ -536,40 +536,5 @@ pub fn apply_rlim_suite(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn test_rlim_worldinfo_tick_bytecode_structure() {
-        let (bc, sz) = emit_rlim_worldinfo_tick_bytecode(64);
-        assert_eq!(sz, 64);
-        assert_eq!(bc[0], opcodes::EX_NOTHING);
-        assert_eq!(bc[2], opcodes::EX_RETURN);
-        assert_eq!(bc[63], opcodes::EX_END_OF_SCRIPT);
-    }
-
-    #[test]
-    fn test_rlim_settimer_bytecode_structure() {
-        let (bc, sz) = emit_rlim_settimer_bytecode(0.25, 48);
-        assert_eq!(sz, 48);
-        assert_eq!(bc[0], opcodes::EX_NOTHING);
-        assert_eq!(bc[1], opcodes::EX_FINAL_FUNCTION);
-        let token = i32::from_le_bytes(bc[2..6].try_into().unwrap());
-        assert_eq!(token, 280); // Actor.SetTimer
-        assert_eq!(bc[6], opcodes::EX_FLOAT_CONST);
-        let rate = f32::from_le_bytes(bc[7..11].try_into().unwrap());
-        assert_eq!(rate, 0.25);
-        assert_eq!(bc[11], opcodes::EX_TRUE_CONST);
-        assert_eq!(bc[12], opcodes::EX_END_FUNCTION_PARMS);
-        assert_eq!(bc[13], opcodes::EX_RETURN);
-        assert_eq!(bc[47], opcodes::EX_END_OF_SCRIPT);
-    }
-
-    #[test]
-    fn test_rlim_bridge_timer_config_defaults() {
-        let cfg = RlimBridgeTimerConfig::default();
-        assert!(cfg.enabled);
-        assert_eq!(cfg.rate, 0.25);
-        assert_eq!(cfg.function_name, "CheckBridge");
-    }
-}
+#[path = "../../local_tests/upk/rlim_engine/tests.rs"]
+mod tests;

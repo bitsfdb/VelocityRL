@@ -139,3 +139,6 @@ itemdumper/
 # Keep the CA private key local-only; ship leaf keys with the certs.
 !src-tauri/resources/certs/leaf_*.key
 resources/engine_objects.json
+
+# Tests stay local
+/src-tauri/local_tests/

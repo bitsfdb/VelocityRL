@@ -160,25 +160,5 @@ pub fn loadout_presets_import(path: String) -> Result<Vec<NamedLoadout>, String>
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    const SAMPLE: &str = "Default\tBAJKA/BCBAAA\r\n========================\tBAJKA/BCBAAA\r\nOctane- 20XX\txAqHCFwABAKlQUCYBRggADIArAIAAAAELgACgdIgIMwCDBAAHwEAAAAAAA==\r\nFennec - Anodized V1\tRAxGCvBCHMTAQmaAADgfEJhDgBaAAP9U70ABXoiDGFjIDBAA5wMCcwgw0goAgGYQAA==\r\n";
-
-    #[test]
-    fn reads_presets_file_and_skips_separators() {
-        let list = parse_presets(SAMPLE);
-        let names: Vec<_> = list.iter().map(|l| l.name.as_str()).collect();
-        assert_eq!(names, ["Default", "Octane- 20XX", "Fennec - Anodized V1"]);
-        assert_eq!(list[0].loadout.blue, [LoadoutItem { slot: 0, product_id: 4284, paint: 0 }]);
-        let octane = &list[1].loadout;
-        assert!(octane.blue.iter().any(|i| i.slot == 0 && i.product_id == 23), "Octane body: {:?}", octane.blue);
-        assert!(octane.blue.iter().all(|i| i.paint <= 18));
-    }
-
-    #[test]
-    fn rejects_damaged_codes() {
-        assert!(decode("xAqHCFwABAKlQUCYBRggADIArAIAAAAELgACgdIgIMwCDBAAHwEAAAAAAB==").is_err());
-        assert!(decode("hello").is_err());
-    }
-}
+#[path = "../local_tests/loadout_code/tests.rs"]
+mod tests;
