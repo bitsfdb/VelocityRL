@@ -936,7 +936,6 @@ async function init() {
             if (paneId === 'custom-palette-pane') initMiscTab();
             if (paneId === 'custom-decals-pane') initDecalsTab();
             if (paneId === 'custom-boost-pane') initBoostMeterTab();
-            if (paneId === 'custom-hudskin-pane') { initHudSkins(); hudSkinRefresh(); initBoostMaker(); }
             if (paneId === 'custom-ads-pane') initAds();
             if (paneId === 'custom-friends-pane') initFakeFriends();
             if (paneId === 'custom-balls-pane') initBallsTab();

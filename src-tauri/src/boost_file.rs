@@ -154,20 +154,13 @@ fn remove(cooked: &Path) -> Result<(), String> {
     Ok(())
 }
 
-/// Match the game file to the active pack (`active`: VelocityRL is running).
-pub fn sync(active: bool) -> Result<(), String> {
+/// Restore the stock boost meter. The custom boost-meter feature was removed,
+/// so the override is never installed: this only ever takes an old override
+/// back out and restores the game's own file.
+pub fn sync(_active: bool) -> Result<(), String> {
     let Some(cooked) = COOKED.lock().ok().and_then(|d| d.clone()) else { return Ok(()) };
     let _guard = LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let images = crate::custom_images::active_boost_images();
-    let result = if active && !images.is_empty() {
-        // A failed rebuild (e.g. the game updated its HUD) must not leave an
-        // override from an older game version behind.
-        install(&cooked, &images).inspect_err(|_| {
-            let _ = remove(&cooked);
-        })
-    } else {
-        remove(&cooked)
-    };
+    let result = remove(&cooked);
     if let Err(e) = &result {
         crate::applog::event(&format!("boost meter: {e}"));
     }

@@ -478,7 +478,6 @@
                      <button type="button" class="subtab-btn" data-subtab="custom-hud-pane">HUD</button>
                      <button type="button" class="subtab-btn" data-subtab="custom-match-pane">After match</button>
                      <button type="button" class="subtab-btn" data-subtab="custom-ads-pane">Banners</button>
-                     <button type="button" class="subtab-btn" data-subtab="custom-hudskin-pane">Boost meter</button>
                      <button type="button" class="subtab-btn" data-subtab="custom-images-pane">Decal &amp; Ball</button>
                      <button type="button" class="subtab-btn" data-subtab="custom-anon-pane">Anonymize</button>
                 </div>
@@ -811,81 +810,6 @@
                     </div>
                     <h3 class="rlim-lib-title">Library</h3>
                     <div id="rlim-library" class="rlim-library"><p class="rlim-cfg-note">No packs yet. Import one above.</p></div>
-                </div>
-
-                <div id="custom-hudskin-pane" class="subtab-pane">
-                    <h2 class="section-title">Boost meter</h2>
-                    <p class="section-desc">Colors and image of the boost meter in the bottom right. Only you see it.</p>
-                    <p class="rlim-img-info" id="hud-skin-boost-active">Nothing applied</p>
-                    <div class="card spoof-card rlim-cfg-card">
-                        <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
-                            <div style="flex:1;min-width:0;">
-                                <h3 class="rlim-img-title" style="margin:0;">Boost meter packs (.zip)</h3>
-                                <p class="field-hint" style="margin:4px 0 0;">Every boost meter inside shows up below: one click and it's applied. In game, turn off Settings → Interface → Team-Colored Boost Meter, or the game tints them blue or orange.</p>
-                            </div>
-                            <button type="button" class="action-btn" id="hud-pack-import">Import .zip</button>
-                        </div>
-                        <div id="hud-pack-list" class="rlim-library" style="margin-top:10px;"></div>
-                    </div>
-                    <div class="card spoof-card rlim-cfg-card" id="boost-maker">
-                        <h3 class="rlim-img-title" style="margin:0 0 12px;">Or make your own with colors</h3>
-                        <div style="display:grid;grid-template-columns:minmax(220px,300px) 1fr;gap:18px;align-items:start;">
-                            <div style="display:flex;flex-direction:column;gap:10px;align-items:center;">
-                                <div style="width:100%;aspect-ratio:1;border-radius:12px;background:#0d0e11;display:flex;align-items:center;justify-content:center;">
-                                    <img id="boost-preview" alt="Boost meter preview" style="width:86%;height:86%;object-fit:contain;">
-                                </div>
-                                <div style="display:flex;gap:6px;">
-                                    <button type="button" class="action-btn" data-boost-view="preview">Preview</button>
-                                    <button type="button" class="action-btn action-btn-secondary" data-boost-view="original">Original</button>
-                                </div>
-                                <p class="field-hint" style="text-align:center;margin:0;">Preview of a full meter. In game the fill lights up as you get boost.</p>
-                            </div>
-                            <div style="display:flex;flex-direction:column;gap:8px;min-width:0;">
-                                <span class="rlim-cfg-label">Ready-made styles</span>
-                                <div id="boost-presets" style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:6px;"></div>
-                                <div class="boost-row" style="display:flex;align-items:center;gap:12px;padding:10px 12px;border:1px solid var(--border);border-radius:8px;">
-                                    <div style="flex:1;min-width:0;"><div class="switch-title">Top color</div><div class="field-hint">The fill fades from this color…</div></div>
-                                    <input type="color" data-boost-color="fill_a" value="#ffc23a" style="width:44px;height:30px;border:none;background:none;padding:0;cursor:pointer;">
-                                </div>
-                                <div class="boost-row" style="display:flex;align-items:center;gap:12px;padding:10px 12px;border:1px solid var(--border);border-radius:8px;">
-                                    <div style="flex:1;min-width:0;"><div class="switch-title">Bottom color</div><div class="field-hint">…to this one, going down the ring.</div></div>
-                                    <input type="color" data-boost-color="fill_b" value="#ff6a1a" style="width:44px;height:30px;border:none;background:none;padding:0;cursor:pointer;">
-                                </div>
-                                <div class="boost-row" style="display:flex;align-items:center;gap:12px;padding:10px 12px;border:1px solid var(--border);border-radius:8px;">
-                                    <div style="flex:1;min-width:0;"><div class="switch-title">Team part</div><div class="field-hint">Off: the game colors it with your team color, as usual.</div></div>
-                                    <label class="switch-row" style="margin:0;"><input type="checkbox" class="switch-input" data-boost-on="tint" role="switch"><span class="switch-ui" aria-hidden="true"><span class="switch-track"><span class="switch-thumb"></span></span></span></label><input type="color" data-boost-color="tint" value="#ffffff" style="width:44px;height:30px;border:none;background:none;padding:0;cursor:pointer;">
-                                </div>
-                                <div class="boost-row" style="display:flex;align-items:center;gap:12px;padding:10px 12px;border:1px solid var(--border);border-radius:8px;">
-                                    <div style="flex:1;min-width:0;"><div class="switch-title">Lines</div><div class="field-hint">The thin lines of the ring and disc.</div></div>
-                                    <label class="switch-row" style="margin:0;"><input type="checkbox" class="switch-input" data-boost-on="lines" role="switch"><span class="switch-ui" aria-hidden="true"><span class="switch-track"><span class="switch-thumb"></span></span></span></label><input type="color" data-boost-color="lines" value="#ffffff" style="width:44px;height:30px;border:none;background:none;padding:0;cursor:pointer;">
-                                </div>
-                                <div class="boost-row" style="display:flex;align-items:center;gap:12px;padding:10px 12px;border:1px solid var(--border);border-radius:8px;">
-                                    <div style="flex:1;min-width:0;"><div class="switch-title">Background disc</div><div class="field-hint">The dark disc behind the number.</div></div>
-                                    <label class="switch-row" style="margin:0;"><input type="checkbox" class="switch-input" data-boost-on="bg" role="switch"><span class="switch-ui" aria-hidden="true"><span class="switch-track"><span class="switch-thumb"></span></span></span></label><input type="color" data-boost-color="bg" value="#101014" style="width:44px;height:30px;border:none;background:none;padding:0;cursor:pointer;">
-                                </div>
-                                <div class="boost-row" style="display:flex;align-items:center;gap:12px;padding:6px 12px;">
-                                    <span class="field-hint" style="min-width:110px;">Disc opacity</span>
-                                    <input type="range" min="0" max="100" value="100" data-boost-range="bg_alpha" style="flex:1;">
-                                    <span class="field-hint" data-boost-range-value="bg_alpha" style="width:40px;text-align:right;">100%</span>
-                                </div>
-                                <div class="boost-row" style="display:flex;align-items:center;gap:12px;padding:10px 12px;border:1px solid var(--border);border-radius:8px;">
-                                    <div style="flex:1;min-width:0;"><div class="switch-title">Center image</div><div class="field-hint" id="boost-image-name">A logo or photo inside the disc, under the boost number. Square works best.</div></div>
-                                    <button type="button" class="action-btn action-btn-secondary" id="boost-image-pick">Choose image</button>
-                                    <button type="button" class="action-btn action-btn-secondary" id="boost-image-remove" disabled>Remove</button>
-                                </div>
-                                <div class="boost-row" style="display:flex;align-items:center;gap:12px;padding:6px 12px;">
-                                    <span class="field-hint" style="min-width:110px;">Image opacity</span>
-                                    <input type="range" min="0" max="100" value="100" data-boost-range="image_alpha" style="flex:1;">
-                                    <span class="field-hint" data-boost-range-value="image_alpha" style="width:40px;text-align:right;">100%</span>
-                                </div>
-                                <div class="rlim-img-actions" style="margin-top:6px;">
-                                    <button type="button" class="action-btn" id="boost-style-apply">Apply</button>
-                                    <button type="button" class="action-btn action-btn-secondary" data-hud-clear="boost">Restore original</button>
-                                </div>
-                                <p class="field-hint" style="margin:0;">Close Rocket League before applying, or it applies the next time VelocityRL starts it. The game file isn't touched: VelocityRL writes a copy in CookedPCConsole\mods.</p>
-                            </div>
-                        </div>
-                    </div>
                 </div>
 
                 <div id="custom-ads-pane" class="subtab-pane">
