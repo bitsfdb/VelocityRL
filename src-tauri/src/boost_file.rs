@@ -6,9 +6,9 @@
  * unauthorized rebranding or stripping of this copyright notice is strictly prohibited.
  */
 //! Custom boost meter: the HUD movie draws the meter from four DXT5 textures
-//! stored in GFX_Hud_SF.upk. The game file is only read: the active boost
-//! pack's images go into an override copy in `CookedPCConsole\mods`, which the
-//! game loads in its place. It follows the vanilla switch: the copy is there
+//! stored in GFX_Hud_SF.upk. The game file is only read (and renamed aside
+//! while the override is active): the active boost pack's images go into an
+//! override copy in `CookedPCConsole\mods`, which the game loads in its place. It follows the vanilla switch: the copy is there
 //! while the proxy runs and removed when it stops.
 
 use crate::upk::{mapscan, package::Package};
@@ -110,14 +110,31 @@ fn locked(e: &std::io::Error) -> String {
     }
 }
 
+/// The game's own file while the override is active, renamed so only one
+/// package named GFX_Hud_SF exists (two give an "Ambiguous package name"
+/// error at startup). Its bytes are never changed.
+const PARKED: &str = "GFX_Hud_SF.upk.vrl_bak";
+
 fn install(cooked: &Path, images: &std::collections::BTreeMap<String, PathBuf>) -> Result<(), String> {
-    let stock = cooked.join(FILE);
+    let original = cooked.join(FILE);
+    let parked = cooked.join(PARKED);
+    let stock = if parked.exists() { parked.clone() } else { original.clone() };
     let bytes = std::fs::read(&stock).map_err(|e| format!("{}: {e}", stock.display()))?;
     let patched = build(&bytes, images)?;
     let dir = cooked.join(MODS);
     std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     let tmp = dir.join(format!("{FILE}.tmp"));
     std::fs::write(&tmp, &patched).map_err(|e| format!("{}: {e}", tmp.display()))?;
+    if original.exists() {
+        if parked.exists() {
+            let _ = std::fs::remove_file(&tmp);
+            return Err(format!("both {FILE} and {PARKED} exist; verify the game files"));
+        }
+        std::fs::rename(&original, &parked).map_err(|e| {
+            let _ = std::fs::remove_file(&tmp);
+            locked(&e)
+        })?;
+    }
     std::fs::rename(&tmp, dir.join(FILE)).map_err(|e| locked(&e))?;
     crate::applog::event("boost meter: override installed in mods");
     Ok(())
@@ -128,6 +145,11 @@ fn remove(cooked: &Path) -> Result<(), String> {
     if path.exists() {
         std::fs::remove_file(&path).map_err(|e| locked(&e))?;
         crate::applog::event("boost meter: override removed");
+    }
+    let parked = cooked.join(PARKED);
+    let original = cooked.join(FILE);
+    if parked.exists() && !original.exists() {
+        std::fs::rename(&parked, &original).map_err(|e| locked(&e))?;
     }
     Ok(())
 }
@@ -220,7 +242,10 @@ struct Layer {
 fn stock_layers() -> Result<[Layer; 4], String> {
     static CACHE: Mutex<Option<(String, [Layer; 4])>> = Mutex::new(None);
     let cooked = COOKED.lock().ok().and_then(|d| d.clone()).ok_or("Set your Rocket League folder in Settings first.")?;
-    let path = cooked.join(FILE);
+    // While the override is active the stock file is parked aside and only the
+    // override copy lives in `mods`; read the parked stock, never the override.
+    let parked = cooked.join(PARKED);
+    let path = if parked.exists() { parked } else { cooked.join(FILE) };
     let meta = std::fs::metadata(&path).map_err(|e| format!("{FILE}: {e}"))?;
     let key = format!("{}-{:?}", meta.len(), meta.modified().ok());
     let mut cache = CACHE.lock().unwrap_or_else(|e| e.into_inner());

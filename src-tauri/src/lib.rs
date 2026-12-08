@@ -2258,6 +2258,91 @@ fn copy_to_clipboard(text: String) -> Result<(), String> {
     }
 }
 
+/// Put a single file on the Windows clipboard as a real file (CF_HDROP), so it
+/// can be pasted into Discord or Explorer instead of pasting its path as text.
+#[cfg(windows)]
+fn set_clipboard_file_drop(path: &Path) -> bool {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Foundation::{GlobalFree, HANDLE, HGLOBAL};
+    use windows_sys::Win32::System::DataExchange::{
+        CloseClipboard, EmptyClipboard, OpenClipboard, SetClipboardData,
+    };
+    use windows_sys::Win32::System::Memory::{
+        GlobalAlloc, GlobalLock, GlobalUnlock, GMEM_MOVEABLE,
+    };
+    use windows_sys::Win32::System::Ole::CF_HDROP;
+
+    // DROPFILES header followed by the double-NUL-terminated wide path.
+    #[repr(C)]
+    struct DropFiles {
+        p_files: u32,
+        x: i32,
+        y: i32,
+        f_nc: i32,
+        f_wide: i32,
+    }
+
+    let wide: Vec<u16> = path
+        .as_os_str()
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect();
+    let header = std::mem::size_of::<DropFiles>();
+    let size = header + wide.len() * 2 + 2; // + one extra NUL for the list
+    let mut buf = vec![0u8; size];
+    let df = DropFiles { p_files: header as u32, x: 0, y: 0, f_nc: 0, f_wide: 1 };
+    buf[..header].copy_from_slice(unsafe {
+        std::slice::from_raw_parts(&df as *const DropFiles as *const u8, header)
+    });
+    let mut off = header;
+    for unit in wide {
+        buf[off..off + 2].copy_from_slice(&unit.to_le_bytes());
+        off += 2;
+    }
+
+    // Another process may hold the clipboard briefly; retry a few times.
+    let mut opened = false;
+    for _ in 0..10 {
+        if unsafe { OpenClipboard(std::ptr::null_mut()) } != 0 {
+            opened = true;
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    if !opened {
+        return false;
+    }
+
+    let ok = unsafe {
+        if EmptyClipboard() == 0 {
+            false
+        } else {
+            let mem: HGLOBAL = GlobalAlloc(GMEM_MOVEABLE, size);
+            if mem.is_null() {
+                false
+            } else {
+                let dst = GlobalLock(mem);
+                if dst.is_null() {
+                    GlobalFree(mem);
+                    false
+                } else {
+                    std::ptr::copy_nonoverlapping(buf.as_ptr(), dst as *mut u8, size);
+                    GlobalUnlock(mem);
+                    // SetClipboardData takes ownership of `mem` on success.
+                    if SetClipboardData(CF_HDROP as u32, mem as HANDLE).is_null() {
+                        GlobalFree(mem);
+                        false
+                    } else {
+                        true
+                    }
+                }
+            }
+        }
+    };
+    unsafe { CloseClipboard() };
+    ok
+}
+
 #[tauri::command]
 fn force_exit(_app: tauri::AppHandle) {
     applog::event("exit: force_exit invoked — killing proxy and exiting process");
@@ -3225,20 +3310,23 @@ async fn export_diagnostics(app: tauri::AppHandle) -> Result<String, String> {
 
     #[cfg(windows)]
     {
-        use std::os::windows::process::CommandExt;
-        const CREATE_NO_WINDOW: u32 = 0x08000000;
-        let escaped = zip_path.to_string_lossy().replace('\'', "''");
-        // The zip goes on the clipboard as a file (file drop list), so it can
-        // be pasted straight into Discord. Clipboard access needs an STA thread.
-        let ps_cmd = format!(
-            "Add-Type -AssemblyName System.Windows.Forms; $c = New-Object System.Collections.Specialized.StringCollection; [void]$c.Add('{escaped}'); [System.Windows.Forms.Clipboard]::SetFileDropList($c)"
-        );
-        let copied = std::process::Command::new("powershell")
-            .args(["-NoProfile", "-STA", "-ExecutionPolicy", "Bypass", "-Command", &ps_cmd])
-            .creation_flags(CREATE_NO_WINDOW)
-            .status()
-            .map(|s| s.success())
-            .unwrap_or(false);
+        // Put the actual zip on the clipboard as a file, not its path as text.
+        let mut copied = set_clipboard_file_drop(&zip_path);
+        if !copied {
+            // Fall back to a PowerShell file-drop list (also a file, never text).
+            use std::os::windows::process::CommandExt;
+            const CREATE_NO_WINDOW: u32 = 0x08000000;
+            let escaped = zip_path.to_string_lossy().replace('\'', "''");
+            let ps_cmd = format!(
+                "Add-Type -AssemblyName System.Windows.Forms; $c = New-Object System.Collections.Specialized.StringCollection; [void]$c.Add('{escaped}'); [System.Windows.Forms.Clipboard]::SetFileDropList($c)"
+            );
+            copied = std::process::Command::new("powershell")
+                .args(["-NoProfile", "-STA", "-ExecutionPolicy", "Bypass", "-Command", &ps_cmd])
+                .creation_flags(CREATE_NO_WINDOW)
+                .status()
+                .map(|s| s.success())
+                .unwrap_or(false);
+        }
         if !copied {
             applog::event("diagnostics: could not copy the zip to the clipboard");
         }

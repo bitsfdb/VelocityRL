@@ -1,6 +1,6 @@
 # VelocityRL
 
-The all-in-one customization app for Rocket League. Spawn items, show off ranks, play community maps, track your matches — all client-side, all in one clean app.
+The all-in-one customization app for Rocket League (Windows). Spawn items, fake ranks, custom titles and profile pictures, an in-game MMR display, car anonymization and more. Everything is client-side: only you see it, except your spoofed name.
 
 ![Downloads](https://img.shields.io/github/downloads/bitsfdb/velocityrl/total?style=for-the-badge&color=5865F2&labelColor=111111)
 ![Release](https://img.shields.io/github/v/release/bitsfdb/velocityrl?style=for-the-badge&color=e0e0e0&labelColor=111111)
@@ -24,40 +24,36 @@ The all-in-one customization app for Rocket League. Spawn items, show off ranks,
 ## Features
 
 ### Item Spawner
-Spawn any item in Rocket League directly into your inventory without replacing existing assets — car bodies, wheels, boosts, decals, toppers, antennas, and goal explosions. Filter by category, series, or rarity, select from all 30 paint variants (including Titanium White, Gold, and Neon Glow editions), and batch-spawn entire pages with one click.
+Spawn any item into your inventory without replacing anything you own: car bodies, decals, wheels, boosts, toppers, antennas, trails, goal explosions, titles, drops and crates. Filter by category, series or rarity, and pick any paint, including Titanium White, Gold and the Glow paints.
 
-- **Presets** — save your setups as named loadouts and switch between them anytime. Share presets with friends using a short code, or import theirs.
-- **Restore** — put any asset back to vanilla, or restore everything at once with one click. Every modification is logged so you always know what changed.
-
-### Name Spoofer
-Change your display name locally in menus, scoreboards, and nametags to any name you want without altering your external account.
-
-### Credit Spoof
-Customize your displayed Item Shop and Tournament credits locally to test or record UI views.
-
-### Live Match Tracker
-A clean overlay while you play — live score, your stats, and your MMR change after every match. Position it wherever you want, and it never touches your game.
-
-### Titles
-Equip any player title in the game, or make your own. Restore back to normal anytime.
+- **Presets:** save setups as named loadouts, switch between them, and share them with a short code.
+- **Restore:** put any item back to normal, or everything at once.
+- **Drops & Crates:** open spawned drops and crates in game, with real contents.
 
 ### Fake Ranks
-Show any competitive rank and reward level on your profile. Add as many playlists as you want.
+Show any competitive rank and reward level on your profile, for as many playlists as you want.
+
+### Titles
+Equip any title in the game or make your own with custom colors. Spawned titles show in game and in the garage.
+
+### Customization
+- **Names:** change the name other players see (Epic only; Steam already allows name changes).
+- **Avatar:** a custom profile picture, shown in game.
+- **Palette:** unlock the full car color palette.
+- **Title Screen:** change the season logo and the text on the main menu.
+- **Credits:** change the Credits shown in the Item Shop and Tournaments.
+- **MMR:** every player's MMR on the scoreboard, like `[1254] Name` during the match and `[1254 + 4] Name` when it ends. Shows everyone's MMR or only yours or only others', your real MMR or your Fake Ranks MMR. Not shown in private matches, LAN or offline.
+- **HUD:** the game's own FPS counter on every screen, and ball speed in matches (km/h or mph, top left or top right, any color and opacity).
+- **Anonymize:** make teammates', opponents' or everyone's cars look the same, with the default look or one you pick item by item.
 
 ### Camera
-Unlock the camera settings the game normally limits — field of view, height, distance, and more.
+Unlock the camera settings the game normally limits: field of view, height, distance and more.
 
-### Maps
-A built-in browser for community maps. Find maps, download them, and play them in-game without leaving the app. Bring your own map files too. Save favorites as presets for one-click loading, and launch Rocket League offline with a single button — your game files go back to normal automatically when you're done.
-
-### Color Palette
-Unlock the full color palette for your car — way more colors than the default selection.
-
-### Season Logo & Menu Text
-Customize the season logo and the text on the bottom of the main menu.
+### Maps & Workshop
+Browse, download and play community maps without leaving the app, or bring your own map files. Save favorites as presets and launch Rocket League offline with one click. Your game files go back to normal when you're done.
 
 ### Supported Languages
-VelocityRL supports 9 languages with full localization:
+VelocityRL is available in 9 languages:
 - **English** (`en`)
 - **Türkçe** (`tr`)
 - **Русский** (`ru`)
@@ -70,9 +66,9 @@ VelocityRL supports 9 languages with full localization:
 
 ## Installation
 
-1. Download the latest installer from the [Releases](https://github.com/bitsfdb/VelocityRL/releases) page
-2. Run it, open VelocityRL, and pick your Rocket League folder when asked
-3. That's it — the app handles the rest
+1. Download the latest installer from the [Releases](https://github.com/bitsfdb/VelocityRL/releases) page.
+2. Run it, open VelocityRL, and pick your Rocket League folder if it isn't found automatically.
+3. VelocityRL downloads the game files it needs and keeps itself up to date.
 
 ## Credits
 
@@ -85,4 +81,4 @@ Or join the support server: https://discord.gg/2HhBNbrGMj
 
 ## Privacy Policy
 
-This program will not transfer any information to other networked systems unless specifically requested by the user or the person installing or operating it. Anonymous diagnostic reports may be sent to velocityrl.tech solely for crash analysis.
+VelocityRL downloads item data, thumbnails, game files and updates from velocityrl.tech and GitHub. To show Steam profile pictures, it looks up those players' Steam IDs through velocityrl.tech. Rocket League's own traffic goes through VelocityRL's local proxy on your PC so it can apply your changes, and is then sent on to Psyonix and Epic as usual. If VelocityRL fails to start or an item swap fails, it may send an anonymous error report (the error message, app version and Windows version) to velocityrl.tech. Export Diagnostics creates a file on your PC; it is only shared if you send it to someone.

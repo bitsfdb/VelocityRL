@@ -174,7 +174,15 @@ pub fn is_intercept_target(host: &str) -> bool {
             .and_then(|c| c.name_spoof.as_ref())
             .map(|n| n.enabled)
             .unwrap_or(false);
-        if !name_spoof_on {
+        // Epic's traffic must also run through us when the player wants a
+        // custom status / hide-activity or has fake friends, because those are
+        // carried over Epic's live connection (connect.epicgames.dev) and its
+        // HTTP API. Without this, they silently do nothing unless name
+        // spoofing happens to be on.
+        let presence = crate::presence::load();
+        let presence_on = (presence.enabled && !presence.text.trim().is_empty()) || presence.hide_game;
+        let fake_friends_on = !crate::fake_friends::load().is_empty();
+        if !(name_spoof_on || presence_on || fake_friends_on) {
             return false;
         }
     }

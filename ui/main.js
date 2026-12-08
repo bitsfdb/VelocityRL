@@ -1202,8 +1202,8 @@ async function init() {
     const triggerExportDiagnostics = async (msgEl) => {
         if (msgEl) msgEl.textContent = 'Bundling diagnostics…';
         try {
-            const path = await invoke('export_diagnostics');
-            if (msgEl) msgEl.textContent = `Zip copied to clipboard: ${path}`;
+            await invoke('export_diagnostics');
+            if (msgEl) msgEl.textContent = 'Diagnostics zip copied to clipboard.';
             showToast('Zip copied to clipboard! Paste directly into Discord or chat.', 'success');
         } catch (e) {
             if (msgEl) msgEl.textContent = 'Export failed: ' + e;
@@ -7079,6 +7079,14 @@ function initDropsTab() {
         grid.innerHTML = filtered.map(d => {
             const isSel = selectedDropIds.has(d.id);
             const thumbUrl = getDropThumbnail(d);
+            const isKey = String(d.name || '').trim().toLowerCase() === 'key';
+            const contentsButton = isKey ? '' : `
+                            <div style="margin-top: 8px;">
+                                <button type="button" class="drop-view-contents-btn" data-drop-id="${d.id}">
+                                    <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line></svg>
+                                    <span>Show Contents</span>
+                                </button>
+                            </div>`;
             return `
                 <div class="drop-item-card ${isSel ? 'selected' : ''}" data-drop-id="${d.id}" style="
                     background: ${isSel ? 'rgba(75, 153, 247, 0.22)' : 'rgba(255, 255, 255, 0.04)'};
@@ -7108,12 +7116,7 @@ function initDropsTab() {
                             <div style="display: flex; align-items: flex-start; justify-content: space-between; gap: 6px;">
                                 <span style="font-weight: 700; font-size: 15px; color: #fff; line-height: 1.35; overflow: hidden; text-overflow: ellipsis; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical;">${escHtml(d.name)}</span>
                             </div>
-                            <div style="margin-top: 8px;">
-                                <button type="button" class="drop-view-contents-btn" data-drop-id="${d.id}">
-                                    <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line></svg>
-                                    <span>Show Contents</span>
-                                </button>
-                            </div>
+                            ${contentsButton}
                         </div>
                     </div>
                     <div style="display: flex; align-items: center; justify-content: space-between; margin-top: 14px; font-size: 12px; color: #999;">

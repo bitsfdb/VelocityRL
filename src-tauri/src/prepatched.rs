@@ -14,7 +14,7 @@ static INSTALL: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 /// apps without that route ignore the reply, so those features just stay off.
 /// Each release that changes how the game files talk to the app gets its own
 /// folder, so older apps keep the files they were built for.
-const MANIFEST_PATH: &str = "/v2/rl/prepatched/rlim/2.2.3/manifest";
+const MANIFEST_PATH: &str = "/v2/rl/prepatched/rlim/2.3.0/manifest";
 
 pub fn validate_manifest(m: &PrepatchedManifest, version: &str) -> Result<(), String> {
     if version.is_empty() || m.game_version.trim().is_empty() || version != m.game_version {
