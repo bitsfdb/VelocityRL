@@ -10631,11 +10631,12 @@ async function rlimRefreshImages() {
     }
     const grid = document.getElementById('rlim-library');
     if (!grid) return;
-    if (!lib.length) {
+    const shown = lib.filter(p => p.kind !== 'boost');
+    if (!shown.length) {
         grid.innerHTML = '<p class="rlim-cfg-note">No packs yet. Import one above.</p>';
         return;
     }
-    grid.innerHTML = lib.map(p => `
+    grid.innerHTML = shown.map(p => `
         <div class="rlim-lib-card${p.active ? ' active' : ''}" data-id="${escHtml(p.id)}">
             <div class="rlim-lib-thumb">${p.thumb ? `<img src="${p.thumb}" alt="">` : ''}</div>
             <div class="rlim-lib-name" title="${escHtml(p.name)}">${escHtml(p.name)}</div>
