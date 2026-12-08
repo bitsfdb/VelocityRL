@@ -898,7 +898,6 @@ async function init() {
             }
             if (btn.dataset.tab === 'avatars-tab') initAvatarTab();
             if (btn.dataset.tab === 'decals-tab') initDecalsTab();
-            if (btn.dataset.tab === 'boost-tab') initBoostMeterTab();
             if (btn.dataset.tab === 'titles-tab') {
                 if (!titlesTabReady) initTitlesTab();
             }
@@ -935,7 +934,6 @@ async function init() {
             if (paneId === 'custom-avatar-pane') initAvatarTab();
             if (paneId === 'custom-palette-pane') initMiscTab();
             if (paneId === 'custom-decals-pane') initDecalsTab();
-            if (paneId === 'custom-boost-pane') initBoostMeterTab();
             if (paneId === 'custom-ads-pane') initAds();
             if (paneId === 'custom-friends-pane') initFakeFriends();
             if (paneId === 'custom-balls-pane') initBallsTab();
@@ -6285,112 +6283,6 @@ function initDecalsTab() {
     }
 }
 
-let boostMeterTabReady = false;
-
-function initBoostMeterTab() {
-    const enabledEl = document.getElementById('boost-meter-enabled');
-    const libraryGrid = document.getElementById('boost-library-grid');
-    const libraryView = document.getElementById('boost-library-view');
-    const customView = document.getElementById('boost-custom-view');
-    const tabLibraryBtn = document.getElementById('boost-tab-library-btn');
-    const tabCustomBtn = document.getElementById('boost-tab-custom-btn');
-    const boostDropzone = document.getElementById('boost-dropzone');
-    const boostFileInput = document.getElementById('boost-file-input');
-    const boostNameInput = document.getElementById('boost-name-input');
-    const boostApplyCustomBtn = document.getElementById('boost-apply-custom-btn');
-    const boostDropLabel = document.getElementById('boost-dropzone-label');
-
-    if (!enabledEl) return;
-
-    let customBoostFile = null;
-
-    const switchSubTab = (which) => {
-        if (which === 'library') {
-            tabLibraryBtn?.classList.add('active');
-            tabCustomBtn?.classList.remove('active');
-            if (libraryView) libraryView.style.display = 'block';
-            if (customView) customView.style.display = 'none';
-            renderDownloadedBoostMeters();
-        } else {
-            tabCustomBtn?.classList.add('active');
-            tabLibraryBtn?.classList.remove('active');
-            if (libraryView) libraryView.style.display = 'none';
-            if (customView) customView.style.display = 'block';
-        }
-    };
-
-    if (tabLibraryBtn) tabLibraryBtn.onclick = () => switchSubTab('library');
-    if (tabCustomBtn) tabCustomBtn.onclick = () => switchSubTab('custom');
-
-    const renderDownloadedBoostMeters = () => {
-        if (!libraryGrid) return;
-        libraryGrid.innerHTML = `
-            <div style="grid-column: 1 / -1; text-align: center; padding: 48px 20px; color: var(--muted); background: rgba(255,255,255,0.015); border: 1px dashed var(--border); border-radius: 8px;">
-                <div style="font-size: 15px; font-weight: 600; color: var(--text); margin-bottom: 6px;">No custom Boost Meters installed</div>
-                <div style="font-size: 12.5px; color: var(--text-secondary);">Go to the Import tab to install a boost meter. Compatible with AlphaConsole (.zip, .json, or .png).</div>
-            </div>
-        `;
-    };
-
-    if (boostDropzone && boostFileInput) {
-        boostDropzone.addEventListener('click', () => boostFileInput.click());
-        boostFileInput.addEventListener('change', (e) => {
-            const f = e.target.files?.[0];
-            if (f) {
-                customBoostFile = f;
-                if (boostDropLabel) boostDropLabel.textContent = `Selected: ${f.name}`;
-                if (boostNameInput && !boostNameInput.value) {
-                    boostNameInput.value = f.name.replace(/\.[^/.]+$/, '');
-                }
-            }
-        });
-        boostDropzone.addEventListener('dragover', (e) => { e.preventDefault(); boostDropzone.classList.add('drag-over'); });
-        boostDropzone.addEventListener('dragleave', () => { boostDropzone.classList.remove('drag-over'); });
-        boostDropzone.addEventListener('drop', (e) => {
-            e.preventDefault();
-            boostDropzone.classList.remove('drag-over');
-            const f = e.dataTransfer?.files?.[0];
-            if (f) {
-                customBoostFile = f;
-                if (boostDropLabel) boostDropLabel.textContent = `Selected: ${f.name}`;
-                if (boostNameInput && !boostNameInput.value) {
-                    boostNameInput.value = f.name.replace(/\.[^/.]+$/, '');
-                }
-            }
-        });
-    }
-
-    if (boostApplyCustomBtn) {
-        boostApplyCustomBtn.onclick = async () => {
-            if (!customBoostFile) {
-                showToast('Please select or drop an AlphaConsole compatible boost meter package (.zip, .json, or .png).', 'error');
-                return;
-            }
-            const rename = boostNameInput?.value?.trim() || customBoostFile.name.replace(/\.[^/.]+$/, '');
-            boostApplyCustomBtn.disabled = true;
-            boostApplyCustomBtn.textContent = 'Applying...';
-            try {
-                const slug = 'custom_' + rename.toLowerCase().replace(/[^a-z0-9]/g, '_');
-                const payload = { enabled: true, style: slug, name: rename, filename: customBoostFile.name };
-                if (enabledEl) enabledEl.checked = true;
-                localStorage.setItem(BOOST_METER_SPOOF_KEY, JSON.stringify({ boost_meter_spoof: payload }));
-                await runToolSave(boostApplyCustomBtn, 'Boost meter custom', { boost_meter_spoof: payload }, { enabled: true });
-                showToast(`Applied custom boost meter "${rename}"!`, 'success');
-            } catch (err) {
-                showToast(String(err), 'error');
-            } finally {
-                boostApplyCustomBtn.disabled = false;
-                boostApplyCustomBtn.textContent = 'Apply Custom Boost Meter';
-            }
-        };
-    }
-
-    if (boostMeterTabReady) return;
-    boostMeterTabReady = true;
-
-    renderDownloadedBoostMeters();
-}
-
 const BALL_SPOOF_KEY = 'velocityrl_ball_spoof';
 let ballsTabReady = false;
 
@@ -6550,7 +6442,6 @@ function initCustomizationTab() {
     initAvatarTab();
     initMiscTab();
     initDecalsTab();
-    initBoostMeterTab();
     initTitleScreenPane();
     initLeaderboardTab();
     initDropsTab();
@@ -9075,107 +8966,6 @@ function installUiDiagnostics() {
     window.addEventListener('unhandledrejection', event => log(`ui rejection: ${String(event.reason?.stack || event.reason).slice(0, 2000)}`));
 }
 
-const hudSkinPicks = { boost: {} };
-
-
-async function hudSkinRefresh() {
-    const lib = await invoke('list_custom_library').catch(() => []);
-    const list = document.getElementById('hud-pack-list');
-    if (list) {
-        const packs = lib.filter(p => p.kind === 'boost');
-        list.innerHTML = packs.length ? packs.map(p => `
-            <div class="rlim-lib-card${p.active ? ' active' : ''}" data-id="${escHtml(p.id)}">
-                <div class="rlim-lib-thumb">${p.thumb ? `<img src="${p.thumb}" alt="">` : ''}</div>
-                <div class="rlim-lib-name" title="${escHtml(p.name)}">${escHtml(p.name)}</div>
-                <div class="rlim-lib-meta">${rlimPackLine(p)}</div>
-                <div class="rlim-lib-actions" style="flex-wrap:wrap;">
-                    <button type="button" class="action-btn" data-pack-act="apply" ${p.active ? 'disabled' : ''}>${p.active ? 'Active' : 'Apply'}</button>
-                    <button type="button" class="action-btn action-btn-secondary" data-pack-act="delete">Delete</button>
-                </div>
-            </div>`).join('') : '<p class="rlim-cfg-note">No boost meters yet. Import a .zip, or pick single images below.</p>';
-    }
-    for (const kind of ['boost']) {
-        const cur = lib.find(p => p.kind === kind && p.active);
-        const info = document.getElementById(`hud-skin-${kind}-active`);
-        if (info) info.innerHTML = cur ? `Active: <b>${escHtml(cur.name)}</b> &middot; ${cur.slots.map(c => RLIM_SLOT_NAMES[c] || c).join(', ')}` : 'Nothing applied';
-        const clear = document.querySelector(`[data-hud-clear="${kind}"]`);
-        if (clear) clear.disabled = !cur;
-    }
-}
-
-function initHudSkins() {
-    const pane = document.getElementById('custom-hudskin-pane');
-    if (!pane || pane.dataset.wired) return;
-    pane.dataset.wired = '1';
-    document.getElementById('hud-pack-import')?.addEventListener('click', async () => {
-        try {
-            const path = await openDialog({ multiple: false, title: 'Choose a pack (.zip)', filters: [{ name: 'Pack', extensions: ['zip'] }] });
-            if (!path) return;
-            const res = await invoke('import_custom_packs', { path: Array.isArray(path) ? path[0] : path });
-            if (res.skipped?.length) showToast(`Imported ${res.imported.length}, skipped ${res.skipped.length}: ${res.skipped.join('; ')}`, 'error', 12000);
-            await hudSkinRefresh();
-        } catch (err) {
-            showToast(`Could not import that: ${err}`, 'error');
-        }
-    });
-    pane.addEventListener('click', async (e) => {
-        const packBtn = e.target.closest('[data-pack-act]');
-        if (packBtn) {
-            const id = packBtn.closest('[data-id]').dataset.id;
-            try {
-                const act = packBtn.dataset.packAct;
-                if (act === 'apply') {
-                    rlimCfg = await invoke('apply_custom_pack', { id });
-                } else {
-                    rlimCfg = await invoke('delete_custom_pack', { id });
-                }
-                await hudSkinRefresh();
-            } catch (err) {
-                showToast(String(err), 'error');
-            }
-            return;
-        }
-        const pick = e.target.closest('[data-act="pick"]');
-        if (pick) {
-            const row = pick.closest('.hud-skin-slot');
-            const path = await openDialog({ multiple: false, title: 'Choose an image', filters: [{ name: 'Image', extensions: ['png', 'jpg', 'jpeg', 'webp', 'tga', 'bmp'] }] });
-            if (!path) return;
-            const file = Array.isArray(path) ? path[0] : path;
-            hudSkinPicks[row.dataset.kind][row.dataset.slot] = file;
-            row.querySelector('.hud-skin-file').textContent = file.split(/[\\/]/).pop();
-            return;
-        }
-        const apply = e.target.closest('[data-hud-apply]');
-        if (apply) {
-            const kind = apply.dataset.hudApply;
-            const files = hudSkinPicks[kind];
-            if (!Object.keys(files).length) { showToast('Choose at least one image first.', 'error'); return; }
-            try {
-                rlimCfg = await invoke('import_hud_images', { kind, name: 'Boost meter', files });
-                flashButtonLabel(apply, 'Applied');
-                await hudSkinRefresh();
-                rlimRefreshImages().catch(() => {});
-            } catch (err) {
-                showToast(String(err), 'error');
-            }
-            return;
-        }
-        const clear = e.target.closest('[data-hud-clear]');
-        if (clear) {
-            const kind = clear.dataset.hudClear;
-            try {
-                rlimCfg = await invoke('clear_custom_image', { kind });
-                hudSkinPicks[kind] = {};
-                pane.querySelectorAll(`.hud-skin-slot[data-kind="${kind}"] .hud-skin-file`).forEach(el => { el.textContent = 'Game default'; });
-                flashButtonLabel(clear, 'Removed');
-                await hudSkinRefresh();
-            } catch (err) {
-                showToast(String(err), 'error');
-            }
-        }
-    });
-}
-
 async function renderWeather() {
     const host = document.getElementById('weather-list');
     if (!host) return;
@@ -9279,109 +9069,6 @@ async function initAds() {
         });
     }
     renderAds(await invoke('ads_get').catch(() => null));
-}
-
-const BOOST_PRESETS = [
-    { n: 'VelocityRL', fill_a: '#7ee8ff', fill_b: '#3a5bff', lines: '#cfe8ff', bg: '#0a0f1c' },
-    { n: 'Ice', fill_a: '#9ff3ff', fill_b: '#2f7bff', lines: '#bfe9ff', bg: '#0b1626' },
-    { n: 'Neon', fill_a: '#00ffa3', fill_b: '#00b3ff', lines: '#7dfff0', bg: '#06121a' },
-    { n: 'Purple', fill_a: '#e07bff', fill_b: '#6a2bff', lines: '#d7b8ff', bg: '#140b26' },
-    { n: 'Blood', fill_a: '#ff5a5a', fill_b: '#8a0010', lines: '#ffb0b0', bg: '#1a0608' },
-    { n: 'Gold', fill_a: '#fff3b0', fill_b: '#c98a00', lines: '#ffe9a6', bg: '#16110a' },
-    { n: 'Mono', fill_a: '#ffffff', fill_b: '#8a8a94', lines: '#ffffff', bg: '#0c0c10' },
-];
-const boostStyle = { fill_a: '#ffc23a', fill_b: '#ff6a1a', tint: '', lines: '', bg: '', bg_alpha: 100, image: null, image_alpha: 100 };
-let boostView = 'preview';
-let boostPreviewTimer = null;
-
-function boostStyleFromInputs() {
-    const pane = document.getElementById('boost-maker');
-    if (!pane) return boostStyle;
-    for (const input of pane.querySelectorAll('[data-boost-color]')) {
-        const key = input.dataset.boostColor;
-        const toggle = pane.querySelector(`[data-boost-on="${key}"]`);
-        boostStyle[key] = toggle && !toggle.checked ? '' : input.value;
-    }
-    for (const range of pane.querySelectorAll('[data-boost-range]')) {
-        boostStyle[range.dataset.boostRange] = Number(range.value);
-        const label = pane.querySelector(`[data-boost-range-value="${range.dataset.boostRange}"]`);
-        if (label) label.textContent = `${range.value}%`;
-    }
-    return boostStyle;
-}
-
-function boostRefreshPreview() {
-    clearTimeout(boostPreviewTimer);
-    boostPreviewTimer = setTimeout(async () => {
-        const img = document.getElementById('boost-preview');
-        if (!img) return;
-        try {
-            img.src = await invoke('boost_preview', { style: boostView === 'original' ? null : boostStyleFromInputs() });
-        } catch (err) {
-            showToast(String(err), 'error');
-        }
-    }, 120);
-}
-
-function initBoostMaker() {
-    const pane = document.getElementById('boost-maker');
-    if (!pane || pane.dataset.wired) { boostRefreshPreview(); return; }
-    pane.dataset.wired = '1';
-    const presets = document.getElementById('boost-presets');
-    if (presets) {
-        presets.innerHTML = BOOST_PRESETS.map((p, i) => `<button type="button" class="action-btn action-btn-secondary" data-boost-preset="${i}" style="display:inline-flex;align-items:center;gap:6px;"><span style="width:12px;height:12px;border-radius:50%;background:linear-gradient(${p.fill_a},${p.fill_b});"></span>${escHtml(p.n)}</button>`).join('');
-    }
-    pane.addEventListener('input', () => { boostView = 'preview'; boostRefreshPreview(); });
-    pane.addEventListener('change', () => { boostView = 'preview'; boostRefreshPreview(); });
-    pane.addEventListener('click', async (e) => {
-        const preset = e.target.closest('[data-boost-preset]');
-        if (preset) {
-            const p = BOOST_PRESETS[Number(preset.dataset.boostPreset)];
-            for (const key of ['fill_a', 'fill_b', 'lines', 'bg']) {
-                const input = pane.querySelector(`[data-boost-color="${key}"]`);
-                const toggle = pane.querySelector(`[data-boost-on="${key}"]`);
-                if (input && p[key]) input.value = p[key];
-                if (toggle) toggle.checked = !!p[key];
-            }
-            boostView = 'preview';
-            boostRefreshPreview();
-            return;
-        }
-        const view = e.target.closest('[data-boost-view]');
-        if (view) {
-            boostView = view.dataset.boostView;
-            pane.querySelectorAll('[data-boost-view]').forEach(b => b.classList.toggle('action-btn-secondary', b !== view));
-            boostRefreshPreview();
-            return;
-        }
-        if (e.target.closest('#boost-image-pick')) {
-            const path = await openDialog({ multiple: false, title: 'Choose an image', filters: [{ name: 'Image', extensions: ['png', 'jpg', 'jpeg', 'webp', 'bmp'] }] });
-            if (!path) return;
-            boostStyle.image = Array.isArray(path) ? path[0] : path;
-            document.getElementById('boost-image-name').textContent = boostStyle.image.split(/[\\/]/).pop();
-            document.getElementById('boost-image-remove').disabled = false;
-            boostRefreshPreview();
-            return;
-        }
-        if (e.target.closest('#boost-image-remove')) {
-            boostStyle.image = null;
-            document.getElementById('boost-image-name').textContent = 'A logo or photo inside the disc, under the boost number. Square works best.';
-            document.getElementById('boost-image-remove').disabled = true;
-            boostRefreshPreview();
-            return;
-        }
-        const apply = e.target.closest('#boost-style-apply');
-        if (apply) {
-            try {
-                rlimCfg = await invoke('boost_apply_style', { style: boostStyleFromInputs() });
-                flashButtonLabel(apply, 'Applied');
-                await hudSkinRefresh();
-            } catch (err) {
-                showToast(String(err), 'error');
-            }
-        }
-    });
-    boostRefreshPreview();
 }
 
 const BUSY_SPINNER = '<span style="display:inline-block;width:14px;height:14px;border:2px solid rgba(255,255,255,0.25);border-top-color:#fff;border-radius:50%;animation:spin 0.8s linear infinite;vertical-align:-2px;margin-right:8px;"></span>';
@@ -10620,7 +10307,7 @@ function rlimPackLine(p) {
 
 async function rlimRefreshImages() {
     const lib = await invoke('list_custom_library').catch(() => []);
-    for (const kind of ['decal', 'ball', 'boost']) {
+    for (const kind of ['decal', 'ball']) {
         const cur = lib.find(p => p.kind === kind && p.active);
         const box = document.getElementById(`rlim-${kind}-preview`);
         if (box) box.innerHTML = cur?.thumb ? `<img src="${cur.thumb}" alt="">` : '<span>None</span>';
@@ -10660,7 +10347,7 @@ function rlimWireImagePickers() {
             showToast(`Could not import that: ${e}`, 'error');
         }
     });
-    for (const kind of ['decal', 'ball', 'boost']) {
+    for (const kind of ['decal', 'ball']) {
         document.getElementById(`rlim-${kind}-clear`)?.addEventListener('click', async () => {
             try {
                 rlimCfg = await invoke('clear_custom_image', { kind });

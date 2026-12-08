@@ -11,15 +11,12 @@
 //!   car decal: { "<name>": { "BodyID": 4284, "Body": { "Diffuse": "a.png", "Skin": "b.png" },
 //!                             "Chassis": { "Diffuse": "", "Masks": "" } } }
 //!   ball:      { "<name>": { "Params": { "Diffuse": "ball.png", "Normal": "bump.png" } } }
-//!   boost:     { "<name>": { "Boost": { "Background": "bg.png", "Fill": "fill.png",
-//!                             "Tint": "tint.png", "Glow": "glow.png" } } }
-//!              (or the same keys directly under the name)
 //! Importing checks the format and copies valid packs into the library
 //! (`custom_images/library/<id>/`). Applying a pack copies its images to the
 //! active slot (`custom_images/<kind>/`), which the local proxy serves to the
 //! game hooks (`/rlim/<kind>/<hash>/<slot>.png`). Settings sent to the game:
-//!   RLIM.DecalImg.v1 / RLIM.BallImg.v1 / RLIM.BoostImg.v1      hash of the active pack (empty = off)
-//!   RLIM.DecalSlots.v1 / RLIM.BallSlots.v1 / RLIM.BoostSlots.v1  slots present, e.g. "BD,BS" / "D,N" / "BG,FL"
+//!   RLIM.DecalImg.v1 / RLIM.BallImg.v1      hash of the active pack (empty = off)
+//!   RLIM.DecalSlots.v1 / RLIM.BallSlots.v1  slots present, e.g. "BD,BS" / "D,N"
 //!   RLIM.DecalBody.v1                       body product ID the decal is for
 
 use serde::{Deserialize, Serialize};
@@ -39,7 +36,6 @@ const MAX_FILE_BYTES: u64 = 64 * 1024 * 1024;
 pub enum Kind {
     Ball,
     Decal,
-    Boost,
 }
 
 impl Kind {
@@ -47,7 +43,6 @@ impl Kind {
         match kind {
             "ball" => Ok(Kind::Ball),
             "decal" => Ok(Kind::Decal),
-            "boost" => Ok(Kind::Boost),
             other => Err(format!("Unknown kind {other:?}")),
         }
     }
@@ -55,28 +50,24 @@ impl Kind {
         match self {
             Kind::Ball => "ball",
             Kind::Decal => "decal",
-            Kind::Boost => "boost",
         }
     }
     fn hash_key(self) -> &'static str {
         match self {
             Kind::Ball => "RLIM.BallImg.v1",
             Kind::Decal => "RLIM.DecalImg.v1",
-            Kind::Boost => "RLIM.BoostImg.v1",
         }
     }
     fn slots_key(self) -> &'static str {
         match self {
             Kind::Ball => "RLIM.BallSlots.v1",
             Kind::Decal => "RLIM.DecalSlots.v1",
-            Kind::Boost => "RLIM.BoostSlots.v1",
         }
     }
     fn main_slot(self) -> &'static str {
         match self {
             Kind::Ball => "D",
             Kind::Decal => "BD",
-            Kind::Boost => "BG",
         }
     }
 }
@@ -89,8 +80,6 @@ const DECAL_SLOTS: [(&str, &str, &str); 4] = [
     ("CM", "Chassis", "Masks"),
 ];
 const BALL_SLOTS: [(&str, &str); 3] = [("D", "Diffuse"), ("N", "Normal"), ("M", "Masks")];
-/// Slot code -> pack key; each replaces one of the boost meter's HUD textures.
-const BOOST_SLOTS: [(&str, &str); 4] = [("BG", "Background"), ("FL", "Fill"), ("TP", "Tint"), ("GL", "Glow")];
 
 fn root() -> PathBuf {
     crate::psynet::config_dir().join("custom_images")
@@ -128,16 +117,6 @@ fn parse_pack_json(text: &str) -> Result<Vec<PackDef>, String> {
                 .filter_map(|(code, section, param)| get(section, param).map(|f| (code.to_string(), f)))
                 .collect::<Vec<_>>();
             (Kind::Decal, files)
-        } else if entry.get("Boost").is_some() || BOOST_SLOTS.iter().any(|(_, k)| entry.get(*k).is_some()) {
-            let flat = |param: &str| -> Option<String> {
-                let f = entry.get(param)?.as_str()?.trim();
-                (!f.is_empty()).then(|| f.to_string())
-            };
-            let files = BOOST_SLOTS
-                .iter()
-                .filter_map(|(code, param)| get("Boost", param).or_else(|| flat(param)).map(|f| (code.to_string(), f)))
-                .collect::<Vec<_>>();
-            (Kind::Boost, files)
         } else if entry.get("Params").is_some() {
             let files = BALL_SLOTS
                 .iter()
@@ -154,7 +133,7 @@ fn parse_pack_json(text: &str) -> Result<Vec<PackDef>, String> {
         out.push(PackDef { name: name.clone(), kind, body, files });
     }
     if out.is_empty() {
-        return Err("no decal, ball or boost meter packs in it".into());
+        return Err("no decal or ball packs in it".into());
     }
     Ok(out)
 }
@@ -316,8 +295,6 @@ pub struct LibraryItem {
     entry: LibraryEntry,
     thumb: Option<String>,
     active: bool,
-    /// Boost packs: "both", "blue" or "orange" while active.
-    team: Option<&'static str>,
 }
 
 #[tauri::command]
@@ -326,7 +303,6 @@ pub fn list_custom_library() -> Vec<LibraryItem> {
         .iter()
         .filter_map(|k| std::fs::read_to_string(active_dir(*k).join("id.txt")).ok())
         .collect();
-    let (blue, orange) = boost_teams();
     let mut out: Vec<LibraryItem> = std::fs::read_dir(library_dir())
         .into_iter()
         .flatten()
@@ -334,127 +310,18 @@ pub fn list_custom_library() -> Vec<LibraryItem> {
         .filter_map(|d| read_entry(&d.file_name().to_string_lossy()))
         .map(|entry| {
             let thumb = std::fs::read(library_dir().join(&entry.id).join("thumb.png")).ok().map(|p| data_url(&p));
-            let team = if entry.kind != Kind::Boost {
-                None
-            } else if blue.as_deref() == Some(entry.id.as_str()) {
-                Some(if orange.is_some() { "blue" } else { "both" })
-            } else if orange.as_deref() == Some(entry.id.as_str()) {
-                Some("orange")
-            } else {
-                None
-            };
-            let is_active = active.contains(&entry.id) || team.is_some();
-            LibraryItem { entry, thumb, active: is_active, team }
+            let is_active = active.contains(&entry.id);
+            LibraryItem { entry, thumb, active: is_active }
         })
         .collect();
     out.sort_by(|a, b| b.entry.imported_at.cmp(&a.entry.imported_at));
     out
 }
 
-/// Build a boost meter pack from single images picked in the app
-/// (slot code -> file path) and make it the active one.
-#[tauri::command]
-pub fn import_hud_images(kind: String, name: String, files: BTreeMap<String, String>) -> Result<BTreeMap<String, String>, String> {
-    let kind = Kind::parse(&kind)?;
-    let slots: &[(&str, &str)] = match kind {
-        Kind::Boost => &BOOST_SLOTS,
-        _ => return Err("Only the boost meter takes single images".into()),
-    };
-    let files: Vec<(String, String)> = slots
-        .iter()
-        .filter_map(|(code, _)| files.get(*code).filter(|p| !p.trim().is_empty()).map(|p| (code.to_string(), p.clone())))
-        .collect();
-    if files.is_empty() {
-        return Err("Pick at least one image".into());
-    }
-    for (_, path) in &files {
-        let size = std::fs::metadata(path).map_err(|e| format!("{path}: {e}"))?.len();
-        if size > MAX_FILE_BYTES {
-            return Err(format!("{path} is too large"));
-        }
-    }
-    let name = name.trim();
-    let def = PackDef {
-        name: if name.is_empty() { kind.name().to_string() } else { name.to_string() },
-        kind,
-        body: None,
-        files,
-    };
-    let entry = store_pack(&def, &mut |path| std::fs::read(path).ok())?;
-    apply_custom_pack(entry.id)
-}
-
-/// Images of the active boost meter for the override file (slot code ->
-/// PNG). A file holds one look, so this is the blue or both-teams pack.
-pub fn active_boost_images() -> BTreeMap<String, PathBuf> {
-    let dir = active_dir(Kind::Boost);
-    BOOST_SLOTS
-        .iter()
-        .map(|(code, _)| (code.to_string(), dir.join(format!("{code}.png"))))
-        .filter(|(_, p)| p.is_file())
-        .collect()
-}
-
-/// Boost pack ids in use: (blue or both teams, orange only).
-fn boost_teams() -> (Option<String>, Option<String>) {
-    let read = |f: &str| std::fs::read_to_string(active_dir(Kind::Boost).join(f)).ok().filter(|s| !s.is_empty());
-    (read("id.txt"), read("orange.txt"))
-}
-
-/// Rebuild the active boost meter from a blue (or both teams) pack and an
-/// optional orange pack, whose images are served with an "O" prefix.
-fn set_boost_teams(blue: Option<String>, orange: Option<String>) -> Result<BTreeMap<String, String>, String> {
-    let (blue, orange) = match (blue, orange) {
-        (None, Some(o)) => (Some(o), None),
-        (b, o) if b == o => (b, None),
-        other => other,
-    };
-    let dst = active_dir(Kind::Boost);
-    let _ = std::fs::remove_dir_all(&dst);
-    let mut changes = BTreeMap::new();
-    let Some(blue) = blue else {
-        changes.insert(Kind::Boost.hash_key().to_string(), String::new());
-        changes.insert(Kind::Boost.slots_key().to_string(), String::new());
-        crate::boost_file::follow(false);
-        return crate::rlim_cfg::save(&changes);
-    };
-    std::fs::create_dir_all(&dst).map_err(|e| format!("Could not create {}: {e}", dst.display()))?;
-    let mut slots = Vec::new();
-    for (id, prefix) in [(Some(blue.as_str()), ""), (orange.as_deref(), "O")] {
-        let Some(id) = id else { continue };
-        let entry = read_entry(id).ok_or("That pack is no longer in the library")?;
-        if entry.kind != Kind::Boost {
-            return Err("That is not a boost meter pack".into());
-        }
-        for code in &entry.slots {
-            std::fs::copy(library_dir().join(id).join(format!("{code}.png")), dst.join(format!("{prefix}{code}.png")))
-                .map_err(|e| format!("Could not copy an image: {e}"))?;
-            slots.push(format!("{prefix}{code}"));
-        }
-    }
-    std::fs::write(dst.join("id.txt"), &blue).ok();
-    if let Some(o) = &orange {
-        std::fs::write(dst.join("orange.txt"), o).ok();
-    }
-    let hash: String = Sha256::digest(format!("{blue}/{}", orange.clone().unwrap_or_default()).as_bytes())
-        .iter()
-        .take(6)
-        .map(|b| format!("{b:02x}"))
-        .collect();
-    changes.insert(Kind::Boost.hash_key().to_string(), hash);
-    changes.insert(Kind::Boost.slots_key().to_string(), format!(",{},", slots.join(",")));
-    crate::applog::event(&format!("custom_images: boost meter blue={blue} orange={}", orange.as_deref().unwrap_or("-")));
-    crate::boost_file::follow(crate::proxy::is_proxy_running());
-    crate::rlim_cfg::save(&changes)
-}
-
 /// Make a library pack the active decal or ball.
 #[tauri::command]
 pub fn apply_custom_pack(id: String) -> Result<BTreeMap<String, String>, String> {
     let entry = read_entry(&id).ok_or("That pack is no longer in the library")?;
-    if entry.kind == Kind::Boost {
-        return set_boost_teams(Some(id), None);
-    }
     let src = library_dir().join(&id);
     let dst = active_dir(entry.kind);
     let _ = std::fs::remove_dir_all(&dst);
@@ -479,9 +346,6 @@ pub fn apply_custom_pack(id: String) -> Result<BTreeMap<String, String>, String>
 pub fn clear_custom_image(kind: String) -> Result<BTreeMap<String, String>, String> {
     let kind = Kind::parse(&kind)?;
     let _ = std::fs::remove_dir_all(active_dir(kind));
-    if kind == Kind::Boost {
-        crate::boost_file::follow(false);
-    }
     let mut changes = BTreeMap::new();
     changes.insert(kind.hash_key().to_string(), String::new());
     changes.insert(kind.slots_key().to_string(), String::new());
@@ -495,14 +359,6 @@ pub fn clear_custom_image(kind: String) -> Result<BTreeMap<String, String>, Stri
 #[tauri::command]
 pub fn delete_custom_pack(id: String) -> Result<BTreeMap<String, String>, String> {
     let entry = read_entry(&id).ok_or("That pack is no longer in the library")?;
-    if entry.kind == Kind::Boost {
-        let (blue, orange) = boost_teams();
-        let keep = |t: Option<String>| t.filter(|t| *t != id);
-        let in_use = blue.as_deref() == Some(id.as_str()) || orange.as_deref() == Some(id.as_str());
-        let result = if in_use { set_boost_teams(keep(blue), keep(orange)) } else { Ok(crate::rlim_cfg::load()) };
-        let _ = std::fs::remove_dir_all(library_dir().join(&id));
-        return result;
-    }
     let active = std::fs::read_to_string(active_dir(entry.kind).join("id.txt")).ok();
     let _ = std::fs::remove_dir_all(library_dir().join(&id));
     if active.as_deref() == Some(id.as_str()) {
@@ -523,7 +379,6 @@ pub fn served_png(path: &str) -> Option<Vec<u8>> {
     let known = match kind {
         Kind::Decal => DECAL_SLOTS.iter().any(|(c, _, _)| *c == slot),
         Kind::Ball => BALL_SLOTS.iter().any(|(c, _)| *c == slot),
-        Kind::Boost => BOOST_SLOTS.iter().any(|(c, _)| *c == slot.strip_prefix('O').filter(|s| s.len() == 2).unwrap_or(slot)),
     };
     if !known {
         return None;
