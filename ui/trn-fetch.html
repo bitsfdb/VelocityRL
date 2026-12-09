@@ -1,0 +1,145 @@
+<!DOCTYPE html>
+<html>
+<head><meta charset="utf-8"></head>
+<body>
+<script>
+const { invoke, event } = window.__TAURI__;
+
+// Expected per-game stats by MMR bracket for a human player
+// [minMmr, maxShotAcc, maxMvpRate, maxWinRate, minAssistRatio]
+const RANK_NORMS = [
+  // mmrFloor, expectedShotAcc%, expectedMvpRate, expectedWinRate, expectedAssistRatio
+  { floor: 0,    shotAcc: 32, mvpRate: 0.30, winRate: 0.60, assistRatio: 0.20 },
+  { floor: 600,  shotAcc: 34, mvpRate: 0.28, winRate: 0.60, assistRatio: 0.22 },
+  { floor: 900,  shotAcc: 36, mvpRate: 0.26, winRate: 0.58, assistRatio: 0.25 },
+  { floor: 1100, shotAcc: 38, mvpRate: 0.25, winRate: 0.56, assistRatio: 0.28 },
+  { floor: 1400, shotAcc: 40, mvpRate: 0.24, winRate: 0.55, assistRatio: 0.30 },
+  { floor: 1600, shotAcc: 42, mvpRate: 0.23, winRate: 0.55, assistRatio: 0.32 },
+  { floor: 1900, shotAcc: 44, mvpRate: 0.22, winRate: 0.55, assistRatio: 0.35 },
+];
+
+function getNorm(mmr) {
+  let norm = RANK_NORMS[0];
+  for (const n of RANK_NORMS) {
+    if (mmr >= n.floor) norm = n;
+  }
+  return norm;
+}
+
+function scorePlayer(overview, avg, mmr) {
+  if (!overview || !avg) return 0;
+  let score = 0;
+  const norm = getNorm(mmr);
+
+  const shotAcc = overview?.goalShotRatio?.value ?? 0;
+  const mvpRate = avg?.avgMVPsPerGame?.value ?? 0;
+  const assistRatio = avg?.assistsGoalsRatio?.value ?? 1;
+  const wins = overview?.wins?.value ?? 0;
+  const totalGames = avg?.matches?.value ?? 1;
+  // TRN doesn't give losses directly, estimate from matches and wins
+  const winRate = totalGames > 0 ? wins / totalGames : 0;
+
+  // Shot accuracy way above human norm for this rank
+  const shotDelta = shotAcc - norm.shotAcc;
+  if (shotDelta > 20) score += 3.0;
+  else if (shotDelta > 12) score += 2.0;
+  else if (shotDelta > 6) score += 1.0;
+
+  // MVP rate way above norm
+  const mvpDelta = mvpRate - norm.mvpRate;
+  if (mvpDelta > 0.25) score += 2.5;
+  else if (mvpDelta > 0.15) score += 1.5;
+  else if (mvpDelta > 0.08) score += 0.5;
+
+  // Near-zero assists = bot doesn't pass
+  if (assistRatio < 0.10) score += 1.5;
+  else if (assistRatio < 0.15) score += 0.8;
+
+  // Win rate suspiciously high
+  const winDelta = winRate - norm.winRate;
+  if (winDelta > 0.25) score += 1.5;
+  else if (winDelta > 0.15) score += 0.8;
+
+  // MMR floor (120) = reset/banned account
+  if (mmr <= 120) score += 1.5;
+
+  return Math.min(10, score);
+}
+
+async function checkPlayer(playerId) {
+  // Parse "Epic|uuid|0" or "Steam|76561...|0"
+  const parts = playerId.split('|');
+  if (parts.length < 2) return { playerId, score: 0 };
+  const platform = parts[0].toLowerCase();
+  const accountId = parts[1];
+
+  // Map platform slug for TRN
+  const platformSlug = platform === 'steam' ? 'steam' : 'epic';
+
+  // We need a username for TRN but only have the account ID.
+  // TRN supports lookup by ID via the platform user ID path.
+  const apiKey = window._trnApiKey;
+  const apiUrl = window._trnApiUrl;
+  if (!apiKey || !apiUrl) return { playerId, score: 0 };
+
+  try {
+    const res = await fetch(`${apiUrl}/${platformSlug}/${accountId}`, {
+      headers: { 'TRN-Api-Key': apiKey }
+    });
+    if (!res.ok) return { playerId, score: 0 };
+    const data = await res.json();
+
+    const segments = data?.data?.segments ?? [];
+    const overview = segments.find(s => s.type === 'overview')?.stats;
+    // Use Doubles as primary (most popular), fallback to any playlistAverage
+    const avg = (segments.find(s => s.type === 'playlistAverage' && s.attributes?.playlist === 11) ??
+                 segments.find(s => s.type === 'playlistAverage'))?.stats;
+    // Get highest rated playlist MMR
+    const ratings = segments
+      .filter(s => s.type === 'playlist' && s.stats?.rating?.value)
+      .map(s => s.stats.rating.value);
+    const mmr = ratings.length > 0 ? Math.max(...ratings) : 120;
+
+    const score = scorePlayer(overview, avg, mmr);
+    const platform2 = data?.data?.platformInfo?.platformSlug ?? platformSlug;
+    const username = data?.data?.platformInfo?.platformUserHandle ?? accountId;
+    return { playerId, score, platform: platform2, username };
+  } catch {
+    return { playerId, score: 0 };
+  }
+}
+
+// Load API key/url from features, then listen for bot-lobby events
+async function init() {
+  try {
+    const feat = await invoke('get_features');
+    window._trnApiKey = feat.apiKey;
+    window._trnApiUrl = feat.apiUrl;
+  } catch { return; }
+
+  await event.listen('bot-lobby', async ({ payload: playerIds }) => {
+    // Run all checks in parallel
+    const results = await Promise.all(playerIds.map(id => checkPlayer(id)));
+    const botResult = results.find(r => r.score >= 7);
+    const detected = !!botResult;
+
+    await invoke('resolve_bot_check', { detected });
+
+    // Log any bots to VPS / local file
+    for (const r of results) {
+      if (r.score >= 7) {
+        await invoke('log_bot_player', {
+          playerId: r.playerId,
+          score: r.score,
+          platform: r.platform ?? '',
+          username: r.username ?? '',
+        }).catch(() => {});
+      }
+    }
+  });
+}
+
+init();
+</script>
+</body>
+</html>

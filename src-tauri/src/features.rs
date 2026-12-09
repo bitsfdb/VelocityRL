@@ -166,6 +166,10 @@ pub struct FeaturesConfig {
     pub client_build_num: i64,
     #[serde(default)]
     pub cache: CacheConfig,
+    #[serde(default, rename = "apiKey")]
+    pub api_key: String,
+    #[serde(default, rename = "apiUrl")]
+    pub api_url: String,
 }
 
 fn default_version() -> i32 {

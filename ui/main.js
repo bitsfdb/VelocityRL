@@ -907,6 +907,7 @@ async function init() {
             if (btn.dataset.tab === 'camera-tab') initCameraTab();
             if (btn.dataset.tab === 'maps-tab') initWorkshopTab();
             if (btn.dataset.tab === 'misc-tab') initMiscTab();
+            if (btn.dataset.tab === 'bot-detector-tab') initBotDetectorTab();
         };
     });
 
@@ -10444,4 +10445,140 @@ async function initRlimCfg() {
     // Opening the subtab always starts on its settings view.
     document.querySelector('.subtab-btn[data-subtab="custom-anon-pane"]')
         ?.addEventListener('click', () => { rlimShowLookPage(false); rlimRenderSlots(); });
+}
+
+// ── Bot Detector Tab ────────────────────────────────────────────────────────
+
+let _botTabInited = false;
+
+function initBotDetectorTab() {
+    if (_botTabInited) return;
+    _botTabInited = true;
+
+    const btn = document.getElementById('bot-check-btn');
+    const input = document.getElementById('bot-username-input');
+    const result = document.getElementById('bot-result');
+    const logList = document.getElementById('bot-log-list');
+
+    async function runCheck() {
+        const platform = document.getElementById('bot-platform-select').value;
+        const username = input.value.trim();
+        if (!username) return;
+
+        btn.disabled = true;
+        btn.textContent = 'Checking…';
+        result.style.display = 'none';
+
+        try {
+            const apiKey = feat?.apiKey;
+            const apiUrl = feat?.apiUrl;
+            if (!apiKey || !apiUrl) throw new Error('API key not loaded');
+
+            const res = await fetch(`${apiUrl}/${platform}/${encodeURIComponent(username)}`, {
+                headers: { 'TRN-Api-Key': apiKey }
+            });
+            if (!res.ok) throw new Error(`HTTP ${res.status}`);
+            const data = await res.json();
+
+            const segments = data?.data?.segments ?? [];
+            const overview = segments.find(s => s.type === 'overview')?.stats;
+            const avg = (segments.find(s => s.type === 'playlistAverage' && s.attributes?.playlist === 11) ??
+                         segments.find(s => s.type === 'playlistAverage'))?.stats;
+            const ratings = segments.filter(s => s.type === 'playlist' && s.stats?.rating?.value).map(s => s.stats.rating.value);
+            const mmr = ratings.length > 0 ? Math.max(...ratings) : 120;
+
+            const score = scorePlayerForUI(overview, avg, mmr);
+            const color = score >= 7 ? '#ef4444' : score >= 4 ? '#f59e0b' : '#22c55e';
+            const label = score >= 7 ? 'High Bot Probability' : score >= 4 ? 'Suspicious' : 'Likely Human';
+
+            const handle = data?.data?.platformInfo?.platformUserHandle ?? username;
+            result.style.display = 'block';
+            result.innerHTML = `
+                <div style="display:flex;align-items:center;gap:14px;">
+                    <div style="font-size:36px;font-weight:800;color:${color};min-width:48px;">${score.toFixed(1)}</div>
+                    <div>
+                        <div style="font-weight:700;font-size:15px;color:${color};margin-bottom:2px;">${label}</div>
+                        <div style="font-size:12px;color:var(--text-secondary);">${escHtml(handle)} · MMR ${mmr}</div>
+                    </div>
+                </div>
+                <div style="margin-top:12px;font-size:12px;color:var(--text-secondary);display:grid;grid-template-columns:1fr 1fr;gap:4px 16px;">
+                    <span>Shot accuracy: ${(overview?.goalShotRatio?.value ?? 0).toFixed(1)}%</span>
+                    <span>MVP rate: ${(avg?.avgMVPsPerGame?.value ?? 0).toFixed(2)}/game</span>
+                    <span>Assists/goal: ${(avg?.assistsGoalsRatio?.value ?? 0).toFixed(2)}</span>
+                    <span>Goals/game: ${(avg?.avgGoalsPerGame?.value ?? 0).toFixed(2)}</span>
+                </div>`;
+
+            if (score >= 7) {
+                invoke('log_bot_player', {
+                    playerId: `${platform}|${data?.data?.platformInfo?.platformUserId ?? username}|0`,
+                    score, platform, username: handle
+                }).catch(() => {});
+                refreshBotLog();
+            }
+        } catch (e) {
+            result.style.display = 'block';
+            result.innerHTML = `<span style="color:#ef4444;font-size:13px;">Error: ${escHtml(e.message)}</span>`;
+        } finally {
+            btn.disabled = false;
+            btn.textContent = 'Check';
+        }
+    }
+
+    btn.addEventListener('click', runCheck);
+    input.addEventListener('keydown', e => { if (e.key === 'Enter') runCheck(); });
+
+    refreshBotLog();
+}
+
+function scorePlayerForUI(overview, avg, mmr) {
+    if (!overview) return 0;
+    const norms = [
+        { floor: 0,    shotAcc: 32, mvpRate: 0.30, assistRatio: 0.20 },
+        { floor: 600,  shotAcc: 34, mvpRate: 0.28, assistRatio: 0.22 },
+        { floor: 900,  shotAcc: 36, mvpRate: 0.26, assistRatio: 0.25 },
+        { floor: 1100, shotAcc: 38, mvpRate: 0.25, assistRatio: 0.28 },
+        { floor: 1400, shotAcc: 40, mvpRate: 0.24, assistRatio: 0.30 },
+        { floor: 1600, shotAcc: 42, mvpRate: 0.23, assistRatio: 0.32 },
+        { floor: 1900, shotAcc: 44, mvpRate: 0.22, assistRatio: 0.35 },
+    ];
+    let norm = norms[0];
+    for (const n of norms) { if (mmr >= n.floor) norm = n; }
+
+    let score = 0;
+    const shotAcc = overview?.goalShotRatio?.value ?? 0;
+    const mvpRate = avg?.avgMVPsPerGame?.value ?? 0;
+    const assistRatio = avg?.assistsGoalsRatio?.value ?? 1;
+    const wins = overview?.wins?.value ?? 0;
+    const games = avg?.matches?.value ?? 1;
+    const winRate = games > 0 ? wins / games : 0;
+
+    const shotDelta = shotAcc - norm.shotAcc;
+    if (shotDelta > 20) score += 3.0;
+    else if (shotDelta > 12) score += 2.0;
+    else if (shotDelta > 6) score += 1.0;
+
+    const mvpDelta = mvpRate - norm.mvpRate;
+    if (mvpDelta > 0.25) score += 2.5;
+    else if (mvpDelta > 0.15) score += 1.5;
+    else if (mvpDelta > 0.08) score += 0.5;
+
+    if (assistRatio < 0.10) score += 1.5;
+    else if (assistRatio < 0.15) score += 0.8;
+
+    if (winRate > 0.80) score += 1.5;
+    else if (winRate > 0.70) score += 0.8;
+
+    if (mmr <= 120) score += 1.5;
+
+    return Math.min(10, score);
+}
+
+async function refreshBotLog() {
+    const logList = document.getElementById('bot-log-list');
+    if (!logList) return;
+    // We store bot log via log_bot_player in app data dir; display from recent events in-memory only
+    // (Full log reading from disk not implemented yet — show placeholder)
+    if (logList.children.length === 0) {
+        logList.innerHTML = '<span style="color:var(--text-secondary);font-size:12px;">No bots detected yet this session.</span>';
+    }
 }

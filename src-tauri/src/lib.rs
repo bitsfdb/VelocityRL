@@ -38,6 +38,7 @@ mod epic_ws;
 mod custom_images;
 mod vanilla;
 mod ads;
+pub mod bot_detector;
 pub mod udp_proxy;
 pub mod avatar;
 pub mod plugin_engine;
@@ -4177,6 +4178,15 @@ pub fn run() {
 
             create_main_window(app)?;
 
+            // Hidden window for TRN bot-detection fetches (passes Cloudflare via WebView2)
+            tauri::WebviewWindowBuilder::new(app.handle(), "trn-fetch", tauri::WebviewUrl::App("trn-fetch.html".into()))
+                .title("")
+                .inner_size(1.0, 1.0)
+                .visible(false)
+                .skip_taskbar(true)
+                .decorations(false)
+                .build()?;
+
             psynet::load_proxy_dir_override(app.handle());
             psynet::cleanup_stale_state_files();
             let app_handle = app.handle().clone();
@@ -4497,6 +4507,8 @@ pub fn run() {
             swap_custom_decal_to_donor,
             apply_custom_decal,
             features::get_features,
+            bot_detector::resolve_bot_check,
+            bot_detector::log_bot_player,
             workshop::workshop_get_auth,
             workshop::workshop_get_installed,
             workshop::workshop_install_custom_map,

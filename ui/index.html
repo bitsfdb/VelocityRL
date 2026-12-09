@@ -55,6 +55,10 @@
                 <svg class="nav-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="1 6 1 22 8 18 16 22 23 18 23 2 16 6 8 2 1 6"></polygon><line x1="8" y1="2" x2="8" y2="18"></line><line x1="16" y1="6" x2="16" y2="22"></line></svg>
                 <span>Maps & Workshop</span>
             </div>
+            <div class="nav-item" data-tab="bot-detector-tab">
+                <svg class="nav-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"></circle><line x1="12" y1="8" x2="12" y2="12"></line><line x1="12" y1="16" x2="12.01" y2="16"></line></svg>
+                <span>Bot Detector</span>
+            </div>
         </nav>
 
         <div class="sidebar-footer">
@@ -1497,6 +1501,28 @@
             <div style="display:flex;gap:10px;justify-content:flex-end;margin-top:6px;">
                 <button id="app-dialog-cancel" class="action-btn action-btn-secondary" type="button" data-i18n="dialogs.cancel">Cancel</button>
                 <button id="app-dialog-ok" class="action-btn" type="button" data-i18n="dialogs.ok">OK</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Bot Detector Tab -->
+    <div id="bot-detector-tab" class="tab-content" style="display:none; padding: 20px 24px; overflow-y: auto;">
+        <div style="max-width: 600px;">
+            <h2 style="font-size: 18px; font-weight: 700; color: var(--text); margin: 0 0 6px;">Bot Detector</h2>
+            <p style="font-size: 13px; color: var(--text-secondary); margin: 0 0 20px;">Check any player's bot likelihood score (1–10). Automatic detection runs in the background when a lobby is found.</p>
+            <div style="display: flex; gap: 10px; margin-bottom: 20px;">
+                <select id="bot-platform-select" style="background: var(--surface-2, #1e2535); border: 1px solid var(--border, #2d3748); border-radius: 8px; color: var(--text); padding: 9px 12px; font-size: 13px;">
+                    <option value="epic">Epic</option>
+                    <option value="steam">Steam</option>
+                </select>
+                <input id="bot-username-input" type="text" placeholder="Username or account ID" autocomplete="off" spellcheck="false"
+                    style="flex: 1; background: var(--surface-2, #1e2535); border: 1px solid var(--border, #2d3748); border-radius: 8px; color: var(--text); padding: 9px 12px; font-size: 13px;">
+                <button id="bot-check-btn" class="action-btn" type="button" style="padding: 9px 18px; font-size: 13px;">Check</button>
+            </div>
+            <div id="bot-result" style="display: none; background: var(--surface-2, #1e2535); border: 1px solid var(--border, #2d3748); border-radius: 10px; padding: 16px 20px;"></div>
+            <div style="margin-top: 28px;">
+                <h3 style="font-size: 14px; font-weight: 600; color: var(--text); margin: 0 0 10px;">Recent Detections</h3>
+                <div id="bot-log-list" style="font-size: 12px; color: var(--text-secondary); line-height: 1.8;"></div>
             </div>
         </div>
     </div>

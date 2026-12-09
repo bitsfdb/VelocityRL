@@ -4347,6 +4347,21 @@ async fn tunnel_websocket<S1, S2>(
                 Some(msg_res) = up_rx.next() => {
                     match msg_res {
                         Ok(msg) => {
+                            // Bot detection: before processing, check ReservationsReadyMessage
+                            if let tokio_tungstenite::tungstenite::Message::Text(ref t) = msg {
+                                if t.contains("ReservationsReadyMessage") {
+                                    if t.contains("ReservationsReadyMessage") || t.contains("ClientReservationMessage") {
+                                        record_network_event("WS_S2C", "INBOUND", "ws.rlpp.psynet.gg",
+                                            "ORIGINAL_FRAME_TEXT", "Original server reservation before local changes", t, false);
+                                    }
+                                    let player_ids = extract_reservation_player_ids(t);
+                                    if !player_ids.is_empty() && crate::bot_detector::hold_and_check(player_ids).await {
+                                        record_network_event("WS_S2C", "INBOUND", "ws.rlpp.psynet.gg",
+                                            "BOT_DETECTED", "Bot detected — dropping reservation frame", t, true);
+                                        continue;
+                                    }
+                                }
+                            }
                             let out_msg = match msg {
                                 tokio_tungstenite::tungstenite::Message::Text(t) => {
                                     if t.contains("ReservationsReadyMessage") || t.contains("ClientReservationMessage") {
@@ -9452,6 +9467,29 @@ pub fn patch_users_can_show_avatar_json(body: &[u8]) -> (Vec<u8>, bool) {
     } else {
         (body.to_vec(), false)
     }
+}
+
+/// Extracts AllowedPlayerIDs from a ReservationsReadyMessage JSON frame, excluding own player ID.
+fn extract_reservation_player_ids(frame: &str) -> Vec<String> {
+    let own = get_learned_player_id().map(|s| normalize_player_id(&s)).unwrap_or_default();
+    if let Ok(root) = serde_json::from_str::<serde_json::Value>(frame) {
+        let result = root.get("Result").unwrap_or(&root);
+        let mut ids = Vec::new();
+        for key in ["AllowedPlayerIDs", "HiddenPlayerIDs"] {
+            if let Some(arr) = result.get(key).and_then(|v| v.as_array()) {
+                for v in arr {
+                    if let Some(s) = v.as_str() {
+                        let norm = normalize_player_id(s);
+                        if norm != own && !ids.contains(&s.to_string()) {
+                            ids.push(s.to_string());
+                        }
+                    }
+                }
+            }
+        }
+        return ids;
+    }
+    Vec::new()
 }
 
 pub fn inspect_active_upk_payload() -> (String, serde_json::Value) {
