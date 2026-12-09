@@ -4412,7 +4412,7 @@ function applyHydratedToolsToUi() {
         syncNameSpoofSwitchAria(lbSync);
         if (lbCustomFields) lbCustomFields.style.display = lbSync.checked ? 'none' : 'block';
     }
-    if (lbRank) lbRank.value = lbData.custom_rank != null ? String(lbData.custom_rank) : '1';
+    if (lbRank) lbRank.value = lbData.custom_rank != null ? String(lbData.custom_rank) : '';
     if (lbMmr) lbMmr.value = lbData.custom_mmr != null ? String(lbData.custom_mmr) : '2150';
 
     const bgData = readLocalJson(MENU_BG_SPOOF_KEY).menu_bg_spoof || {};
@@ -5783,7 +5783,7 @@ function initLeaderboardTab() {
         syncNameSpoofSwitchAria(syncEl);
         if (customFields) customFields.style.display = syncEl.checked ? 'none' : 'block';
     }
-    if (rankEl) rankEl.value = lb.custom_rank != null ? String(lb.custom_rank) : '1';
+    if (rankEl) rankEl.value = lb.custom_rank != null ? String(lb.custom_rank) : '';
     if (mmrEl) mmrEl.value = lb.custom_mmr != null ? String(lb.custom_mmr) : '2150';
 
     if (leaderboardTabReady) return;
@@ -5799,7 +5799,8 @@ function initLeaderboardTab() {
         if (isAppLoading() || spoofSaveInFlight) return;
         const enabled = !!enabledEl.checked;
         const sync_from_fake_ranks = syncEl ? !!syncEl.checked : true;
-        const custom_rank = rankEl ? Math.max(1, Number(rankEl.value) || 1) : 1;
+        const rankNum = rankEl ? Math.floor(Number(rankEl.value)) : 0;
+        const custom_rank = rankNum >= 1 ? Math.min(100, rankNum) : undefined;
         const custom_mmr = mmrEl ? Math.max(0, Number(mmrEl.value) || 2150) : 2150;
         const leaderboard_spoof = {
             enabled,
@@ -5815,7 +5816,9 @@ function initLeaderboardTab() {
                 showToast(
                     sync_from_fake_ranks
                         ? 'Leaderboard spoof active (synced with Fake Ranks).'
-                        : `Leaderboard spoof active: Rank #${custom_rank} (${custom_mmr} MMR).`,
+                        : custom_rank
+                            ? `Leaderboard spoof active: Rank #${custom_rank}.`
+                            : `Leaderboard spoof active: ${custom_mmr} MMR.`,
                     'success'
                 );
             } else {

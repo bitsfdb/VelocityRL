@@ -4699,11 +4699,8 @@ pub async fn patch_ws_frame_binary(frame: &[u8], from_server: bool) -> (Vec<u8>,
         }
     }
 
-    // Leaderboard spoofing disabled per user request
-    let is_leaderboard = false;
-
-    if is_leaderboard {
-        let (new_body, changed) = patch_leaderboard_json(&current_body, &cfg);
+    if from_server && answered_svc.starts_with("skills/getskillleaderboard") {
+        let (new_body, changed) = patch_leaderboard_json(&current_body, &answered_svc, &cfg);
         if changed {
             current_body = new_body;
             any_changed = true;
@@ -4823,378 +4820,222 @@ fn resign_ws_headers(headers: &[u8], body: &[u8]) -> Vec<u8> {
 }
 
 #[allow(dead_code)]
-fn is_leaderboard_body(body: &[u8]) -> bool {
-    let trim = body.trim_ascii();
-    find_bytes(trim, b"\"LeaderboardID\"").is_some()
-        || find_bytes(trim, b"\"LeaderboardRows\"").is_some()
-        || find_bytes(trim, b"\"Leaderboard\"").is_some()
-        || find_bytes(trim, b"\"Leaderboards\"").is_some()
-        || find_bytes(trim, b"\"TopPlayers\"").is_some()
-        || find_bytes(trim, b"\"Platforms\"").is_some()
-        || find_bytes(trim, b"\"bHasSkill\"").is_some()
-        || find_bytes(trim, b"\"bHasValue\"").is_some()
-        || (find_bytes(trim, b"\"Rows\"").is_some() && (find_bytes(trim, b"\"Rank\"").is_some() || find_bytes(trim, b"\"Value\"").is_some() || find_bytes(trim, b"\"Rating\"").is_some()))
-        || (find_bytes(trim, b"\"Entries\"").is_some() && (find_bytes(trim, b"\"Rank\"").is_some() || find_bytes(trim, b"\"Value\"").is_some() || find_bytes(trim, b"\"Rating\"").is_some()))
-        || (find_bytes(trim, b"\"Players\"").is_some() && (find_bytes(trim, b"\"MMR\"").is_some() || find_bytes(trim, b"\"Value\"").is_some()))
+/// Placement written into the last skill leaderboard list, per LeaderboardID,
+/// so the single-value and friends replies agree with it.
+static LEADERBOARD_PLACED: std::sync::LazyLock<std::sync::Mutex<std::collections::HashMap<String, (f64, i64)>>> =
+    std::sync::LazyLock::new(|| std::sync::Mutex::new(std::collections::HashMap::new()));
+
+/// MMR to show on a skill leaderboard, in display units, from the Leaderboard
+/// tab or (when synced) the Fake Ranks override for that playlist.
+fn leaderboard_target_display(cfg: &crate::psynet::SpoofPayload, playlist: i32) -> Option<f64> {
+    let lb = cfg.leaderboard_spoof.as_ref()?;
+    if lb.sync_from_fake_ranks {
+        if let Some(ov) = cfg
+            .fake_ranks
+            .as_ref()
+            .filter(|fr| fr.enabled)
+            .and_then(|fr| get_playlist_override(fr, playlist))
+        {
+            if let Some(d) = ov.display_mmr {
+                return Some(d);
+            }
+            if let Some(mu) = ov.mu {
+                return Some((mu * 20.0 + 100.0).max(0.0));
+            }
+        }
+        return None;
+    }
+    lb.custom_mmr.map(|m| m as f64)
 }
 
+fn leaderboard_tier(cfg: &crate::psynet::SpoofPayload, playlist: i32) -> Option<i64> {
+    cfg.fake_ranks
+        .as_ref()
+        .filter(|fr| fr.enabled)
+        .and_then(|fr| get_playlist_override(fr, playlist))
+        .and_then(|ov| ov.tier)
+        .map(|t| t as i64)
+}
+
+fn skill_playlist_of(id: &str) -> Option<i32> {
+    let rest = id.strip_prefix("FriendsSkill").or_else(|| id.strip_prefix("Skill"))?;
+    rest.trim().parse().ok()
+}
+
+/// Rewrites skill leaderboard replies (RPC_GetSkillLeaderboard*_X) so the local
+/// player appears with the configured MMR or placement. The game sorts the rows
+/// by MMR itself and ranks them by position, so placement is set through MMR.
 fn patch_leaderboard_json(
     body: &[u8],
+    svc: &str,
     cfg: &crate::psynet::SpoofPayload,
 ) -> (Vec<u8>, bool) {
-    let fake_ranks_opt = cfg.fake_ranks.as_ref().filter(|fr| fr.enabled);
-    let lb_spoof_opt = cfg.leaderboard_spoof.as_ref().filter(|lb| lb.enabled);
-
-    if fake_ranks_opt.is_none() && lb_spoof_opt.is_none() {
+    let Some(lb) = cfg.leaderboard_spoof.as_ref().filter(|lb| lb.enabled) else {
         return (body.to_vec(), false);
-    }
-
+    };
     let mut root: serde_json::Value = match serde_json::from_slice(body) {
         Ok(v) => v,
         Err(_) => return (body.to_vec(), false),
     };
-
-    let result_obj = if let Some(r) = root.get_mut("Result") {
-        r
-    } else if let Some(d) = root.get_mut("Data") {
-        d
-    } else {
-        &mut root
+    let result = if root.get("Result").is_some() { &mut root["Result"] } else { &mut root };
+    let Some(lb_id) = result.get("LeaderboardID").and_then(|v| v.as_str()).map(str::to_string) else {
+        return (body.to_vec(), false);
     };
-
-    let mut pl = 11; // Default to Doubles 2v2
-    if let Some(id_str) = result_obj.get("LeaderboardID").and_then(|v| v.as_str()) {
-        let num_str = id_str.trim_start_matches("Skill").trim_start_matches("skill");
-        if let Ok(n) = num_str.parse::<i32>() {
-            pl = n;
-        }
-    } else if let Some(p_val) = result_obj.get("Playlist").or_else(|| result_obj.get("PlaylistID")) {
-        if let Some(n) = p_val.as_i64() {
-            pl = n as i32;
-        } else if let Some(s) = p_val.as_str() {
-            if let Ok(n) = s.parse::<i32>() {
-                pl = n;
-            }
-        }
-    }
-
-    let mut target_display_mmr = 2150.0;
-    let mut target_tier = 22; // Supersonic Legend default
-    let mut custom_rank: Option<i64> = None;
-    let mut found_override = false;
-
-    if let Some(lb) = lb_spoof_opt {
-        found_override = true;
-        if let Some(cr) = lb.custom_rank {
-            custom_rank = Some(cr as i64);
-        }
-        if !lb.sync_from_fake_ranks {
-            if let Some(cm) = lb.custom_mmr {
-                target_display_mmr = cm as f64;
-            }
-        }
-    }
-
-    if let Some(fr) = fake_ranks_opt {
-        if let Some(ov) = get_playlist_override(fr, pl) {
-            found_override = true;
-            if let Some(disp) = ov.display_mmr {
-                target_display_mmr = disp;
-            } else if let Some(mu) = ov.mu {
-                target_display_mmr = (mu * 20.0 + 100.0).max(0.0);
-            }
-            if let Some(tier) = ov.tier {
-                target_tier = tier;
-            }
-        }
-    }
-
-    if !found_override && lb_spoof_opt.is_none() {
+    let Some(playlist) = skill_playlist_of(&lb_id) else {
+        return (body.to_vec(), false);
+    };
+    let target_display = leaderboard_target_display(cfg, playlist);
+    let custom_rank = lb.custom_rank.filter(|r| *r > 0).map(|r| r as usize);
+    if target_display.is_none() && custom_rank.is_none() {
         return (body.to_vec(), false);
     }
+    let my_id = get_learned_player_id();
 
-    let target_mu = mu_from_display(target_display_mmr);
-    let disp_int = target_display_mmr.round() as i64;
-
-    // Calculate auto rank if custom rank is not explicitly set
-    let assigned_rank = if let Some(cr) = custom_rank {
-        cr
-    } else {
-        // Inspect Platforms, Players, or Rows in leaderboard to find where target ranks
-        let mut computed_rank = 1;
-        let mut found_slot = false;
-
-        let players_opt = result_obj.get("Platforms")
-            .and_then(|p| p.as_array())
-            .and_then(|p_arr| p_arr.first())
-            .and_then(|p0| p0.get("Players").and_then(|pl| pl.as_array()))
-            .or_else(|| result_obj.get("Players").and_then(|pl| pl.as_array()));
-
-        if let Some(players) = players_opt {
-            for (i, p) in players.iter().enumerate() {
-                let p_mmr = p.get("MMR").and_then(|v| v.as_f64())
-                    .or_else(|| p.get("Value").and_then(|v| v.as_f64()))
-                    .unwrap_or(0.0);
-                if target_mu >= p_mmr || target_display_mmr >= p_mmr {
-                    computed_rank = (i + 1) as i64;
-                    found_slot = true;
-                    break;
-                }
-            }
-            if !found_slot {
-                computed_rank = (players.len() + 1) as i64;
-            }
-            computed_rank
-        } else {
-            let rows_opt = result_obj.get("Rows").and_then(|r| r.as_array())
-                .or_else(|| result_obj.get("Entries").and_then(|r| r.as_array()))
-                .or_else(|| result_obj.get("LeaderboardRows").and_then(|r| r.as_array()));
-
-            if let Some(rows) = rows_opt {
-                for (i, row) in rows.iter().enumerate() {
-                    let row_val = row.get("Value").and_then(|v| v.as_f64())
-                        .or_else(|| row.get("Rating").and_then(|v| v.as_f64()))
-                        .or_else(|| row.get("Score").and_then(|v| v.as_f64()))
-                        .or_else(|| {
-                            row.get("MMR").and_then(|v| v.as_f64()).map(|m| {
-                                if m < 250.0 { m * 20.0 + 100.0 } else { m }
-                            })
-                        })
-                        .unwrap_or(0.0);
-
-                    if target_display_mmr >= row_val {
-                        computed_rank = (i + 1) as i64;
-                        found_slot = true;
-                        break;
-                    }
-                }
-                if !found_slot {
-                    computed_rank = (rows.len() + 1) as i64;
-                }
-                computed_rank
-            } else if target_display_mmr >= 1900.0 || target_tier >= 22 {
-                1
-            } else if target_display_mmr >= 1500.0 {
-                50
-            } else {
-                1
-            }
-        }
+    let row_mmr = |p: &serde_json::Value| p.get("MMR").and_then(|v| v.as_f64()).unwrap_or(0.0);
+    let row_val = |p: &serde_json::Value| p.get("Value").and_then(|v| v.as_i64()).unwrap_or(0);
+    let is_me = |p: &serde_json::Value| {
+        my_id.is_some()
+            && p.get("PlayerID").and_then(|v| v.as_str()).is_some_and(is_local_player_id)
     };
 
-    let player_name = cfg.name_spoof.as_ref()
-        .map(|n| n.display_name.trim().to_string())
-        .filter(|s| !s.is_empty())
-        .or_else(|| get_learned_real_name())
-        .unwrap_or_else(|| "You".to_string());
-
-    let learned_pid = get_learned_player_id();
-    let target_pid = learned_pid.as_deref().or_else(|| {
-        cfg.name_spoof.as_ref().and_then(|ns| ns.player_id.as_deref())
-    });
-    let user_pid_str = target_pid.unwrap_or("Epic|local_user|0").to_string();
-    let clean_pid = user_pid_str.trim_start_matches("Epic|").trim_start_matches("Steam|").trim_start_matches("Xbox|").trim_start_matches("PS4|").trim_end_matches("|0");
-
-    let mut changed = false;
-
-    // 1. Official Skills/GetSkillLeaderboard v1 & Stats/GetStatLeaderboard v1 schema (Platforms -> Players)
-    let platforms_key = if result_obj.get("Platforms").is_some() {
-        Some("Platforms")
-    } else if result_obj.get("platforms").is_some() {
-        Some("platforms")
-    } else {
-        None
-    };
-
-    if let Some(key) = platforms_key {
-        if let Some(platforms_arr) = result_obj.get_mut(key).and_then(|p| p.as_array_mut()) {
-            for plat in platforms_arr.iter_mut() {
-                let players_key = if plat.get("Players").is_some() {
-                    Some("Players")
-                } else if plat.get("players").is_some() {
-                    Some("players")
+    let changed = if svc.contains("valueforuser") || result.get("bHasSkill").is_some() {
+        let placed = LEADERBOARD_PLACED.lock().ok().and_then(|m| m.get(&lb_id).copied());
+        let real_mmr = result.get("MMR").and_then(|v| v.as_f64()).unwrap_or(0.0);
+        let display_scale = real_mmr > 250.0;
+        let (mmr, value) = match (placed, target_display) {
+            (Some(p), _) => p,
+            (None, Some(d)) => {
+                let mmr = if display_scale { d } else { mu_from_display(d) };
+                let real_val = result.get("Value").and_then(|v| v.as_i64()).unwrap_or(0);
+                let value = if real_val > 100 {
+                    d.round() as i64
                 } else {
-                    None
+                    leaderboard_tier(cfg, playlist).unwrap_or(real_val)
                 };
-
-                if let Some(pkey) = players_key {
-                    if let Some(players) = plat.get_mut(pkey).and_then(|pl| pl.as_array_mut()) {
-                        players.retain(|p| {
-                            let r_pid = p.get("PlayerID").or_else(|| p.get("playerID")).and_then(|v| v.as_str()).unwrap_or("");
-                            if clean_pid != "local_user" && !clean_pid.is_empty() && (r_pid.contains(clean_pid) || clean_pid.contains(r_pid)) {
-                                return false;
-                            }
-                            let r_name = p.get("PlayerName").or_else(|| p.get("playerName")).and_then(|v| v.as_str()).unwrap_or("");
-                            if !player_name.is_empty() && player_name != "You" && r_name.eq_ignore_ascii_case(&player_name) {
-                                return false;
-                            }
-                            true
-                        });
-
-                        let skill_player_obj = serde_json::json!({
-                            "PlayerID": user_pid_str,
-                            "PlayerName": player_name,
-                            "MMR": target_mu,
-                            "Value": target_tier
-                        });
-
-                        let insert_idx = ((assigned_rank - 1).max(0) as usize).min(players.len());
-                        players.insert(insert_idx, skill_player_obj);
-                        if players.len() > 100 {
-                            players.truncate(100);
-                        }
-                        changed = true;
-                    }
-                }
+                (mmr, value)
+            }
+            (None, None) => return (body.to_vec(), false),
+        };
+        result["bHasSkill"] = serde_json::json!(true);
+        result["MMR"] = serde_json::json!(mmr);
+        result["Value"] = serde_json::json!(value);
+        true
+    } else if svc.contains("rankforusers") {
+        let Some(placed) = LEADERBOARD_PLACED.lock().ok().and_then(|m| m.get(&lb_id).copied()) else {
+            return (body.to_vec(), false);
+        };
+        let mut hit = false;
+        if let Some(players) = result.get_mut("Players").and_then(|p| p.as_array_mut()) {
+            for p in players.iter_mut().filter(|p| is_me(p)) {
+                p["MMR"] = serde_json::json!(placed.0);
+                p["Value"] = serde_json::json!(placed.1);
+                hit = true;
             }
         }
-    }
-
-    // 2. Direct Players array (e.g. Stats/GetStatLeaderboardRankForUsers or flat list)
-    let players_key = if result_obj.get("Players").is_some() {
-        Some("Players")
-    } else if result_obj.get("players").is_some() {
-        Some("players")
+        hit
     } else {
-        None
-    };
+        let Some(platforms) = result.get_mut("Platforms").and_then(|p| p.as_array_mut()) else {
+            return (body.to_vec(), false);
+        };
+        let Some(me) = my_id.as_deref() else {
+            return (body.to_vec(), false);
+        };
 
-    if let Some(pkey) = players_key {
-        if let Some(players_arr) = result_obj.get_mut(pkey).and_then(|pl| pl.as_array_mut()) {
-            players_arr.retain(|p| {
-                let r_pid = p.get("PlayerID").or_else(|| p.get("playerID")).and_then(|v| v.as_str()).unwrap_or("");
-                if clean_pid != "local_user" && !clean_pid.is_empty() && (r_pid.contains(clean_pid) || clean_pid.contains(r_pid)) {
-                    return false;
+        // Drop the real row and remember which platform list it was in.
+        let mut home: Option<usize> = None;
+        for (i, plat) in platforms.iter_mut().enumerate() {
+            if let Some(players) = plat.get_mut("Players").and_then(|p| p.as_array_mut()) {
+                let before = players.len();
+                players.retain(|p| !is_me(p));
+                if players.len() != before {
+                    home = Some(i);
                 }
-                let r_name = p.get("PlayerName").or_else(|| p.get("playerName")).and_then(|v| v.as_str()).unwrap_or("");
-                if !player_name.is_empty() && player_name != "You" && r_name.eq_ignore_ascii_case(&player_name) {
-                    return false;
-                }
-                true
-            });
-
-            let player_obj = serde_json::json!({
-                "PlayerID": user_pid_str,
-                "PlayerName": player_name,
-                "MMR": target_mu,
-                "Value": target_tier
-            });
-
-            let insert_idx = ((assigned_rank - 1).max(0) as usize).min(players_arr.len());
-            players_arr.insert(insert_idx, player_obj);
-            if players_arr.len() > 100 {
-                players_arr.truncate(100);
             }
-            changed = true;
         }
-    }
+        let player_id = if me.contains('|') { me.to_string() } else { format!("Epic|{me}|0") };
+        let home = home
+            .or_else(|| platforms.iter().position(|pl| pl.get("Platform").and_then(|v| v.as_str()) == Some("Epic")))
+            .unwrap_or(0);
 
-    let has_platforms = platforms_key.is_some();
+        let mut rows: Vec<(f64, i64)> = platforms
+            .iter()
+            .flat_map(|pl| pl.get("Players").and_then(|p| p.as_array()).into_iter().flatten())
+            .map(|p| (row_mmr(p), row_val(p)))
+            .collect();
+        rows.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal));
+        if rows.is_empty() && platforms.is_empty() {
+            return (body.to_vec(), false);
+        }
 
-    // 3. Official Skills/GetSkillLeaderboardValueForUser v1 & Stats/GetStatLeaderboardValueForUser v1 (single user value queries or legacy format)
-    if !has_platforms {
-        let is_skill_lb = result_obj.get("LeaderboardID").and_then(|v| v.as_str()).map(|s| s.starts_with("Skill") || s.starts_with("skill")).unwrap_or(true) || result_obj.get("bHasSkill").is_some();
-        if is_skill_lb {
-            result_obj["bHasSkill"] = serde_json::json!(true);
-            result_obj["MMR"] = serde_json::json!(target_mu);
-            result_obj["Value"] = serde_json::json!(target_tier);
-            result_obj["Tier"] = serde_json::json!(target_tier);
+        let mut mmrs: Vec<f64> = rows.iter().map(|r| r.0).collect();
+        mmrs.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+        let median = mmrs.get(mmrs.len() / 2).copied().unwrap_or(0.0);
+        let display_scale = rows.is_empty() || median > 250.0;
+        let value_is_mmr = rows.iter().take(10).all(|r| r.1 > 100);
+        let to_raw = |d: f64| if display_scale { d } else { mu_from_display(d) };
+        let to_display = |m: f64| if display_scale { m } else { m * 20.0 + 100.0 };
+        let step = if display_scale { 1.0 } else { 0.05 };
+
+        let mmr = match custom_rank {
+            Some(rank) if !rows.is_empty() => {
+                let rank = rank.min(rows.len() + 1).min(100);
+                if rank == 1 {
+                    rows[0].0 + step * 5.0
+                } else if rank > rows.len() {
+                    (rows[rows.len() - 1].0 - step).max(0.0)
+                } else {
+                    (rows[rank - 2].0 + rows[rank - 1].0) / 2.0
+                }
+            }
+            _ => match target_display {
+                Some(d) => to_raw(d),
+                None => return (body.to_vec(), false),
+            },
+        };
+        let value = if value_is_mmr || rows.is_empty() {
+            to_display(mmr).round() as i64
         } else {
-            result_obj["bHasValue"] = serde_json::json!(true);
-            result_obj["Value"] = serde_json::json!(disp_int);
+            leaderboard_tier(cfg, playlist).unwrap_or_else(|| {
+                rows.iter()
+                    .min_by(|a, b| (a.0 - mmr).abs().partial_cmp(&(b.0 - mmr).abs()).unwrap_or(std::cmp::Ordering::Equal))
+                    .map(|r| r.1)
+                    .unwrap_or(0)
+            })
+        };
+
+        let name = cfg
+            .name_spoof
+            .as_ref()
+            .filter(|n| n.enabled)
+            .map(|n| n.display_name.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .or_else(get_learned_real_name)
+            .unwrap_or_default();
+
+        if platforms.is_empty() {
+            platforms.push(serde_json::json!({ "Platform": "Epic", "Players": [] }));
         }
-
-        result_obj["Rank"] = serde_json::json!(assigned_rank);
-        result_obj["UserRank"] = serde_json::json!(assigned_rank);
-        result_obj["Position"] = serde_json::json!(assigned_rank);
-        result_obj["UserPosition"] = serde_json::json!(assigned_rank);
-        changed = true;
-    }
-
-    // 4. Rows / Entries array (legacy or custom format)
-    for key in &["Rows", "rows", "Entries", "entries", "LeaderboardRows", "leaderboardRows"] {
-        if let Some(rows_arr) = result_obj.get_mut(*key).and_then(|r| r.as_array_mut()) {
-            if !rows_arr.is_empty() {
-                rows_arr.retain(|row| {
-                    let r_pid = row.get("PlayerID").or_else(|| row.get("playerID")).and_then(|v| v.as_str()).unwrap_or("");
-                    if clean_pid != "local_user" && !clean_pid.is_empty() && (r_pid.contains(clean_pid) || clean_pid.contains(r_pid)) {
-                        return false;
-                    }
-                    let r_name = row.get("PlayerName").or_else(|| row.get("playerName")).or_else(|| row.get("UserName")).or_else(|| row.get("userName")).and_then(|v| v.as_str()).unwrap_or("");
-                    if !player_name.is_empty() && player_name != "You" && r_name.eq_ignore_ascii_case(&player_name) {
-                        return false;
-                    }
-                    true
-                });
-
-                let user_row_obj = serde_json::json!({
-                    "PlayerID": user_pid_str,
-                    "playerID": user_pid_str,
-                    "PlayerName": player_name,
-                    "playerName": player_name,
-                    "UserName": player_name,
-                    "userName": player_name,
-                    "Name": player_name,
-                    "name": player_name,
-                    "Rank": assigned_rank,
-                    "rank": assigned_rank,
-                    "UserRank": assigned_rank,
-                    "userRank": assigned_rank,
-                    "Value": disp_int,
-                    "value": disp_int,
-                    "Rating": disp_int,
-                    "rating": disp_int,
-                    "Score": disp_int,
-                    "score": disp_int,
-                    "Tier": target_tier,
-                    "tier": target_tier,
-                    "Division": 3,
-                    "division": 3,
-                    "MMR": target_mu,
-                    "mmr": target_mu,
-                    "MatchesPlayed": 100,
-                    "matchesPlayed": 100,
-                    "bHasSkill": true
-                });
-
-                let insert_idx = ((assigned_rank - 1).max(0) as usize).min(rows_arr.len());
-                rows_arr.insert(insert_idx, user_row_obj);
-
-                if rows_arr.len() > 100 {
-                    rows_arr.truncate(100);
-                }
-
-                for (idx, row) in rows_arr.iter_mut().enumerate() {
-                    let r_num = (idx + 1) as i64;
-                    row["Rank"] = serde_json::json!(r_num);
-                    if row.get("rank").is_some() {
-                        row["rank"] = serde_json::json!(r_num);
-                    }
-                }
-                changed = true;
-            }
+        let Some(players) = platforms[home].get_mut("Players").and_then(|p| p.as_array_mut()) else {
+            return (body.to_vec(), false);
+        };
+        let idx = players.iter().position(|p| row_mmr(p) < mmr).unwrap_or(players.len());
+        players.insert(
+            idx,
+            serde_json::json!({ "PlayerID": player_id, "PlayerName": name, "MMR": mmr, "Value": value }),
+        );
+        if let Ok(mut m) = LEADERBOARD_PLACED.lock() {
+            m.insert(lb_id.clone(), (mmr, value));
         }
-    }
-
-    // 5. UserRow / userRow (legacy user-specific row object)
-    for ukey in &["UserRow", "userRow", "UserEntry", "userEntry"] {
-        if let Some(user_row) = result_obj.get_mut(*ukey).and_then(|u| u.as_object_mut()) {
-            user_row.insert("PlayerID".to_string(), serde_json::json!(user_pid_str));
-            user_row.insert("PlayerName".to_string(), serde_json::json!(player_name));
-            user_row.insert("Rank".to_string(), serde_json::json!(assigned_rank));
-            user_row.insert("Value".to_string(), serde_json::json!(disp_int));
-            user_row.insert("Tier".to_string(), serde_json::json!(target_tier));
-            user_row.insert("MMR".to_string(), serde_json::json!(target_mu));
-            changed = true;
-        }
-    }
+        true
+    };
 
     if !changed {
         return (body.to_vec(), false);
     }
-
-    let out = serde_json::to_vec(&root).unwrap_or_else(|_| body.to_vec());
-    (out, true)
+    match serde_json::to_vec(&root) {
+        Ok(out) => (out, true),
+        Err(_) => (body.to_vec(), false),
+    }
 }
 
 fn patch_get_player_skill_json(
