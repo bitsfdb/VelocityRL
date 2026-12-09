@@ -10,6 +10,17 @@
   "app": {
     "windows": [
       {
+        "label": "trn-fetch",
+        "url": "trn-fetch.html",
+        "width": 1,
+        "height": 1,
+        "visible": false,
+        "create": false,
+        "decorations": false,
+        "skipTaskbar": true,
+        "focus": false
+      },
+      {
         "label": "main",
         "title": "VelocityRL",
         "width": 1100,
