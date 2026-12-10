@@ -83,11 +83,8 @@ async function checkPlayer(playerId) {
   if (!apiKey || !apiUrl) return { playerId, score: 0 };
 
   try {
-    const res = await fetch(`${apiUrl}/${platformSlug}/${accountId}`, {
-      headers: { 'TRN-Api-Key': apiKey }
-    });
-    if (!res.ok) return { playerId, score: 0 };
-    const data = await res.json();
+    const data = await invoke('fetch_trn', { apiUrl, apiKey, platform: platformSlug, username: accountId });
+    if (!data) return { playerId, score: 0 };
 
     const segments = data?.data?.segments ?? [];
     const overview = segments.find(s => s.type === 'overview')?.stats;
