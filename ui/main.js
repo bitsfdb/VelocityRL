@@ -10474,11 +10474,7 @@ function initBotDetectorTab() {
             const apiUrl = feat?.apiUrl;
             if (!apiKey || !apiUrl) throw new Error('API key not loaded');
 
-            const res = await fetch(`${apiUrl}/${platform}/${encodeURIComponent(username)}`, {
-                headers: { 'TRN-Api-Key': apiKey }
-            });
-            if (!res.ok) throw new Error(`HTTP ${res.status}`);
-            const data = await res.json();
+            const data = await invoke('fetch_trn', { apiUrl, apiKey, platform, username: encodeURIComponent(username) });
 
             const segments = data?.data?.segments ?? [];
             const overview = segments.find(s => s.type === 'overview')?.stats;

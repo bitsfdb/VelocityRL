@@ -1,5 +1,6 @@
 use std::sync::Mutex;
 use tokio::sync::oneshot;
+use reqwest::header;
 
 static BOT_CHECK_TX: Mutex<Option<oneshot::Sender<bool>>> = Mutex::new(None);
 
@@ -28,6 +29,24 @@ pub async fn hold_and_check(player_ids: Vec<String>) -> bool {
             false
         }
     }
+}
+
+/// Proxies a TRN API call through Rust to avoid CORS restrictions in WebView2.
+#[tauri::command]
+pub async fn fetch_trn(api_url: String, api_key: String, platform: String, username: String) -> Result<serde_json::Value, String> {
+    let url = format!("{}/{}/{}", api_url.trim_end_matches('/'), platform, username);
+    let client = reqwest::Client::new();
+    let resp = client
+        .get(&url)
+        .header(header::USER_AGENT, "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36")
+        .header("TRN-Api-Key", &api_key)
+        .send()
+        .await
+        .map_err(|e| e.to_string())?;
+    if !resp.status().is_success() {
+        return Err(format!("HTTP {}", resp.status()));
+    }
+    resp.json::<serde_json::Value>().await.map_err(|e| e.to_string())
 }
 
 #[tauri::command]

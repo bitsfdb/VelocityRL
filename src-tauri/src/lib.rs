@@ -4507,6 +4507,7 @@ pub fn run() {
             swap_custom_decal_to_donor,
             apply_custom_decal,
             features::get_features,
+            bot_detector::fetch_trn,
             bot_detector::resolve_bot_check,
             bot_detector::log_bot_player,
             workshop::workshop_get_auth,
