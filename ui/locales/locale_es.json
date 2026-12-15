@@ -72,7 +72,7 @@
     "desc": "Deshaz cambios sueltos o restaura todo desde tus copias de seguridad.",
     "scanning": "Buscando copias de seguridad...",
     "restore_all": "Restaurar todos los objetos",
-    "reswap_all": "Volver a aplicar todos los swaps",
+    "reswap_all": "Volver a generar todos los objetos",
     "no_backups": "No hay copias de seguridad todavía."
   },
   "presets": {

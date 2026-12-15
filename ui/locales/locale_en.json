@@ -71,7 +71,7 @@
     "desc": "Revert individual files or restore everything from backups.",
     "scanning": "Scanning for backups...",
     "restore_all": "Restore All Items",
-    "reswap_all": "Reswap All Items",
+    "reswap_all": "Respawn All Items",
     "no_backups": "No backups found."
   },
   "presets": {

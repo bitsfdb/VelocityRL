@@ -14,6 +14,8 @@
     "core:window:default",
     "core:window:allow-close",
     "core:window:allow-destroy",
+    "core:window:allow-start-dragging",
+    "core:window:allow-start-resize-dragging",
     "dialog:default",
     "log:default",
     "process:default",

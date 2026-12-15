@@ -71,7 +71,7 @@
     "desc": "Reverta arquivos individuais ou restaure tudo a partir dos backups.",
     "scanning": "Procurando backups...",
     "restore_all": "Restaurar Todos os Itens",
-    "reswap_all": "Retrocar Todos os Itens",
+    "reswap_all": "Recriar Todos os Itens",
     "no_backups": "Nenhum backup encontrado."
   },
   "presets": {

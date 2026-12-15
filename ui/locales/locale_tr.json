@@ -71,7 +71,7 @@
     "desc": "Tek tek dosyaları eskiye döndürün veya yedeklerden her şeyi geri yükleyin.",
     "scanning": "Yedekler taranıyor...",
     "restore_all": "Tüm Öğeleri Geri Yükle",
-    "reswap_all": "Tümünü Yeniden Değiştir",
+    "reswap_all": "Tüm Eşyaları Yeniden Oluştur",
     "no_backups": "Yedek bulunamadı."
   },
   "presets": {

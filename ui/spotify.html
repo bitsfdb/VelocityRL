@@ -1,0 +1,286 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Spotify</title>
+<style>
+    /* The panel takes its colour from the cover; slate until there is one. */
+    :root { --tint: 34, 42, 56; --art: 92px; }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body { width: 100%; height: 100%; overflow: hidden; }
+    body {
+        font-family: "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif;
+        color: #fff;
+        background: rgb(var(--tint));
+        user-select: none;
+        transition: background-color 0.6s ease;
+    }
+    /* Sized by fit() and scaled, so everything grows together. */
+    .shell { display: flex; width: 100%; height: 100%; transform-origin: top left; }
+
+    .cover {
+        position: relative;
+        flex: 0 0 var(--art);
+        height: 100%;
+        background: rgba(0, 0, 0, 0.28);
+        display: grid;
+        place-items: center;
+    }
+    .cover img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+    .cover img[hidden] { display: none; }
+    .cover svg { width: 34%; height: 34%; opacity: 0.4; }
+
+    .side {
+        flex: 1;
+        min-width: 0;
+        display: flex;
+        flex-direction: column;
+        justify-content: center;
+        padding: 14px 16px 12px;
+        gap: 9px;
+    }
+    .title, .artist { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .title { font-size: 16px; font-weight: 600; line-height: 1.25; padding-right: 16px; }
+    .artist { font-size: 12.5px; line-height: 1.35; color: rgba(255, 255, 255, 0.72); }
+
+    .line { display: flex; align-items: center; gap: 8px; }
+    .progress { flex: 1; height: 4px; border-radius: 2px; background: rgba(255, 255, 255, 0.2); overflow: hidden; }
+    .progress span { display: block; width: 0; height: 100%; background: #fff; transition: width 0.5s linear; }
+    .time { font-size: 11px; color: rgba(255, 255, 255, 0.72); font-variant-numeric: tabular-nums; }
+
+    .controls { display: flex; align-items: center; justify-content: center; gap: 18px; }
+    button {
+        border: 0;
+        background: none;
+        color: #fff;
+        cursor: pointer;
+        display: grid;
+        place-items: center;
+        border-radius: 50%;
+    }
+    button:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+    button svg { width: 16px; height: 16px; fill: currentColor; }
+    .controls button { width: 28px; height: 28px; opacity: 0.82; }
+    .controls button:hover { opacity: 1; background: rgba(255, 255, 255, 0.12); }
+    .controls .play, .controls .play:hover { width: 36px; height: 36px; opacity: 1; background: #fff; color: rgb(var(--tint)); }
+    .controls .play:hover { transform: scale(1.06); }
+
+    .close {
+        position: absolute;
+        top: 6px; right: 6px;
+        width: 22px; height: 22px;
+        opacity: 0;
+    }
+    .close svg { width: 10px; height: 10px; }
+    .close:hover { background: rgba(255, 255, 255, 0.16); }
+    body:hover .close, .close:focus-visible { opacity: 0.85; }
+
+    /* Cover, two lines and a hairline of progress. The transport buttons
+       take the text's place only while the pointer is over the player. */
+    .side { padding: 0 12px; gap: 3px; }
+    .title { font-size: 14px; padding-right: 0; }
+    .artist { font-size: 11.5px; }
+    .time { font-size: 10px; line-height: 1; }
+    .shell { position: relative; }
+    .line { margin-top: 5px; gap: 6px; }
+    .progress { height: 3px; }
+    .controls {
+        position: absolute;
+        left: var(--art); right: 0; top: 0; bottom: 33px;
+        background: rgb(var(--tint));
+        opacity: 0;
+        pointer-events: none;
+        transition: opacity 0.15s ease;
+    }
+    body:hover .controls, .controls:focus-within { opacity: 1; pointer-events: auto; }
+
+    .opacity {
+        position: absolute;
+        top: 8px; left: calc(var(--art) + 10px);
+        width: 72px; height: 4px;
+        accent-color: #fff;
+        cursor: pointer;
+        opacity: 0;
+    }
+    body:hover .opacity, .opacity:focus-visible { opacity: 0.85; }
+
+    .grip {
+        position: absolute;
+        right: 0; bottom: 0;
+        width: 14px; height: 14px;
+        cursor: nwse-resize;
+        background: linear-gradient(135deg, transparent 50%, rgba(255,255,255,0.7) 50% 58%, transparent 58% 72%, rgba(255,255,255,0.7) 72% 80%, transparent 80%);
+        opacity: 0;
+    }
+    body:hover .grip { opacity: 1; }
+
+    @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+</style>
+</head>
+<body>
+<div class="shell" data-tauri-drag-region>
+    <div class="cover" data-tauri-drag-region>
+        <svg viewBox="0 0 24 24" fill="#fff" aria-hidden="true"><path d="M9 4v10.6A4 4 0 1 0 11 18V8h7V4z"/></svg>
+        <img id="art" alt="" hidden draggable="false">
+    </div>
+    <div class="side" data-tauri-drag-region>
+        <div data-tauri-drag-region>
+            <div class="title" id="title">Nothing playing</div>
+            <div class="artist" id="artist">Press play in Spotify</div>
+        </div>
+        <div class="line">
+            <span class="time" id="elapsed">0:00</span>
+            <div class="progress"><span id="fill"></span></div>
+            <span class="time" id="left">-0:00</span>
+        </div>
+        <div class="controls">
+            <button id="prev" aria-label="Previous track"><svg viewBox="0 0 24 24"><path d="M6 5h2v14H6zM20 5v14L9.5 12z"/></svg></button>
+            <button id="toggle" class="play" aria-label="Play"><svg viewBox="0 0 24 24"><path id="toggle-icon" d="M8 5v14l11-7z"/></svg></button>
+            <button id="next" aria-label="Next track"><svg viewBox="0 0 24 24"><path d="M16 5h2v14h-2zM4 5l10.5 7L4 19z"/></svg></button>
+        </div>
+    </div>
+</div>
+<input class="opacity" id="opacity" type="range" min="20" max="100" step="5" value="100" aria-label="Player opacity" title="Opacity">
+<div class="grip" id="grip" aria-hidden="true"></div>
+<button class="close" id="close" aria-label="Close player"><svg viewBox="0 0 10 10"><path d="M1 0 5 4 9 0l1 1-4 4 4 4-1 1-4-4-4 4-1-1 4-4-4-4z"/></svg></button>
+<script>
+    const invoke = (cmd, args) => window.__TAURI__.core.invoke(cmd, args);
+    const PLAY = 'M8 5v14l11-7z';
+    const PAUSE = 'M7 5h4v14H7zM13 5h4v14h-4z';
+    const el = (id) => document.getElementById(id);
+    const fmt = (s) => {
+        s = Math.max(0, Math.floor(Number(s) || 0));
+        return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+    };
+
+    // Average the cover's colour, then darken it until white text reads on it.
+    function tintFrom(img) {
+        const c = document.createElement('canvas');
+        c.width = c.height = 16;
+        const g = c.getContext('2d');
+        g.drawImage(img, 0, 0, 16, 16);
+        const d = g.getImageData(0, 0, 16, 16).data;
+        let r = 0, gr = 0, b = 0, total = 0;
+        for (let i = 0; i < d.length; i += 4) {
+            // Colourful pixels count more, so the tint is not always grey.
+            const w = 1 + (Math.max(d[i], d[i + 1], d[i + 2]) - Math.min(d[i], d[i + 1], d[i + 2])) / 24;
+            r += d[i] * w; gr += d[i + 1] * w; b += d[i + 2] * w; total += w;
+        }
+        const rgb = [r, gr, b].map((v) => v / total);
+        const lum = 0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2];
+        const scale = Math.min(1, 62 / Math.max(lum, 1));
+        return rgb.map((v) => Math.round(v * scale)).join(', ');
+    }
+
+    el('art').addEventListener('load', () => {
+        el('art').hidden = false;
+        try { document.documentElement.style.setProperty('--tint', tintFrom(el('art'))); } catch (_) {}
+    });
+    function clearArt() {
+        el('art').hidden = true;
+        el('art').removeAttribute('src');
+        document.documentElement.style.removeProperty('--tint');
+    }
+
+    let playing = false;
+    let artSeq = 0;
+    async function poll() {
+        if (document.visibilityState !== 'visible') return;
+        try {
+            const np = await invoke('spotify_now_playing');
+            const has = !!(np && np.title);
+            el('title').textContent = has ? np.title : 'Nothing playing';
+            el('artist').textContent = has ? (np.artist || np.album || '') : 'Press play in Spotify';
+            playing = has && String(np.status || '').toLowerCase() === 'playing';
+            el('toggle-icon').setAttribute('d', playing ? PAUSE : PLAY);
+            el('toggle').setAttribute('aria-label', playing ? 'Pause' : 'Play');
+            const dur = Number(np && np.dur) || 0;
+            const pos = Number(np && np.pos) || 0;
+            el('fill').style.width = dur > 0 ? `${Math.min(100, (pos / dur) * 100)}%` : '0%';
+            el('elapsed').textContent = fmt(pos);
+            el('left').textContent = dur > 0 ? `-${fmt(dur - pos)}` : '';
+            const seq = Number(np && np.art_seq) || 0;
+            if (seq !== artSeq) {
+                const src = await invoke('spotify_art');
+                artSeq = seq;
+                if (src) el('art').src = src; else clearArt();
+            }
+        } catch (_) {}
+    }
+
+    el('toggle').addEventListener('click', async () => {
+        await invoke('spotify_control', { action: playing ? 'pause' : 'play' }).catch(() => {});
+        setTimeout(poll, 250);
+    });
+    el('prev').addEventListener('click', () => invoke('spotify_control', { action: 'prev' }).catch(() => {}));
+    el('next').addEventListener('click', () => invoke('spotify_control', { action: 'next' }).catch(() => {}));
+    el('close').addEventListener('click', () => invoke('spotify_close_window').catch(() => {}));
+
+    function fit() {
+        const scale = Math.min(window.innerHeight / 92, window.innerWidth / 260);
+        const shell = document.querySelector('.shell');
+        shell.style.width = `${window.innerWidth / scale}px`;
+        shell.style.height = `${window.innerHeight / scale}px`;
+        shell.style.transform = `scale(${scale})`;
+        // Keep the cover square without squeezing the title out.
+        document.documentElement.style.setProperty('--art', `${Math.min(window.innerHeight / scale, 110)}px`);
+    }
+    window.addEventListener('resize', fit);
+    fit();
+
+    el('grip').addEventListener('mousedown', (e) => {
+        e.preventDefault();
+        try { window.__TAURI__.window.getCurrentWindow().startResizeDragging('SouthEast'); } catch (_) {}
+    });
+
+    // Opacity is remembered between launches and applied to the window itself.
+    const setOpacity = (percent) => {
+        const value = Math.min(100, Math.max(20, Number(percent) || 100));
+        invoke('spotify_set_opacity', { percent: value }).catch(() => {});
+        el('opacity').value = String(value);
+        try { localStorage.setItem('vrl_player_opacity', String(value)); } catch (_) {}
+    };
+    let saved = 100;
+    try { saved = localStorage.getItem('vrl_player_opacity') || 100; } catch (_) {}
+    setOpacity(saved);
+    el('opacity').addEventListener('input', (e) => setOpacity(e.target.value));
+
+    // It is a player, not a web page: no browser right-click menu.
+    // The app is not a web page: no developer tools, print, save, view source,
+    // find, reload, back/forward or zoom from the keyboard or mouse wheel.
+    (() => {
+        const blockedWithCtrl = new Set(['p', 's', 'u', 'r', 'f', 'g', 'o', 'j', 'k', 'l', 'h', 'd', 'n', 't', 'w', '+', '-', '=', '0']);
+        const blockedWithCtrlShift = new Set(['i', 'j', 'c', 'r', 'p', 'n', 't', 'k', 'e', 'delete']);
+        document.addEventListener('keydown', (e) => {
+            const key = String(e.key || '').toLowerCase();
+            const ctrl = e.ctrlKey || e.metaKey;
+            const bad =
+                key === 'f12' || key === 'f5' || key === 'f3' || key === 'f7' || key === 'f11' ||
+                (ctrl && !e.shiftKey && !e.altKey && blockedWithCtrl.has(key)) ||
+                (ctrl && e.shiftKey && blockedWithCtrlShift.has(key)) ||
+                (e.altKey && (key === 'arrowleft' || key === 'arrowright'));
+            if (bad) {
+                e.preventDefault();
+                e.stopPropagation();
+            }
+        }, true);
+        document.addEventListener('wheel', (e) => { if (e.ctrlKey) e.preventDefault(); }, { passive: false, capture: true });
+        window.print = () => {};
+    })();
+    document.addEventListener('contextmenu', (e) => e.preventDefault());
+
+    // Fallback for environments where the data-tauri-drag-region hook is off.
+    document.querySelector('.shell').addEventListener('mousedown', (e) => {
+        if (e.target.closest('button, input')) return;
+        try { window.__TAURI__.window.getCurrentWindow().startDragging(); } catch (_) {}
+    });
+
+    document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState === 'visible') poll();
+    });
+    poll();
+    setInterval(poll, 500);
+</script>
+</body>
+</html>

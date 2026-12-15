@@ -71,7 +71,7 @@
     "desc": "Restaurez des fichiers individuels ou restaurez tout à partir des sauvegardes.",
     "scanning": "Recherche de sauvegardes...",
     "restore_all": "Restaurer tous les objets",
-    "reswap_all": "Réappliquer tous les échanges",
+    "reswap_all": "Réapparition de tous les objets",
     "no_backups": "Aucune sauvegarde trouvée."
   },
   "presets": {

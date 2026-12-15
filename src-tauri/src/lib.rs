@@ -19,6 +19,9 @@ mod jobobject;
 mod network_dump;
 mod presets;
 mod loadout_wire;
+mod clock_image;
+mod game_font;
+mod sfx;
 pub mod psynet;
 pub mod upk;
 pub mod workshop;
@@ -29,6 +32,7 @@ pub mod savedata;
 mod bitpatch;
 mod rlim_cfg;
 mod presence;
+mod spotify;
 mod weather;
 pub mod boost_file;
 mod merge;
@@ -36,7 +40,7 @@ mod loadout_code;
 mod fake_friends;
 mod epic_ws;
 mod custom_images;
-mod vanilla;
+pub mod vanilla;
 mod ads;
 pub mod bot_detector;
 pub mod udp_proxy;
@@ -729,7 +733,7 @@ async fn fetch_catalog_update(
     )))
 }
 
-async fn background_check_items_update(data_dir: PathBuf, config_dir: Option<PathBuf>, lang_id: u32) {
+async fn background_check_items_update(app: tauri::AppHandle, data_dir: PathBuf, config_dir: Option<PathBuf>, lang_id: u32) {
     let client = match reqwest::Client::builder()
         .user_agent(app_user_agent())
         .timeout(std::time::Duration::from_secs(6))
@@ -760,8 +764,17 @@ async fn background_check_items_update(data_dir: PathBuf, config_dir: Option<Pat
         }
         Ok(Some((bytes, new_meta))) => {
             if let Ok(items) = parse_items_slice(bytes).await {
+                // The server sends no version header, so compare the lists: the
+                // window loaded the old one and only reloads when told to.
+                let changed = get_cached_items(lang_id).is_none_or(|old| {
+                    serde_json::to_vec(&old).ok() != serde_json::to_vec(&items).ok()
+                });
                 set_cached_items(lang_id, items.clone());
                 let _ = persist_catalog(items, data_dir, config_dir, Some(new_meta), lang_id).await;
+                if changed {
+                    use tauri::Emitter;
+                    let _ = app.emit("catalog-updated", ());
+                }
             }
         }
         Err(e) => {
@@ -815,8 +828,9 @@ async fn get_items(app: tauri::AppHandle, lang: Option<String>) -> Result<Vec<It
 
                 let d_dir = data_dir.clone();
                 let c_dir = config_dir.clone();
+                let app_for_update = app.clone();
                 tauri::async_runtime::spawn(async move {
-                    background_check_items_update(d_dir, c_dir, lang_id).await;
+                    background_check_items_update(app_for_update, d_dir, c_dir, lang_id).await;
                 });
 
                 return Ok(items);
@@ -832,9 +846,10 @@ async fn get_items(app: tauri::AppHandle, lang: Option<String>) -> Result<Vec<It
             let d_dir = data_dir.clone();
             let c_dir = config_dir.clone();
             let items_for_save = items.clone();
+            let app_for_update = app.clone();
             tauri::async_runtime::spawn(async move {
                 let _ = persist_catalog(items_for_save, d_dir.clone(), c_dir.clone(), None, lang_id).await;
-                background_check_items_update(d_dir, c_dir, lang_id).await;
+                background_check_items_update(app_for_update, d_dir, c_dir, lang_id).await;
             });
 
             return Ok(items);
@@ -856,9 +871,10 @@ async fn get_items(app: tauri::AppHandle, lang: Option<String>) -> Result<Vec<It
                         let d_dir = data_dir.clone();
                         let c_dir = config_dir.clone();
                         let items_for_save = items.clone();
+                        let app_for_update = app.clone();
                         tauri::async_runtime::spawn(async move {
                             let _ = persist_catalog(items_for_save, d_dir.clone(), c_dir.clone(), None, lang_id).await;
-                            background_check_items_update(d_dir, c_dir, lang_id).await;
+                            background_check_items_update(app_for_update, d_dir, c_dir, lang_id).await;
                         });
 
                         return Ok(items);
@@ -1080,8 +1096,6 @@ async fn force_refresh_catalog(app: tauri::AppHandle) -> Result<String, String> 
     let config = get_config(app.clone()).await.unwrap_or_else(|_| Config { game_dir: String::new(), privacy_agreed: false, privacy_version: String::new(), changelog_on_startup: true, launch_on_startup: false, minimize_to_tray: false, language: "en".to_string() });
     let lang_id = rl_lang_id(&config.language);
 
-    clear_webview_cache(&app);
-
     let (data_dir, config_dir) = get_catalog_dirs(&app);
     purge_api_catalog_files(&data_dir, config_dir.as_deref());
 
@@ -1146,7 +1160,10 @@ async fn maybe_refresh_catalog_by_ttl(app: tauri::AppHandle) {
 
     if should_refresh {
         applog::event(&format!("catalog TTL expired (ttl={ttl}s) — force refreshing"));
-        let _ = force_refresh_catalog(app).await;
+        use tauri::Emitter;
+        if force_refresh_catalog(app.clone()).await.is_ok() {
+            let _ = app.emit("catalog-updated", ());
+        }
     }
 }
 
@@ -1652,6 +1669,40 @@ fn set_rlim_cfg(changes: std::collections::BTreeMap<String, String>) -> Result<s
 }
 
 #[tauri::command]
+fn get_sfx_status() -> std::collections::BTreeMap<&'static str, String> {
+    sfx::status()
+}
+
+#[tauri::command]
+fn set_sfx(event: String, path: String) -> Result<(), String> {
+    sfx::set(&event, &path)
+}
+
+#[tauri::command]
+fn clear_sfx(event: String) -> Result<(), String> {
+    sfx::clear(&event)
+}
+
+#[tauri::command]
+fn test_sfx(event: String) {
+    sfx::play(&event)
+}
+
+#[tauri::command]
+fn get_name_anonymizer() -> psynet::NameAnonymizerPayload {
+    let cfg = psynet::load_name_anonymizer();
+    rlim_cfg::sync_anon_names(&cfg);
+    cfg
+}
+
+#[tauri::command]
+fn set_name_anonymizer(payload: psynet::NameAnonymizerPayload) -> Result<(), String> {
+    psynet::save_name_anonymizer(&payload)?;
+    rlim_cfg::sync_anon_names(&payload);
+    Ok(())
+}
+
+#[tauri::command]
 async fn get_palette_status(app: tauri::AppHandle) -> Result<upk::PaletteStatus, String> {
     let config = get_config(app.clone()).await?;
     let state = load_integrity(&app);
@@ -2145,6 +2196,17 @@ async fn spawn_drops(
     Ok(format!("Successfully spawned {spawned} drop type(s) ({qty}x each)!"))
 }
 
+/// Everything VelocityRL put in the inventory as (product, paint).
+fn spawned_items_with_swaps(swaps: &[SwapEntry]) -> Vec<(i32, i32)> {
+    let (mut items, _) = crate::proxy::spawned_snapshot();
+    for s in swaps.iter().filter(|s| s.owned_id == s.wanted_id && s.wanted_id > 0) {
+        if !items.contains(&(s.wanted_id, s.paint_id)) {
+            items.push((s.wanted_id, s.paint_id));
+        }
+    }
+    items
+}
+
 // Remove every source used by the proxy, otherwise the next inventory response
 // re-injects an item that the user has just restored.
 fn remove_proxy_inventory_items(ids: Option<&[i32]>) -> Result<(), String> {
@@ -2182,12 +2244,18 @@ async fn restore_single_backup(app: tauri::AppHandle, path: String) -> Result<St
         let mut swaps = load_swaps(&app);
         let ids: Vec<i32> = swaps.iter().filter(|s| s.owned_id == id || s.wanted_id == id)
             .map(|s| s.wanted_id).chain(std::iter::once(id)).collect();
+        // Every paint of the product(s) being restored, before they are forgotten.
+        let gone: Vec<(i32, i32)> = spawned_items_with_swaps(&swaps)
+            .into_iter()
+            .filter(|(product, _)| ids.contains(product))
+            .collect();
         swaps.retain(|s| s.owned_id != id && s.wanted_id != id);
         save_swaps_checked(&app, &swaps)?;
         remove_proxy_inventory_items(Some(&ids))?;
+        rlim_cfg::push_remove(&gone);
         record_swap_history(&app, "restore", &[], &format!("restored item #{id}"));
         applog::event(&format!("restore_single_backup: removed product {id} from inventory and loadout wire"));
-        Ok("Item removed. Restart Rocket League to clear its current inventory cache.".to_string())
+        Ok("Item removed. If it is still shown in game, restart Rocket League.".to_string())
     }).await.map_err(|e| format!("Restore task failed: {e}"))?
 }
 
@@ -2195,9 +2263,12 @@ async fn restore_single_backup(app: tauri::AppHandle, path: String) -> Result<St
 async fn restore_backups(app: tauri::AppHandle) -> Result<String, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let titles = crate::proxy::clear_all_title_ids()?;
-        let count = load_swaps(&app).len();
+        let swaps = load_swaps(&app);
+        let count = swaps.len();
+        let gone = spawned_items_with_swaps(&swaps);
         save_swaps_checked(&app, &[])?;
         remove_proxy_inventory_items(None)?;
+        rlim_cfg::push_remove(&gone);
         crate::proxy::clear_all_swap_files();
         record_swap_history(&app, "restore_all", &[], "restored all active items");
         applog::event(&format!("restore_backups: removed {count} entries and {titles} title(s), cleared loadout wire"));
@@ -2206,29 +2277,59 @@ async fn restore_backups(app: tauri::AppHandle) -> Result<String, String> {
             (0, _) => format!("Removed {titles} title(s)."),
             _ => format!("Removed {count} item(s) and {titles} title(s)."),
         };
-        Ok(format!("{summary} Restart Rocket League to clear its current inventory cache."))
+        Ok(format!("{summary} If any are still shown in game, restart Rocket League."))
     }).await.map_err(|e| format!("Restore task failed: {e}"))?
 }
 
+/// "Respawn All Items": restores the spawned items, then spawns the same set again.
 #[tauri::command]
 async fn reswap_all(app: tauri::AppHandle) -> Result<String, String> {
     if !features::is_build_supported() {
         return Err("VelocityRL build is outdated. Please update to the latest version.".into());
     }
-    let swaps = load_swaps(&app);
-    if swaps.is_empty() {
-        return Err("No recorded items to re-apply.".into());
+
+    let (newly_spawned, titles, items) = tauri::async_runtime::spawn_blocking(move || {
+        let swaps = load_swaps(&app);
+        let (mut items, counts) = crate::proxy::spawned_snapshot();
+        for s in swaps.iter().filter(|s| s.owned_id == s.wanted_id && s.wanted_id > 0) {
+            if !items.contains(&(s.wanted_id, s.paint_id)) {
+                items.push((s.wanted_id, s.paint_id));
+            }
+        }
+        let titles = crate::proxy::get_all_title_ids();
+        if items.is_empty() && titles.is_empty() {
+            return Err("No spawned items to respawn.".to_string());
+        }
+
+        // Restore.
+        crate::proxy::clear_dynamic_spawned_items();
+
+        // Spawn.
+        let counts: Vec<(i32, u32)> = counts.into_iter().collect();
+        crate::proxy::set_container_quantities(&counts);
+        let newly_spawned = crate::proxy::register_spawned_items(&items);
+        save_swaps_checked(&app, &swaps)?;
+        if let Some(cfg) = crate::psynet::load_active_spoof_from_disk() {
+            tauri::async_runtime::block_on(crate::proxy::set_spoof_config(cfg));
+        }
+        Ok((newly_spawned, titles, items.len()))
+    })
+    .await
+    .map_err(|e| format!("Respawn task failed: {e}"))??;
+
+    if !newly_spawned.is_empty() {
+        let _ = crate::proxy::inject_reward_drop(&newly_spawned).await;
+    }
+    if !titles.is_empty() {
+        let _ = crate::proxy::inject_title_reward_drop(&titles).await;
     }
 
-    let config = get_config(app.clone()).await?;
-    if config.game_dir.trim().is_empty() {
-        return Err("Rocket League directory not found. Please verify your game path in Settings.".into());
-    }
-    let cooked = upk::swapper::resolve_cooked_dir(Path::new(&config.game_dir))
-        .map_err(|e| format!("Rocket League directory not found: {e}"))?;
-    sync_all_swaps_to_tagame(&app, &cooked, &swaps).await?;
-
-    Ok(format!("Re-applied {} active swap(s) to game files", swaps.len()))
+    applog::event(&format!("respawn_all: {items} item(s), {} title(s)", titles.len()));
+    Ok(match (items, titles.len()) {
+        (n, 0) => format!("Respawned {n} item(s)."),
+        (0, t) => format!("Respawned {t} title(s)."),
+        (n, t) => format!("Respawned {n} item(s) and {t} title(s)."),
+    })
 }
 
 
@@ -3873,6 +3974,32 @@ async fn app_window_close(app: tauri::AppHandle) -> Result<(), String> {
     Ok(())
 }
 
+/// The app is not a web page: turn off the browser's developer tools, its
+/// keyboard shortcuts (print, save, view source, find, reload, zoom) and its
+/// own right-click menu in every window.
+#[cfg(windows)]
+fn lock_down_webview(win: &tauri::WebviewWindow) {
+    let _ = win.with_webview(|webview| unsafe {
+        use webview2_com::Microsoft::Web::WebView2::Win32::{ICoreWebView2Settings3, ICoreWebView2Settings6};
+        use windows::core::Interface;
+        let Ok(core) = webview.controller().CoreWebView2() else { return };
+        let Ok(settings) = core.Settings() else { return };
+        let _ = settings.SetAreDevToolsEnabled(false);
+        let _ = settings.SetAreDefaultContextMenusEnabled(false);
+        let _ = settings.SetIsZoomControlEnabled(false);
+        let _ = settings.SetIsStatusBarEnabled(false);
+        if let Ok(s) = settings.cast::<ICoreWebView2Settings3>() {
+            let _ = s.SetAreBrowserAcceleratorKeysEnabled(false);
+        }
+        if let Ok(s) = settings.cast::<ICoreWebView2Settings6>() {
+            let _ = s.SetIsSwipeNavigationEnabled(false);
+        }
+    });
+}
+
+#[cfg(not(windows))]
+fn lock_down_webview(_win: &tauri::WebviewWindow) {}
+
 fn create_main_window(app: &tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     let cfg = app
         .config()
@@ -4177,6 +4304,9 @@ pub fn run() {
             }));
 
             create_main_window(app)?;
+            if let Some(main) = app.get_webview_window("main") {
+                lock_down_webview(&main);
+            }
 
             // Hidden window for TRN bot-detection fetches (passes Cloudflare via WebView2)
             tauri::WebviewWindowBuilder::new(app.handle(), "trn-fetch", tauri::WebviewUrl::App("trn-fetch.html".into()))
@@ -4185,7 +4315,49 @@ pub fn run() {
                 .visible(false)
                 .skip_taskbar(true)
                 .decorations(false)
-                .build()?;
+                .devtools(false)
+                .additional_browser_args(&webview2_browser_args())
+                .build()
+                .map(|w| lock_down_webview(&w))?;
+
+            // The Spotify player is pre-created hidden here, in the
+            // same place the (verified working) trn-fetch window is built. The
+            // buttons then only show/hide an existing webview, because creating
+            // a webview at runtime from a command can fail silently on some
+            // WebView2 installs.
+            //
+            // WebView2 requires every webview that shares the user data folder
+            // to use the same environment options (otherwise creation fails with
+            // 0x8007139F and Tauri silently returns Ok). The main window passes
+            // `webview2_browser_args()`, so pass the identical string here.
+            if app.get_webview_window(spotify::WINDOW).is_none() {
+                match tauri::WebviewWindowBuilder::new(
+                    app.handle(),
+                    spotify::WINDOW,
+                    tauri::WebviewUrl::App("spotify.html".into()),
+                )
+                .title("Spotify")
+                .inner_size(spotify::SIZE.0, spotify::SIZE.1)
+                .min_inner_size(220.0, 64.0)
+                .max_inner_size(640.0, 184.0)
+                .resizable(true)
+                                .decorations(false)
+                .always_on_top(true)
+                .skip_taskbar(true)
+                .visible(false)
+                .focused(false)
+                .devtools(false)
+                .additional_browser_args(&webview2_browser_args())
+                .build()
+                {
+                    Ok(win) => {
+                        lock_down_webview(&win);
+                        spotify::round_corners(&win);
+                        applog::event("spotify: pre-created player window");
+                    }
+                    Err(e) => applog::event(&format!("spotify: pre-create failed: {e}")),
+                }
+            }
 
             psynet::load_proxy_dir_override(app.handle());
             psynet::cleanup_stale_state_files();
@@ -4332,6 +4504,9 @@ pub fn run() {
                                         }
                                     }
                                     "quit" => {
+                                        if let Some(w) = app.get_webview_window("main") {
+                                            let _ = w.hide();
+                                        }
                                         exit_app();
                                     }
                                     _ => {}
@@ -4374,6 +4549,8 @@ pub fn run() {
                             let _ = window.hide();
                         } else {
                             applog::event("exit: main window close requested — terminating application");
+                            // Gone at once; the cleanup below can take a while.
+                            let _ = window.hide();
                             exit_app();
                         }
                     }
@@ -4388,11 +4565,21 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             get_rlim_cfg,
+            get_sfx_status,
+            set_sfx,
+            clear_sfx,
+            test_sfx,
+            get_name_anonymizer,
+            set_name_anonymizer,
             custom_images::import_custom_packs,
             custom_images::list_custom_library,
             custom_images::apply_custom_pack,
             custom_images::delete_custom_pack,
             custom_images::clear_custom_image,
+            custom_images::get_bot_banner_icon,
+            custom_images::set_own_banner,
+            custom_images::clear_own_banner,
+            custom_images::has_own_banner,
             set_rlim_cfg,
             app_window_focus,
             app_window_minimize,
@@ -4452,6 +4639,12 @@ pub fn run() {
             applog::append_launch_log,
             presence::get_presence_config,
             presence::set_presence_config,
+            spotify::spotify_now_playing,
+            spotify::spotify_art,
+            spotify::spotify_control,
+            spotify::spotify_open_window,
+            spotify::spotify_close_window,
+            spotify::spotify_set_opacity,
             weather::weather_list,
             merge::merge_list,
             loadout_code::loadout_code_decode,
@@ -4510,6 +4703,15 @@ pub fn run() {
             bot_detector::fetch_trn,
             bot_detector::resolve_bot_check,
             bot_detector::log_bot_player,
+            bot_detector::get_bot_log,
+            bot_detector::bot_check_player,
+            bot_detector::get_bot_detect_status,
+            bot_detector::set_bot_detect_enabled,
+            bot_detector::report_bot,
+            bot_detector::arm_bot_test,
+            bot_detector::get_bot_test,
+            bot_detector::get_bot_share_consent,
+            bot_detector::set_bot_share_consent,
             workshop::workshop_get_auth,
             workshop::workshop_get_installed,
             workshop::workshop_install_custom_map,
@@ -4557,6 +4759,7 @@ pub fn run() {
                     crate::proxy::stop_native_proxy(true);
                     psynet::set_system_proxy_enabled(false);
                     let _ = psynet::revert_config_hosts();
+                    crate::spotify::shutdown();
                 }
                 _ => {}
             }

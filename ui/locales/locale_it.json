@@ -71,7 +71,7 @@
     "desc": "Annulla singoli file o ripristina tutto dai backup.",
     "scanning": "Ricerca backup in corso...",
     "restore_all": "Ripristina Tutti gli Oggetti",
-    "reswap_all": "Riscambia Tutti gli Oggetti",
+    "reswap_all": "Rigenera Tutti gli Oggetti",
     "no_backups": "Nessun backup trovato."
   },
   "presets": {

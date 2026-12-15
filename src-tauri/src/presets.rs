@@ -18,6 +18,24 @@ use crate::{app_config_dir_of, SwapEntry};
 
 type HmacSha256 = Hmac<Sha256>;
 
+/// Writes `data` to `path` without ever leaving a truncated/corrupt file in
+/// its place: write to a sibling temp file first, then rename over the
+/// target. A crash (the game has crashed often) mid-`fs::write` otherwise
+/// leaves a partial JSON file; the next load fails to parse it and silently
+/// falls back to an empty default, which looks like presets being wiped.
+/// `rename` on the same volume is atomic on Windows and POSIX alike.
+fn write_atomic(path: &std::path::Path, data: &str) -> std::io::Result<()> {
+    if let Some(dir) = path.parent() {
+        fs::create_dir_all(dir)?;
+    }
+    let tmp = path.with_extension(format!(
+        "{}.tmp",
+        path.extension().and_then(|e| e.to_str()).unwrap_or("json")
+    ));
+    fs::write(&tmp, data)?;
+    fs::rename(&tmp, path)
+}
+
 const SHARE_KEY: &[u8] = b"VelocityRL::preset-share::v1::A0A523581C0125D1";
 
 pub const MAX_PRESETS: usize = 50;
@@ -100,8 +118,7 @@ fn load_drop_presets(app: &tauri::AppHandle) -> DropPresetFile {
 fn save_drop_presets(app: &tauri::AppHandle, f: &DropPresetFile) {
     if let Some(path) = drop_presets_path(app) {
         if let Ok(json) = serde_json::to_string_pretty(f) {
-            let _ = fs::create_dir_all(path.parent().unwrap_or(&path));
-            let _ = fs::write(path, json);
+            let _ = write_atomic(&path, &json);
         }
     }
 }
@@ -129,8 +146,7 @@ fn load_preset_file(app: &tauri::AppHandle) -> PresetFile {
 fn save_preset_file(app: &tauri::AppHandle, f: &PresetFile) {
     if let Some(path) = presets_path(app) {
         if let Ok(json) = serde_json::to_string_pretty(f) {
-            let _ = fs::create_dir_all(path.parent().unwrap_or(&path));
-            let _ = fs::write(path, json);
+            let _ = write_atomic(&path, &json);
         }
     }
 }
@@ -145,8 +161,7 @@ fn load_history_file(app: &tauri::AppHandle) -> HistoryFile {
 fn save_history_file(app: &tauri::AppHandle, f: &HistoryFile) {
     if let Some(path) = history_path(app) {
         if let Ok(json) = serde_json::to_string_pretty(f) {
-            let _ = fs::create_dir_all(path.parent().unwrap_or(&path));
-            let _ = fs::write(path, json);
+            let _ = write_atomic(&path, &json);
         }
     }
 }
@@ -979,11 +994,19 @@ async fn download_and_save_map_package(
 pub async fn random_swap_plan(
     app: tauri::AppHandle,
     owned_ids: Vec<i32>,
+    body_donor_id: Option<i32>,
 ) -> Result<Vec<SwapEntry>, String> {
     use rand::seq::SliceRandom;
     let items = crate::get_items(app.clone(), None).await?;
     let swappable: Vec<&crate::Item> = items.iter().filter(|i| !crate::is_non_swappable(i)).collect();
     let mut rng = rand::thread_rng();
+
+    // A real body to use as the "from" car for the body swap. Keeping it a real
+    // body means the online loadout reports a body the server accepts, so the
+    // chosen hitbox survives (e.g. Batmobile 2016 -> Dominus hitbox).
+    let body_donor: Option<&crate::Item> = body_donor_id
+        .filter(|id| *id > 0)
+        .and_then(|id| items.iter().find(|i| i.id == id));
 
     let categories: [(&str, i32); 7] = [
         ("body", 23),
@@ -999,15 +1022,21 @@ pub async fn random_swap_plan(
 
     for &(slot, default_donor_id) in &categories {
 
-        let donor = owned_ids
-            .iter()
-            .find_map(|oid| {
-                items.iter().find(|i| i.id == *oid && crate::norm_item_slot(&i.slot) == slot)
-            })
-            .or_else(|| {
-
-                items.iter().find(|i| i.id == default_donor_id)
-            })
+        let donor = if slot == "body" {
+            body_donor
+        } else {
+            None
+        }
+        .or_else(|| {
+            owned_ids
+                .iter()
+                .find_map(|oid| {
+                    items.iter().find(|i| i.id == *oid && crate::norm_item_slot(&i.slot) == slot)
+                })
+        })
+        .or_else(|| {
+            items.iter().find(|i| i.id == default_donor_id)
+        })
             .or_else(|| {
 
                 swappable.iter().find(|i| crate::norm_item_slot(&i.slot) == slot && i.quality.eq_ignore_ascii_case("Common")).copied()

@@ -195,6 +195,33 @@ pub fn is_intercept_target(host: &str) -> bool {
 
 static RESOLVED_IPS_CACHE: std::sync::Mutex<Option<std::collections::HashMap<String, std::net::SocketAddr>>> = std::sync::Mutex::new(None);
 
+/// Resolve a host using the OS resolver via `nslookup`, which queries the
+/// configured DNS server directly and therefore ignores the loopback entries we
+/// write into the hosts file. Last resort only: it starts a process.
+fn resolve_via_nslookup(host: &str) -> Option<std::net::Ipv4Addr> {
+    let mut cmd = std::process::Command::new("nslookup");
+    cmd.arg(host);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    let out = cmd.output().ok()?;
+    let text = String::from_utf8_lossy(&out.stdout);
+    let lower = text.to_ascii_lowercase();
+    let start = lower.find("\nname:")?;
+    let answer = &text[start..];
+    for token in answer.split(|c: char| !(c.is_ascii_digit() || c == '.')) {
+        if let Ok(v4) = token.parse::<std::net::Ipv4Addr>() {
+            if !v4.is_loopback() && !v4.is_unspecified() {
+                return Some(v4);
+            }
+        }
+    }
+    None
+}
+
 /// Resolve an A record via public DNS, bypassing /etc/hosts (so MITM loopback
 /// entries cannot poison our upstream client).
 pub fn resolve_ipv4_public(host: &str) -> Option<std::net::SocketAddr> {
@@ -249,6 +276,18 @@ pub fn resolve_ipv4_public(host: &str) -> Option<std::net::SocketAddr> {
             }
             return Some(addr);
         }
+    }
+
+    // 4. Ask the OS resolver directly. This uses the machine's configured DNS
+    // server and bypasses the loopback entries in the hosts file, which keeps
+    // working when outbound DNS (1.1.1.1 etc.) is blocked by a VPN/firewall.
+    if let Some(ip) = resolve_via_nslookup(&host) {
+        crate::applog::event(&format!("proxy: nslookup {host} -> {ip}"));
+        let addr = std::net::SocketAddr::from((ip, 443));
+        if let Ok(mut guard) = RESOLVED_IPS_CACHE.lock() {
+            guard.get_or_insert_with(std::collections::HashMap::new).insert(host.to_string(), addr);
+        }
+        return Some(addr);
     }
 
     crate::applog::event(&format!("proxy: public DNS lookup failed for {host}"));
@@ -1277,6 +1316,11 @@ async fn handle_crl_or_http(
 }
 
 pub async fn start_native_proxy() -> Result<(), String> {
+    // Auto-start and the UI can ask at the same moment: the second caller waits
+    // and then sees the proxy running instead of fighting it for port 443.
+    static STARTING: std::sync::LazyLock<tokio::sync::Mutex<()>> =
+        std::sync::LazyLock::new(|| tokio::sync::Mutex::new(()));
+    let _starting = STARTING.lock().await;
     if is_proxy_running() {
         crate::applog::event("proxy: already running");
         return Ok(());
@@ -1858,8 +1902,36 @@ async fn handle_forward_intercepted_request(
         }
     };
 
+    let presence_path = path.to_ascii_lowercase();
+    if (method == hyper::Method::PATCH
+        || method == hyper::Method::PUT
+        || method == hyper::Method::POST)
+        && presence_path.contains("presence")
+    {
+        static PRESENCE_SEEN: std::sync::atomic::AtomicBool =
+            std::sync::atomic::AtomicBool::new(false);
+        if !PRESENCE_SEEN.swap(true, std::sync::atomic::Ordering::Relaxed) {
+            let head: String = req_body_bytes
+                .iter()
+                .take(8)
+                .map(|b| format!("{b:02x}"))
+                .collect();
+            crate::applog::event(&format!(
+                "presence: request {} {} len={} head={head}",
+                method,
+                path,
+                req_body_bytes.len()
+            ));
+        }
+    }
+
     if crate::presence::is_presence_update(&method, &path) {
         if let Some(body) = crate::presence::rewrite_body(&req_body_bytes) {
+            crate::applog::event(&format!(
+                "presence: rewrote body {} -> {} bytes",
+                req_body_bytes.len(),
+                body.len()
+            ));
             req_body_bytes = body;
         }
     }
@@ -1924,6 +1996,7 @@ async fn handle_forward_intercepted_request(
         }
     }
 
+    let is_player_report = method == hyper::Method::POST && path_lower.contains("/player-reports/");
     let mut up_req = client.request(method, &url);
     for (k, v) in headers.iter() {
         let k_lower = k.as_str().to_ascii_lowercase();
@@ -1956,6 +2029,9 @@ async fn handle_forward_intercepted_request(
         Ok(r) => r,
         Err(e) => {
             crate::applog::event(&format!("forward proxy upstream error to {url}: {e}"));
+            if is_player_report {
+                crate::bot_detector::report_answered(502);
+            }
             return Ok(Response::builder()
                 .status(StatusCode::BAD_GATEWAY)
                 .body(full_body(format!("upstream error: {e}")))
@@ -1964,6 +2040,9 @@ async fn handle_forward_intercepted_request(
     };
 
     let status = resp.status();
+    if is_player_report {
+        crate::bot_detector::report_answered(status.as_u16());
+    }
     let resp_headers = resp.headers().clone();
     let is_json = resp_headers
         .get(hyper::header::CONTENT_TYPE)
@@ -2061,7 +2140,7 @@ async fn handle_forward_intercepted_request(
             || path_lower.contains("skills")
             || find_bytes(&final_body, b"\"Skills\"").is_some();
         if is_skill_rpc {
-            extract_and_save_real_skills(&final_body);
+            extract_and_save_real_skills_async(final_body.clone()).await;
             if let Some(fr) = spoof_cfg.as_ref().and_then(|c| c.fake_ranks.as_ref()) {
                 if fr.enabled {
                     let (new_body, did_patch) = patch_get_player_skill_json(&final_body, fr);
@@ -3213,7 +3292,45 @@ async fn handle_broker_request(
     // Equipped title recorded by the game with the loadout. A configured
     // custom title wins; otherwise the recorded one is echoed back.
     // In-game settings for the TAGame hooks: one `KEY=VALUE` line per request.
+    // A bump, demo or crossbar hit: play the user's own sound for it. Sent as
+    // /rlim/cfg?sfx= so the game's callback reads it as an empty settings reply.
+    // `path_str` has no query string, so the event is read from the URI.
+    if path_str == "/rlim/cfg" {
+        let query = req.uri().query().unwrap_or_default();
+        if let Some(event) = query_param(query, "sfx") {
+            crate::applog::event(&format!("sfx: game reported {event}"));
+            crate::sfx::play(&event);
+            return Ok(Response::builder()
+                .status(StatusCode::OK)
+                .header("Content-Type", "text/plain")
+                .header("Content-Length", "0")
+                .header("Cache-Control", "no-store")
+                .header("Connection", "close")
+                .body(full_body(Vec::new()))
+                .unwrap());
+        }
+    }
+
+    // The menu asks which scene to show every time it loads. Sent through
+    // /rlim/cfg so the game's callback reads the answer as a setting.
+    if path_str == "/rlim/cfg" && query_param(req.uri().query().unwrap_or_default(), "menubg").is_some() {
+        let value = crate::rlim_cfg::load().remove("RLIM.MenuBG.v1").unwrap_or_default();
+        let line = format!("RLIM.MenuBG.v1={value}");
+        return Ok(Response::builder()
+            .status(StatusCode::OK)
+            .header("Content-Type", "text/plain; charset=utf-8")
+            .header("Content-Length", line.len().to_string())
+            .header("Cache-Control", "no-store")
+            .header("Connection", "close")
+            .body(full_body(line.into_bytes()))
+            .unwrap());
+    }
+
     if path_str == "/rlim/cfg" || path_str.starts_with("/rlim/cfg?") {
+        // The game adds end=1 when an online match ends.
+        if query_param(req.uri().query().unwrap_or_default(), "end").is_some() {
+            crate::rlim_cfg::release_held(true);
+        }
         let line = crate::rlim_cfg::next_line();
         return Ok(Response::builder()
             .status(StatusCode::OK)
@@ -3446,6 +3563,42 @@ async fn handle_broker_request(
                 .status(StatusCode::OK)
                 .header("Content-Type", "image/png")
                 .header("Content-Length", png.len().to_string())
+                .body(full_body(png))
+                .unwrap(),
+            None => Response::builder()
+                .status(StatusCode::NOT_FOUND)
+                .header("Content-Length", "0")
+                .body(full_body(Vec::new()))
+                .unwrap(),
+        });
+    }
+
+    // The clock as a picture: /rlim/clock?t=11:37_PM (underscore for space).
+    if path_str == "/rlim/clock" {
+        let text = query_param(req.uri().query().unwrap_or_default(), "t").unwrap_or_default().replace('_', " ");
+        let (status, png) = match crate::clock_image::render(&text) {
+            Some(png) => (StatusCode::OK, png),
+            None => (StatusCode::NOT_FOUND, Vec::new()),
+        };
+        return Ok(Response::builder()
+            .status(status)
+            .header("Content-Type", "image/png")
+            .header("Content-Length", png.len().to_string())
+            .header("Cache-Control", "no-store")
+            .body(full_body(png))
+            .unwrap());
+    }
+
+    // AI banner art: /rlim/bnr?ti=<team index>&slot=<B|H|I>.
+    if path_str.starts_with("/rlim/bnr") {
+        // `path_str` has no query string, and that is where the team and slot are.
+        let wanted = format!("{path_str}?{}", req.uri().query().unwrap_or_default());
+        return Ok(match crate::custom_images::served_banner(&wanted) {
+            Some(png) => Response::builder()
+                .status(StatusCode::OK)
+                .header("Content-Type", "image/png")
+                .header("Content-Length", png.len().to_string())
+                .header("Cache-Control", "no-cache, no-store")
                 .body(full_body(png))
                 .unwrap(),
             None => Response::builder()
@@ -3885,7 +4038,7 @@ async fn handle_broker_request(
             || path_lower.contains("skills")
             || find_bytes(&out_body, b"\"Skills\"").is_some();
         if is_skill_rpc {
-            extract_and_save_real_skills(&out_body);
+            extract_and_save_real_skills_async(out_body.clone()).await;
             if let Some(fr) = cfg_opt.as_ref().and_then(|c| c.fake_ranks.as_ref()) {
                 if fr.enabled {
                     let (new_body, did_patch) = patch_get_player_skill_json(&out_body, fr);
@@ -4305,6 +4458,7 @@ async fn tunnel_websocket<S1, S2>(
                 Ok(msg) => {
                     let out_msg = match msg {
                         tokio_tungstenite::tungstenite::Message::Text(t) => {
+                            crate::bot_detector::observe_frame(false, &t);
                             let (patched_text, did_patch) = patch_ws_frame_text(&t, false).await;
                             record_network_event(
                                 "WS_C2S",
@@ -4347,20 +4501,8 @@ async fn tunnel_websocket<S1, S2>(
                 Some(msg_res) = up_rx.next() => {
                     match msg_res {
                         Ok(msg) => {
-                            // Bot detection: before processing, check ReservationsReadyMessage
                             if let tokio_tungstenite::tungstenite::Message::Text(ref t) = msg {
-                                if t.contains("ReservationsReadyMessage") {
-                                    if t.contains("ReservationsReadyMessage") || t.contains("ClientReservationMessage") {
-                                        record_network_event("WS_S2C", "INBOUND", "ws.rlpp.psynet.gg",
-                                            "ORIGINAL_FRAME_TEXT", "Original server reservation before local changes", t, false);
-                                    }
-                                    let player_ids = extract_reservation_player_ids(t);
-                                    if !player_ids.is_empty() && crate::bot_detector::hold_and_check(player_ids).await {
-                                        record_network_event("WS_S2C", "INBOUND", "ws.rlpp.psynet.gg",
-                                            "BOT_DETECTED", "Bot detected — dropping reservation frame", t, true);
-                                        continue;
-                                    }
-                                }
+                                crate::bot_detector::observe_frame(true, t);
                             }
                             let out_msg = match msg {
                                 tokio_tungstenite::tungstenite::Message::Text(t) => {
@@ -4517,7 +4659,7 @@ pub async fn patch_ws_frame_binary(frame: &[u8], from_server: bool) -> (Vec<u8>,
             .is_some_and(|pid| !is_local_player_id(&pid));
 
     if is_skill && !skill_for_other_player {
-        extract_and_save_real_skills(body_part);
+        extract_and_save_real_skills_async(body_part.to_vec()).await;
     }
 
     let cfg_opt = match crate::psynet::load_active_spoof_from_disk() {
@@ -5411,6 +5553,16 @@ struct RealSkillEntry {
 #[derive(Debug, serde::Serialize, serde::Deserialize)]
 struct RealSkillFile {
     skills: Vec<RealSkillEntry>,
+}
+
+/// Runs `extract_and_save_real_skills` on the blocking thread pool instead of
+/// the async executor: it does synchronous disk I/O (`fs::read_to_string` +
+/// `fs::write`), and calling that inline from an `async fn` stalls whatever
+/// worker thread picks it up. Under a burst of concurrent MITM traffic that
+/// starves the whole runtime for the duration of the write, surfacing as a
+/// multi-second freeze in unrelated commands (e.g. the UI heartbeat log).
+async fn extract_and_save_real_skills_async(body: Vec<u8>) {
+    let _ = tauri::async_runtime::spawn_blocking(move || extract_and_save_real_skills(&body)).await;
 }
 
 fn extract_and_save_real_skills(body: &[u8]) {
@@ -7144,6 +7296,36 @@ pub struct ActiveSwapRule {
     pub paint_id: i32,
     pub slot: String,
     pub slot_idx: u8,
+    /// Real body product to report in the online loadout for this rule.
+    /// `0` means "use `wanted_id`" (old behaviour). When this is set the server
+    /// sees a real, owned body and keeps its hitbox instead of reverting to the
+    /// default car. The local visual swap still uses `wanted_id`.
+    #[serde(default)]
+    pub online_id: i32,
+}
+
+/// The body product to report online when a custom/spawned body has no real
+/// donor of its own. Saved by the app as `RLIM.BodyDonor.v1` (0 = off).
+pub fn configured_body_donor() -> i32 {
+    crate::rlim_cfg::load()
+        .get("RLIM.BodyDonor.v1")
+        .and_then(|v| v.parse::<i32>().ok())
+        .filter(|id| *id > 0 && is_known_body_id(*id))
+        .unwrap_or(0)
+}
+
+fn body_online_id(is_body: bool, owned_id: i32, donor: i32) -> i32 {
+    if !is_body {
+        0
+    } else if owned_id > 0 && is_known_body_id(owned_id) {
+        // Asset swap: the equipped real body is the donor, keep it online.
+        owned_id
+    } else if donor > 0 {
+        // Spawned/custom body: report the chosen real body for its hitbox.
+        donor
+    } else {
+        0
+    }
 }
 
 pub fn is_known_body_id(id: i32) -> bool {
@@ -7189,6 +7371,7 @@ fn load_swap_entries_from_paths(paths: &[std::path::PathBuf]) -> Vec<serde_json:
 pub fn load_active_swap_rules(cfg: Option<&crate::psynet::SpoofPayload>) -> Vec<ActiveSwapRule> {
     let mut rules = Vec::new();
     let mut seen = std::collections::HashSet::new();
+    let donor = configured_body_donor();
 
     let candidate_paths = crate::psynet::canonical_swaps_paths();
 
@@ -7202,12 +7385,17 @@ pub fn load_active_swap_rules(cfg: Option<&crate::psynet::SpoofPayload>) -> Vec<
             .map(|n| n as u8)
             .unwrap_or_else(|| crate::presets::upk_slot_index_from_str(&slot));
         if wid > 0 && seen.insert((oid, wid, slot_idx)) {
+            let is_body = slot_idx == 0
+                || slot.eq_ignore_ascii_case("Body")
+                || is_known_body_id(wid)
+                || (oid > 0 && is_known_body_id(oid));
             rules.push(ActiveSwapRule {
                 owned_id: oid,
                 wanted_id: wid,
                 paint_id: pid,
                 slot,
                 slot_idx,
+                online_id: body_online_id(is_body, oid, donor),
             });
         }
     }
@@ -7224,6 +7412,7 @@ pub fn load_active_swap_rules(cfg: Option<&crate::psynet::SpoofPayload>) -> Vec<
                             paint_id: it.paint_id,
                             slot: if is_body { "Body".to_string() } else { "".to_string() },
                             slot_idx: if is_body { 0 } else { 255 },
+                            online_id: body_online_id(is_body, 0, donor),
                         });
                     }
                 }
@@ -7242,6 +7431,7 @@ pub fn load_active_swap_rules(cfg: Option<&crate::psynet::SpoofPayload>) -> Vec<
                     paint_id: pid,
                     slot: if is_body { "Body".to_string() } else { "".to_string() },
                     slot_idx: if is_body { 0 } else { 255 },
+                    online_id: body_online_id(is_body, 0, donor),
                 });
             }
         }
@@ -7962,6 +8152,14 @@ pub fn clear_all_swap_files() {
     notify_inventory_updated();
 }
 
+/// Spawned (product, paint) pairs and drop quantities, for respawning them.
+pub fn spawned_snapshot() -> (Vec<(i32, i32)>, std::collections::HashMap<i32, u32>) {
+    ensure_spawned_items_loaded();
+    let items = DYNAMIC_SPAWNED_ITEMS.read().map(|g| g.clone()).unwrap_or_default();
+    let counts = CONTAINER_COUNTS.read().map(|m| m.clone()).unwrap_or_default();
+    (items, counts)
+}
+
 /// Number of distinct (product, paint) items currently spawned.
 pub fn dynamic_spawned_count() -> usize {
     ensure_spawned_items_loaded();
@@ -8182,23 +8380,27 @@ fn patch_product_ids_node(
             if r.wanted_id <= 0 {
                 continue;
             }
-            if r.owned_id > 0 {
+            let is_body = r.slot_idx == 0
+                || r.slot.eq_ignore_ascii_case("Body")
+                || is_known_body_id(r.wanted_id)
+                || (r.owned_id > 0 && is_known_body_id(r.owned_id));
+            let effective = if is_body && r.online_id > 0 { r.online_id } else { r.wanted_id };
+            if r.owned_id > 0 && !(is_body && r.online_id > 0) {
                 for v in arr.iter_mut() {
                     if v.as_i64().map(|n| n as i32) == Some(r.owned_id) {
-                        if v.as_i64().map(|n| n as i32) != Some(r.wanted_id) {
-                            *v = serde_json::json!(r.wanted_id);
+                        if v.as_i64().map(|n| n as i32) != Some(effective) {
+                            *v = serde_json::json!(effective);
                             *changed = true;
                         }
                     }
                 }
             }
-            let is_body = r.slot_idx == 0 || r.slot.eq_ignore_ascii_case("Body") || is_known_body_id(r.wanted_id);
             if is_body {
                 let mut body_replaced = false;
                 for v in arr.iter_mut() {
                     let id = v.as_i64().map(|n| n as i32).unwrap_or(0);
-                    if (id == 11603 || is_known_body_id(id) || (r.owned_id == 23 && id == 23)) && id != r.wanted_id {
-                        *v = serde_json::json!(r.wanted_id);
+                    if (id == 11603 || is_known_body_id(id) || (r.owned_id == 23 && id == 23)) && id != effective {
+                        *v = serde_json::json!(effective);
                         *changed = true;
                         body_replaced = true;
                         break;
@@ -8208,9 +8410,9 @@ fn patch_product_ids_node(
                     continue;
                 }
             }
-            let already = arr.iter().any(|v| v.as_i64().map(|n| n as i32) == Some(r.wanted_id));
+            let already = arr.iter().any(|v| v.as_i64().map(|n| n as i32) == Some(effective));
             if !already {
-                arr.push(serde_json::json!(r.wanted_id));
+                arr.push(serde_json::json!(effective));
                 *changed = true;
             }
         }
@@ -8227,14 +8429,23 @@ fn patch_loadout_int_array(
             continue;
         }
 
+        let is_body = r.slot_idx == 0
+            || r.slot.eq_ignore_ascii_case("Body")
+            || is_known_body_id(r.wanted_id)
+            || (r.owned_id > 0 && is_known_body_id(r.owned_id));
+        // For bodies with a real donor, report the donor (real body) online so
+        // the server keeps its hitbox. Other slots still use the swapped item.
+        let effective = if is_body && r.online_id > 0 { r.online_id } else { r.wanted_id };
+
         let mut replaced = false;
 
-        // 1. If owned_id is specified (> 0) and present in arr, replace it in place
-        if r.owned_id > 0 {
+        // 1. If owned_id is specified (> 0) and present in arr, replace it in place.
+        //    Body asset swaps keep the owned real body, so skip this for them.
+        if r.owned_id > 0 && !(is_body && r.online_id > 0) {
             for val in arr.iter_mut() {
                 if val.as_i64().map(|n| n as i32) == Some(r.owned_id) {
-                    if val.as_i64().map(|n| n as i32) != Some(r.wanted_id) {
-                        *val = serde_json::json!(r.wanted_id);
+                    if val.as_i64().map(|n| n as i32) != Some(effective) {
+                        *val = serde_json::json!(effective);
                         *changed = true;
                     }
                     replaced = true;
@@ -8244,11 +8455,6 @@ fn patch_loadout_int_array(
         }
 
         // 2. Map by slot index if known (Body = 0, Decal = 1, Wheels = 2, Boost = 3, etc.)
-        let is_body = r.slot_idx == 0
-            || r.slot.eq_ignore_ascii_case("Body")
-            || is_known_body_id(r.wanted_id)
-            || (r.owned_id > 0 && is_known_body_id(r.owned_id));
-
         let slot_idx = if is_body {
             Some(0)
         } else if r.slot_idx != 255 {
@@ -8262,27 +8468,27 @@ fn patch_loadout_int_array(
                 if idx < arr.len() {
                     let cur_id = arr[idx].as_i64().map(|n| n as i32).unwrap_or(0);
                     // For body slot (idx 0), always replace if rule targets a body
-                    if is_body || cur_id != r.wanted_id {
-                        if cur_id != r.wanted_id {
-                            arr[idx] = serde_json::json!(r.wanted_id);
+                    if is_body || cur_id != effective {
+                        if cur_id != effective {
+                            arr[idx] = serde_json::json!(effective);
                             *changed = true;
                         }
                         replaced = true;
                     }
                 } else if idx == arr.len() {
                     // Exact next slot index: push to maintain correct slot alignment
-                    arr.push(serde_json::json!(r.wanted_id));
+                    arr.push(serde_json::json!(effective));
                     *changed = true;
                     replaced = true;
                 }
             }
         }
 
-        // 3. If not replaced and wanted_id not already in array, append
+        // 3. If not replaced and effective not already in array, append
         if !replaced {
-            let already_present = arr.iter().any(|v| v.as_i64().map(|n| n as i32) == Some(r.wanted_id));
+            let already_present = arr.iter().any(|v| v.as_i64().map(|n| n as i32) == Some(effective));
             if !already_present {
-                arr.push(serde_json::json!(r.wanted_id));
+                arr.push(serde_json::json!(effective));
                 *changed = true;
             }
         }
@@ -8309,6 +8515,11 @@ fn patch_loadout_node(
                         if r.wanted_id <= 0 {
                             continue;
                         }
+                        let is_body = r.slot_idx == 0
+                            || r.slot.eq_ignore_ascii_case("Body")
+                            || is_known_body_id(r.wanted_id)
+                            || (r.owned_id > 0 && is_known_body_id(r.owned_id));
+                        let effective = if is_body && r.online_id > 0 { r.online_id } else { r.wanted_id };
                         let mut replaced = false;
                         for obj in arr.iter_mut() {
                             let pid = obj.get("ProductID")
@@ -8318,25 +8529,23 @@ fn patch_loadout_node(
                                 .map(|n| n as i32);
                             let slot_idx = obj.get("SlotIndex").and_then(|v| v.as_i64()).map(|n| n as u8);
 
-                            let is_body_rule = (r.slot_idx == 0 || r.slot.eq_ignore_ascii_case("Body"))
-                                && is_known_body_id(r.wanted_id);
-                            let is_body_slot = is_body_rule
+                            let is_body_slot = is_body
                                 && (slot_idx == Some(0) || is_known_body_id(pid.unwrap_or(0)));
                             let is_matching_owned = r.owned_id > 0 && pid == Some(r.owned_id);
                             let is_matching_slot = r.owned_id > 0 && r.slot_idx < 255 && slot_idx == Some(r.slot_idx);
-                            let is_matching_wanted = pid == Some(r.wanted_id);
+                            let is_matching_wanted = pid == Some(effective);
 
                             // When replacing a body slot, ensure we only replace if slot_idx == Some(0) or target/source is a body,
                             // never accidentally replace non-body slots unless slot index matches.
-                            let should_replace = if is_body_rule {
+                            let should_replace = if is_body {
                                 is_body_slot
                             } else {
                                 is_matching_owned || is_matching_slot || is_matching_wanted
                             };
 
                             if should_replace {
-                                if pid != Some(r.wanted_id) {
-                                    obj["ProductID"] = serde_json::json!(r.wanted_id);
+                                if pid != Some(effective) {
+                                    obj["ProductID"] = serde_json::json!(effective);
                                     *changed = true;
                                 }
                                 if r.paint_id > 0 {
@@ -8367,7 +8576,7 @@ fn patch_loadout_node(
                         }
                         if !replaced {
                             let mut obj = serde_json::json!({
-                                "ProductID": r.wanted_id,
+                                "ProductID": effective,
                                 "SlotIndex": r.slot_idx,
                                 "PaintID": r.paint_id,
                                 "Paint": r.paint_id,
@@ -8388,8 +8597,13 @@ fn patch_loadout_node(
             let mut arr = Vec::new();
             for r in rules {
                 if r.wanted_id > 0 {
+                    let is_body = r.slot_idx == 0
+                        || r.slot.eq_ignore_ascii_case("Body")
+                        || is_known_body_id(r.wanted_id)
+                        || (r.owned_id > 0 && is_known_body_id(r.owned_id));
+                    let effective = if is_body && r.online_id > 0 { r.online_id } else { r.wanted_id };
                     let mut obj = serde_json::json!({
-                        "ProductID": r.wanted_id,
+                        "ProductID": effective,
                         "SlotIndex": r.slot_idx,
                         "PaintID": r.paint_id,
                         "Paint": r.paint_id,
@@ -8420,6 +8634,68 @@ fn patch_loadout_node(
     }
 }
 
+static ANON_ALIASES: std::sync::LazyLock<std::sync::Mutex<std::collections::HashMap<String, usize>>> =
+    std::sync::LazyLock::new(|| std::sync::Mutex::new(std::collections::HashMap::new()));
+
+/// Stable alias per player for the whole session (keyed by player ID).
+fn anon_alias_for(key: &str, cfg: &crate::psynet::NameAnonymizerPayload)
+    -> Option<(String, crate::psynet::AliasLoadoutPayload)>
+{
+    if !cfg.enabled || cfg.aliases.is_empty() { return None; }
+    let mut map = ANON_ALIASES.lock().ok()?;
+    let idx = if let Some(i) = map.get(key) { *i } else {
+        // Random alias per player, unique within the session while possible,
+        // so lobbies do not get the same few names in the same order every time.
+        use rand::Rng;
+        let used: std::collections::HashSet<usize> = map.values().copied().collect();
+        let mut free: Vec<usize> = (0..cfg.aliases.len()).filter(|i| !used.contains(i)).collect();
+        let mut rng = rand::thread_rng();
+        let i = if free.is_empty() {
+            rng.gen_range(0..cfg.aliases.len())
+        } else {
+            free.swap_remove(rng.gen_range(0..free.len()))
+        };
+        map.insert(key.to_string(), i);
+        i
+    };
+    let alias = cfg.aliases[idx % cfg.aliases.len()].clone();
+    let entry = cfg.per_alias.get(&alias).cloned().unwrap_or_default();
+    Some((alias, entry))
+}
+
+fn patch_loadout_override(
+    val: &mut serde_json::Value,
+    products: &std::collections::BTreeMap<String, i32>,
+    changed: &mut bool,
+) {
+    if products.is_empty() { return; }
+    let apply = |node: &mut serde_json::Value, changed: &mut bool| {
+        if let Some(map) = node.as_object_mut() {
+            if let Some(arr) = map.get_mut("Products").and_then(|v| v.as_array_mut()) {
+                for (slot, id) in products {
+                    if let Ok(i) = slot.parse::<usize>() {
+                        if i < arr.len() && arr[i].as_i64() != Some(*id as i64) {
+                            arr[i] = serde_json::json!(id);
+                            *changed = true;
+                        }
+                    }
+                }
+            }
+        }
+    };
+    apply(val, changed);
+    if let Some(arr) = val.as_array_mut() {
+        for item in arr.iter_mut() { apply(item, changed); }
+    }
+    if let Some(map) = val.as_object_mut() {
+        for key in ["Loadouts", "OnlineLoadouts"] {
+            if let Some(arr) = map.get_mut(key).and_then(|v| v.as_array_mut()) {
+                for item in arr.iter_mut() { apply(item, changed); }
+            }
+        }
+    }
+}
+
 fn patch_reservation_value_sync(
     val: &mut serde_json::Value,
     proxy_port: u16,
@@ -8446,6 +8722,7 @@ fn patch_reservation_value_sync(
 
             if let Some(players_val) = map.get_mut("Players") {
                 if let Some(players_arr) = players_val.as_array_mut() {
+                    let anon_cfg = crate::psynet::load_name_anonymizer();
                     let total_players = players_arr.len();
                     for player in players_arr.iter_mut() {
                         let is_remote = player.get("bRemotePlayer").and_then(|v| v.as_bool()).unwrap_or(false);
@@ -8543,6 +8820,35 @@ fn patch_reservation_value_sync(
                             if let Some(online_arr) = player.get_mut("OnlineLoadouts").and_then(|v| v.as_array_mut()) {
                                 for l in online_arr.iter_mut() {
                                     patch_loadout_node(l, rules, changed);
+                                }
+                            }
+                        } else if anon_cfg.enabled {
+                            // Other players: random alias, plus that alias's title/loadout.
+                            let pid = player.get("PlayerID").or_else(|| player.get("PlayerId"))
+                                .and_then(|v| v.as_str()).unwrap_or_default();
+                            let name = player.get("PlayerName").or_else(|| player.get("Name"))
+                                .and_then(|v| v.as_str()).unwrap_or_default().to_string();
+                            let key = if pid.is_empty() { format!("name:{name}") } else { normalize_player_id(pid) };
+                            if let Some((alias, entry)) = anon_alias_for(&key, &anon_cfg) {
+                                if let Some(p) = player.as_object_mut() {
+                                    if name != alias {
+                                        p.insert("PlayerName".to_string(), serde_json::json!(alias));
+                                        p.insert("Name".to_string(), serde_json::json!(alias));
+                                    }
+                                    if !entry.title_id.is_empty() {
+                                        p.insert("TitleID".to_string(), serde_json::json!(entry.title_id));
+                                        p.insert("TitleId".to_string(), serde_json::json!(entry.title_id));
+                                        if !entry.title_text.is_empty() {
+                                            p.insert("PlayerTitle".to_string(), serde_json::json!(entry.title_text));
+                                            p.insert("Title".to_string(), serde_json::json!(entry.title_text));
+                                        }
+                                    }
+                                    *changed = true;
+                                }
+                                for field in ["Loadout", "OnlineLoadout", "Loadouts", "OnlineLoadouts"] {
+                                    if let Some(node) = player.get_mut(field) {
+                                        patch_loadout_override(node, &entry.loadout, changed);
+                                    }
                                 }
                             }
                         }
@@ -8682,6 +8988,7 @@ pub async fn patch_reservation_json(
     body: &[u8],
     items: &[(i32, i32)],
 ) -> (Vec<u8>, bool) {
+    let donor = configured_body_donor();
     let rules: Vec<ActiveSwapRule> = items
         .iter()
         .map(|&(w, p)| {
@@ -8692,6 +8999,7 @@ pub async fn patch_reservation_json(
                 paint_id: p,
                 slot: if is_b { "Body".to_string() } else { "".to_string() },
                 slot_idx: if is_b { 0 } else { 255 },
+                online_id: body_online_id(is_b, 0, donor),
             }
         })
         .collect();

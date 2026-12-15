@@ -71,7 +71,7 @@
     "desc": "Zet individuele bestanden terug of herstel alles van backups.",
     "scanning": "Scannen voor backups...",
     "restore_all": "Herstel Alle Items",
-    "reswap_all": "Herswap Alle Items",
+    "reswap_all": "Alle Items Opnieuw Spawnen",
     "no_backups": "Geen Backups Gevonden."
   },
   "presets": {

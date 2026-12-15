@@ -609,6 +609,7 @@ fn run_watchdog(target_pid: u32) {
 
   // Parent process terminated (graceful, crash, or forceful termination).
   // Immediately clean up all proxy redirections and hosts entries.
+  app_lib::vanilla::disable_after_app_exit();
   let _ = app_lib::psynet::revert_config_hosts();
   app_lib::psynet::set_system_proxy_enabled(false);
   let _ = std::process::Command::new("ipconfig").arg("/flushdns").status();
@@ -622,6 +623,7 @@ fn run_watchdog(target_pid: u32) {
       break;
     }
   }
+  app_lib::vanilla::disable_after_app_exit();
   let _ = app_lib::psynet::revert_config_hosts();
   app_lib::psynet::set_system_proxy_enabled(false);
 }

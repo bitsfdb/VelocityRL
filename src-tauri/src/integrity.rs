@@ -101,7 +101,7 @@ pub struct RepairReport {
 }
 
 pub const SWAP_VERIFY_MESSAGE: &str =
-    "A verification of files has been detected. A reswap is advised to keep your swaps in game.";
+    "A verification of files has been detected. Use Respawn All Items to keep your items in game.";
 
 impl IntegrityState {
     pub fn load(path: &Path) -> Self {
@@ -486,6 +486,52 @@ pub fn resolve_rl_exe(game_dir: &Path) -> Option<PathBuf> {
 
 static VERSION_CACHE: std::sync::Mutex<Option<(PathBuf, u64, u64, String)>> = std::sync::Mutex::new(None);
 
+/// `DDDDDD.N.DDDDDD` stored as UTF-16LE. The middle part is 4 to 6 digits:
+/// Update 61 ships a 4-digit one, which a fixed width of 5 missed.
+fn find_build_number(data: &[u8]) -> Option<String> {
+    let at = |i: usize| -> Option<u8> {
+        match (data.get(i), data.get(i + 1)) {
+            (Some(&c), Some(0)) => Some(c),
+            _ => None,
+        }
+    };
+    let digits = |start: usize| (0..).take_while(|n| at(start + n * 2).is_some_and(|c| c.is_ascii_digit())).count();
+    for start in 0..data.len() {
+        // Cheap first test, then only at the start of a run of digits.
+        if !data[start].is_ascii_digit() || (start >= 2 && at(start - 2).is_some_and(|c| c.is_ascii_digit())) {
+            continue;
+        }
+        if digits(start) != 6 || at(start + 12) != Some(b'.') {
+            continue;
+        }
+        let middle = digits(start + 14);
+        let dot = start + 14 + middle * 2;
+        if !(4..=6).contains(&middle) || at(dot) != Some(b'.') || digits(dot + 2) != 6 {
+            continue;
+        }
+        return (start..dot + 14).step_by(2).map(|i| at(i).map(char::from)).collect();
+    }
+    None
+}
+
+#[cfg(test)]
+mod build_number_tests {
+    fn wide(s: &str) -> Vec<u8> {
+        s.encode_utf16().flat_map(|u| u.to_le_bytes()).collect()
+    }
+
+    #[test]
+    fn reads_four_and_five_digit_middles() {
+        for v in ["261208.8323.537086", "261031.63733.533021"] {
+            let mut data = b"junk".to_vec();
+            data.extend(wide(v));
+            data.extend([0, 0]);
+            assert_eq!(super::find_build_number(&data).as_deref(), Some(v));
+        }
+        assert_eq!(super::find_build_number(&wide("1.2.3")), None);
+    }
+}
+
 pub fn detect_local_game_version(game_dir: &Path) -> Option<String> {
     let exe = resolve_rl_exe(game_dir)?;
     let meta = std::fs::metadata(&exe).ok()?;
@@ -507,27 +553,12 @@ pub fn detect_local_game_version(game_dir: &Path) -> Option<String> {
 
     let data = std::fs::read(&exe).ok()?;
 
-    // 1. Scan for UTF-16LE version pattern \d{6}\.\d{5}\.\d{6} (38 bytes)
-    for window in data.windows(38) {
-        let is_digit = |idx: usize| window[idx * 2] >= b'0' && window[idx * 2] <= b'9' && window[idx * 2 + 1] == 0;
-        let is_dot = |idx: usize| window[idx * 2] == b'.' && window[idx * 2 + 1] == 0;
-
-        let matches = (0..6).all(is_digit)
-            && is_dot(6)
-            && (7..12).all(is_digit)
-            && is_dot(12)
-            && (13..19).all(is_digit);
-
-        if matches {
-            let mut s = String::with_capacity(19);
-            for i in 0..19 {
-                s.push(window[i * 2] as char);
-            }
-            if let Ok(mut guard) = VERSION_CACHE.lock() {
-                *guard = Some((exe.clone(), len, mtime, s.clone()));
-            }
-            return Some(s);
+    // 1. Scan for the UTF-16LE build number, e.g. 261208.8323.537086.
+    if let Some(s) = find_build_number(&data) {
+        if let Ok(mut guard) = VERSION_CACHE.lock() {
+            *guard = Some((exe.clone(), len, mtime, s.clone()));
         }
+        return Some(s);
     }
 
     // 2. Fallback: Scan for ++Prime+Update... ASCII

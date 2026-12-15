@@ -36,6 +36,7 @@ const MAX_FILE_BYTES: u64 = 64 * 1024 * 1024;
 pub enum Kind {
     Ball,
     Decal,
+    Banner,
 }
 
 impl Kind {
@@ -43,33 +44,38 @@ impl Kind {
         match kind {
             "ball" => Ok(Kind::Ball),
             "decal" => Ok(Kind::Decal),
+            "banner" => Ok(Kind::Banner),
             other => Err(format!("Unknown kind {other:?}")),
         }
     }
     fn name(self) -> &'static str {
         match self {
-            Kind::Ball => "ball",
-            Kind::Decal => "decal",
-        }
+        Kind::Ball => "ball",
+        Kind::Decal => "decal",
+        Kind::Banner => "banner",
     }
-    fn hash_key(self) -> &'static str {
-        match self {
-            Kind::Ball => "RLIM.BallImg.v1",
-            Kind::Decal => "RLIM.DecalImg.v1",
-        }
+}
+fn hash_key(self) -> &'static str {
+    match self {
+        Kind::Ball => "RLIM.BallImg.v1",
+        Kind::Decal => "RLIM.DecalImg.v1",
+        Kind::Banner => "RLIM.BannerImg.v1",
     }
-    fn slots_key(self) -> &'static str {
-        match self {
-            Kind::Ball => "RLIM.BallSlots.v1",
-            Kind::Decal => "RLIM.DecalSlots.v1",
-        }
+}
+fn slots_key(self) -> &'static str {
+    match self {
+        Kind::Ball => "RLIM.BallSlots.v1",
+        Kind::Decal => "RLIM.DecalSlots.v1",
+        Kind::Banner => "RLIM.BannerSlots.v1",
     }
-    fn main_slot(self) -> &'static str {
-        match self {
-            Kind::Ball => "D",
-            Kind::Decal => "BD",
-        }
+}
+fn main_slot(self) -> &'static str {
+    match self {
+        Kind::Ball => "D",
+        Kind::Decal => "BD",
+        Kind::Banner => "B",
     }
+}
 }
 
 /// Slot code -> (pack section, material parameter).
@@ -80,6 +86,12 @@ const DECAL_SLOTS: [(&str, &str, &str); 4] = [
     ("CM", "Chassis", "Masks"),
 ];
 const BALL_SLOTS: [(&str, &str); 3] = [("D", "Diffuse"), ("N", "Normal"), ("M", "Masks")];
+// (slot code, Scaleform texture name) for the AI player banner layers.
+const BANNER_SLOTS: [(&str, &str); 3] = [
+    ("B", "PlayerBanner_AI_420x100"),
+    ("H", "PlayerBanner_AIHighlights_420x100"),
+    ("I", "Banner_128x128"),
+];
 
 fn root() -> PathBuf {
     crate::psynet::config_dir().join("custom_images")
@@ -299,7 +311,7 @@ pub struct LibraryItem {
 
 #[tauri::command]
 pub fn list_custom_library() -> Vec<LibraryItem> {
-    let active: Vec<String> = [Kind::Ball, Kind::Decal]
+    let active: Vec<String> = [Kind::Ball, Kind::Decal, Kind::Banner]
         .iter()
         .filter_map(|k| std::fs::read_to_string(active_dir(*k).join("id.txt")).ok())
         .collect();
@@ -335,7 +347,20 @@ pub fn apply_custom_pack(id: String) -> Result<BTreeMap<String, String>, String>
     changes.insert(entry.kind.hash_key().to_string(), entry.id.chars().take(12).collect());
     changes.insert(entry.kind.slots_key().to_string(), entry.slots.join(","));
     if entry.kind == Kind::Decal {
-        changes.insert("RLIM.DecalBody.v1".to_string(), entry.body.map(|b| b.to_string()).unwrap_or_default());
+        let current = crate::rlim_cfg::load();
+        let current_id = current.get("RLIM.CDecal.ID.v1").cloned().unwrap_or_default();
+        let current_body = current.get("RLIM.CDecal.Body.v1").cloned().unwrap_or_default();
+        let pack_body = entry.body.map(|b| b.to_string()).unwrap_or_default();
+        // A donor decal only works on its own car ("0" means universal). Drop a
+        // stale donor (or one chosen before the body was recorded) so the custom
+        // art is not silently left off by an incompatible swap.
+        let fits = current_body == "0" || current_body == pack_body;
+        if !current_id.is_empty() && !fits {
+            changes.insert("RLIM.CDecal.ID.v1".to_string(), String::new());
+            changes.insert("RLIM.CDecal.Body.v1".to_string(), String::new());
+        }
+        changes.insert("RLIM.DecalBody.v1".to_string(), pack_body);
+        changes.insert("RLIM.CDecal.Name.v1".to_string(), entry.name.clone());
     }
     crate::applog::event(&format!("custom_images: applied {} \"{}\"", entry.kind.name(), entry.name));
     crate::rlim_cfg::save(&changes)
@@ -351,8 +376,170 @@ pub fn clear_custom_image(kind: String) -> Result<BTreeMap<String, String>, Stri
     changes.insert(kind.slots_key().to_string(), String::new());
     if kind == Kind::Decal {
         changes.insert("RLIM.DecalBody.v1".to_string(), String::new());
+        changes.insert("RLIM.CDecal.Name.v1".to_string(), String::new());
+        changes.insert("RLIM.CDecal.Body.v1".to_string(), String::new());
     }
     crate::rlim_cfg::save(&changes)
+}
+
+/// The garage icon for the AI banner, as a data URL for the app UI.
+#[tauri::command]
+pub fn get_bot_banner_icon() -> String {
+    data_url(include_bytes!("../../resources/bot_banner/icon.png"))
+}
+
+/// AI banner art served at /rlim/bnr?ti=<team index>&slot=<B|H|I>.
+/// ti=0 is blue, ti=1 is orange; the icon is shared.
+/// The user's own banner picture, drawn instead of the built-in bot art.
+fn own_banner_file(name: &str) -> PathBuf {
+    root().join("own_banner").join(name)
+}
+
+/// Fit the chosen picture to the two shapes the game asks for.
+#[tauri::command]
+pub fn set_own_banner(path: String) -> Result<(), String> {
+    let size = std::fs::metadata(&path).map_err(|e| format!("Could not read the picture: {e}"))?.len();
+    if size > 16 * 1024 * 1024 {
+        return Err("The picture must be smaller than 16 MB".into());
+    }
+    let img = image::open(&path).map_err(|e| format!("That is not a PNG, JPG or WebP picture: {e}"))?;
+    std::fs::create_dir_all(root().join("own_banner")).map_err(|e| format!("Could not create the banner folder: {e}"))?;
+    for (name, w, h) in [("B.png", 420, 100), ("I.png", 128, 128)] {
+        img.resize_to_fill(w, h, image::imageops::FilterType::Lanczos3)
+            .save_with_format(own_banner_file(name), image::ImageFormat::Png)
+            .map_err(|e| format!("Could not save the banner: {e}"))?;
+    }
+    let bytes = std::fs::read(own_banner_file("B.png")).map_err(|e| format!("Could not read the banner: {e}"))?;
+    let digest = <sha2::Sha256 as sha2::Digest>::digest(&bytes);
+    set_banner_rev(digest.iter().take(6).map(|b| format!("{b:02x}")).collect())
+}
+
+fn set_banner_rev(rev: String) -> Result<(), String> {
+    crate::rlim_cfg::save(&BTreeMap::from([("RLIM.BannerRev.v1".to_string(), rev)])).map(|_| ())
+}
+
+#[tauri::command]
+pub fn clear_own_banner() -> Result<(), String> {
+    let _ = std::fs::remove_dir_all(root().join("own_banner"));
+    set_banner_rev(String::new())
+}
+
+#[tauri::command]
+pub fn has_own_banner() -> bool {
+    own_banner_file("B.png").is_file()
+}
+
+/// Served for the glow layer while a custom picture is used, so the bot
+/// highlights are not drawn over it.
+fn blank_png(w: u32, h: u32) -> Option<Vec<u8>> {
+    let mut out = std::io::Cursor::new(Vec::new());
+    image::RgbaImage::new(w, h).write_to(&mut out, image::ImageFormat::Png).ok()?;
+    Some(out.into_inner())
+}
+
+/// The same picture with its colour removed; transparency is kept.
+fn greyscale(png: &[u8]) -> Option<Vec<u8>> {
+    let grey = image::load_from_memory(png).ok()?.grayscale().into_rgba8();
+    let mut out = std::io::Cursor::new(Vec::new());
+    grey.write_to(&mut out, image::ImageFormat::Png).ok()?;
+    Some(out.into_inner())
+}
+
+/// How the game turns the banner's two layers into colour, per team. Each is
+/// (red, green, blue) for the grey art, then for the highlights layer, then the
+/// backing colour showing through, all out of 255. Fitted against the game's
+/// own bot banners (blue team, orange team); "none" is the average of the two.
+struct Look {
+    art: [f32; 3],
+    glow: [f32; 3],
+    back: [f32; 3],
+}
+const LOOK_BLUE: Look = Look { art: [22.9, 53.5, 185.4], glow: [43.4, 113.1, 177.6], back: [1.1, 12.4, 36.5] };
+const LOOK_ORANGE: Look = Look { art: [178.3, 66.8, 23.6], glow: [166.3, 135.6, 42.7], back: [32.8, 15.3, 0.8] };
+const LOOK_NONE: Look = Look { art: [88.0, 88.0, 88.0], glow: [113.0, 113.0, 113.0], back: [16.0, 16.0, 16.0] };
+
+/// Your banner as the game draws a bot's: the original grey art and the
+/// highlights layer, both in the team colour. Measured against the game's own
+/// bot banners, the two layers are weighted and added together. Your banner is
+/// one flat picture, so they have to be combined here.
+fn game_look(look: &Look) -> Option<Vec<u8>> {
+    // The blue art has the original grey in its blue channel (that colour is 1.0).
+    let base = image::load_from_memory(include_bytes!("../../resources/bot_banner/blue/PlayerBanner_AI_420x100.png"))
+        .ok()?
+        .into_rgba8();
+    let glow = image::load_from_memory(include_bytes!("../../resources/bot_banner/blue/PlayerBanner_AIHighlights_420x100.png"))
+        .ok()?
+        .into_rgba8();
+    if base.dimensions() != glow.dimensions() {
+        return None;
+    }
+    let mut out = image::RgbaImage::new(base.width(), base.height());
+    for (x, y, px) in out.enumerate_pixels_mut() {
+        let b = base.get_pixel(x, y);
+        let g = glow.get_pixel(x, y);
+        let grey = f32::from(b[2]) / 255.0;
+        let lit = f32::from(g[3]) / 255.0;
+        for c in 0..3 {
+            px[c] = (look.art[c] * grey + look.glow[c] * lit + look.back[c]).round().clamp(0.0, 255.0) as u8;
+        }
+        px[3] = b[3].max((lit * 255.0 * 0.8).round() as u8);
+    }
+    let mut png = std::io::Cursor::new(Vec::new());
+    out.write_to(&mut png, image::ImageFormat::Png).ok()?;
+    Some(png.into_inner())
+}
+
+pub fn served_banner(path: &str) -> Option<Vec<u8>> {
+    let query = path.split('?').nth(1)?;
+    let (mut ti, mut slot, mut mine) = (None, None, false);
+    for part in query.split('&') {
+        let mut kv = part.splitn(2, '=');
+        let k = kv.next()?.to_ascii_lowercase();
+        let v = kv.next()?;
+        if k == "ti" { ti = Some(v); }
+        if k == "slot" { slot = Some(v.to_ascii_uppercase()); }
+        if k == "me" { mine = v == "1"; }
+    }
+    let slot = slot?;
+    // A request without a team is always your own banner (menus); in a match
+    // `me=1` marks it. Anything else is a bot and never gets your picture.
+    let mine = mine || ti.is_none();
+    let picture = crate::rlim_cfg::load()
+        .get("RLIM.PlayerBanner.v1")
+        .map_or(true, |mode| mode != "2");
+    if mine && picture && own_banner_file("B.png").is_file() {
+        return match slot.as_str() {
+            "B" => std::fs::read(own_banner_file("B.png")).ok(),
+            "H" => blank_png(420, 100),
+            "I" => std::fs::read(own_banner_file("I.png")).ok(),
+            _ => None,
+        };
+    }
+    // No team in the request (menus): the art without a team colour.
+    let Some(ti) = ti else {
+        return match slot.as_str() {
+            "B" => game_look(&LOOK_NONE),
+            "H" => greyscale(include_bytes!("../../resources/bot_banner/blue/PlayerBanner_AIHighlights_420x100.png")),
+            "I" => Some(include_bytes!("../../resources/bot_banner/icon.png").to_vec()),
+            _ => None,
+        };
+    };
+    if mine && slot == "B" {
+        return match ti {
+            "0" => game_look(&LOOK_BLUE),
+            "1" => game_look(&LOOK_ORANGE),
+            _ => None,
+        };
+    }
+    let img: &[u8] = match (ti, slot.as_str()) {
+        ("0", "B") => include_bytes!("../../resources/bot_banner/blue/PlayerBanner_AI_420x100.png"),
+        ("0", "H") => include_bytes!("../../resources/bot_banner/blue/PlayerBanner_AIHighlights_420x100.png"),
+        ("1", "B") => include_bytes!("../../resources/bot_banner/orange/PlayerBanner_AI_420x100.png"),
+        ("1", "H") => include_bytes!("../../resources/bot_banner/orange/PlayerBanner_AIHighlights_420x100.png"),
+        (_, "I") => include_bytes!("../../resources/bot_banner/icon.png"),
+        _ => return None,
+    };
+    Some(img.to_vec())
 }
 
 /// Remove a pack from the library; if it was active, turn it off too.
@@ -379,6 +566,7 @@ pub fn served_png(path: &str) -> Option<Vec<u8>> {
     let known = match kind {
         Kind::Decal => DECAL_SLOTS.iter().any(|(c, _, _)| *c == slot),
         Kind::Ball => BALL_SLOTS.iter().any(|(c, _)| *c == slot),
+        Kind::Banner => BANNER_SLOTS.iter().any(|(c, _)| *c == slot),
     };
     if !known {
         return None;

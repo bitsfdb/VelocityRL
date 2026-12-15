@@ -45,6 +45,19 @@ fn clean_text(text: &str) -> String {
         .to_string()
 }
 
+/// Replace `{song}`, `{artist}`, `{album}` and `{title}` with the current
+/// Windows media session (Spotify and friends). Unknown tokens are left alone.
+fn expand_tokens(text: &str) -> String {
+    if !text.contains('{') {
+        return text.to_string();
+    }
+    let np = crate::spotify::now_playing();
+    text.replace("{song}", &np.title)
+        .replace("{title}", &np.title)
+        .replace("{artist}", &np.artist)
+        .replace("{album}", &np.album)
+}
+
 pub fn save(cfg: PresenceConfig) -> Result<PresenceConfig, String> {
     let cfg = PresenceConfig { enabled: cfg.enabled, text: clean_text(&cfg.text), hide_game: cfg.hide_game };
     let json = serde_json::to_string_pretty(&cfg).map_err(|e| e.to_string())?;
@@ -150,7 +163,8 @@ fn describe_shape(value: &serde_json::Value) -> String {
 pub fn rewrite_body(body: &[u8]) -> Option<Vec<u8>> {
     static SHAPE_LOGGED: AtomicBool = AtomicBool::new(false);
     let cfg = load();
-    let custom_text = cfg.enabled && !cfg.text.is_empty();
+    let text = if cfg.enabled { clean_text(&expand_tokens(&cfg.text)) } else { String::new() };
+    let custom_text = cfg.enabled && !text.is_empty();
     if !custom_text && !cfg.hide_game {
         return None;
     }
@@ -158,7 +172,7 @@ pub fn rewrite_body(body: &[u8]) -> Option<Vec<u8>> {
     let changed = if cfg.hide_game {
         replace_status(&mut value, "")
     } else {
-        replace_status(&mut value, &cfg.text)
+        replace_status(&mut value, &text)
     };
     if !SHAPE_LOGGED.swap(true, Ordering::Relaxed) {
         crate::applog::event(&format!(

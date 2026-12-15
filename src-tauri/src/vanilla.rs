@@ -43,8 +43,14 @@ pub fn set_game_dir(game_dir: &Path) {
     if let Ok(mut p) = FLAG_PATH.lock() {
         *p = Some(flag_path_for(game_dir));
     }
+    let file = remembered_path_file();
+    if let Some(dir) = file.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    let _ = std::fs::write(file, flag_path_for(game_dir).to_string_lossy().as_bytes());
     crate::weather::set_game_dir(game_dir);
     crate::boost_file::set_game_dir(game_dir);
+    crate::clock_image::set_game_dir(game_dir);
     crate::merge::set_game_dir(game_dir);
 }
 
@@ -62,9 +68,36 @@ pub fn init_from_config(app: &tauri::AppHandle) {
 
 /// Write "1" (VelocityRL running) or "0" (vanilla).
 pub fn write(enabled: bool) {
+    // Switching off comes first: restoring modded files below can take long, and
+    // the app may be killed before it finishes.
+    if !enabled {
+        write_flag(false);
+    }
     crate::weather::follow(enabled);
     crate::boost_file::follow(enabled);
     crate::merge::follow(enabled);
+    if enabled {
+        write_flag(true);
+    }
+}
+
+/// Where the watchdog process finds the flag: it has no app handle of its own.
+fn remembered_path_file() -> PathBuf {
+    crate::psynet::config_dir().join("vanilla_flag_path.txt")
+}
+
+/// Called by the watchdog when the app is gone without having switched off
+/// (killed or crashed).
+pub fn disable_after_app_exit() {
+    let Ok(text) = std::fs::read_to_string(remembered_path_file()) else { return };
+    let path = PathBuf::from(text.trim());
+    // Only ever our own flag file, and only if it exists.
+    if path.file_name().is_some_and(|n| n == FILE_NAME) && path.is_file() {
+        let _ = std::fs::write(&path, "0");
+    }
+}
+
+fn write_flag(enabled: bool) {
     let Some(path) = FLAG_PATH.lock().ok().and_then(|p| p.clone()) else { return };
     let Some(dir) = path.parent() else { return };
     if !dir.is_dir() {

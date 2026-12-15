@@ -207,6 +207,8 @@ impl Default for FeaturesConfig {
             build_outdated: false,
             client_build_num: get_client_build_id(),
             cache: CacheConfig::default(),
+            api_key: String::new(),
+            api_url: String::new(),
         }
     }
 }

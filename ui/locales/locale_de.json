@@ -71,7 +71,7 @@
     "desc": "Einzelne Dateien zurücksetzen oder alles aus Backups wiederherstellen.",
     "scanning": "Suche nach Backups...",
     "restore_all": "Alle Gegenstände wiederherstellen",
-    "reswap_all": "Alle Gegenstände erneut tauschen",
+    "reswap_all": "Alle Gegenstände neu spawnen",
     "no_backups": "Keine Backups gefunden."
   },
   "presets": {

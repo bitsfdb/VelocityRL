@@ -85,6 +85,15 @@ export default {
     const url = new URL(request.url);
     const originUrl = ORIGIN_HOST + url.pathname + (url.search || "");
 
+    // Opt-in bot-detector training data. Stored under telemetry/, which no
+    // public route serves; read back only with the operator secret.
+    if (url.pathname === "/v2/rl/telemetry/bot") {
+      return handleTelemetry(request, env);
+    }
+    if (url.pathname === "/__telemetry") {
+      return handleTelemetryExport(request, env, url);
+    }
+
     if (url.pathname === "/__seed") {
       return handleSeed(request, env, url);
     }
@@ -219,6 +228,71 @@ async function passthrough(originUrl, request, timeoutMs) {
       { status: 502, headers: { "content-type": "application/json" } }
     );
   }
+}
+
+const TELEMETRY_MAX_BYTES = 512 * 1024;
+const STAT_NAME = /^[A-Za-z0-9_]{1,40}$/;
+
+/** Numeric stats by segment; anything that is not a number is dropped. */
+function cleanStats(list) {
+  if (!Array.isArray(list)) return [];
+  return list.slice(0, 150).map((s) => ({
+    type: STAT_NAME.test((s && s.type || "").replace(/-/g, "_")) ? s.type : "",
+    playlist: Number.isInteger(s && s.playlist) ? s.playlist : null,
+    season: Number.isInteger(s && s.season) ? s.season : null,
+    values: Object.fromEntries(
+      Object.entries((s && s.values) || {}).filter(([k, v]) => STAT_NAME.test(k) && Number.isFinite(v)).slice(0, 80)
+    ),
+  }));
+}
+
+/** Copy only the expected fields, so nothing else a client sends is kept. */
+function cleanTelemetry(body) {
+  if (!body || body.v !== 1 || !["match", "report"].includes(body.kind)) return null;
+  if (!Array.isArray(body.players) || body.players.length < 1 || body.players.length > 16) return null;
+  const players = [];
+  for (const p of body.players) {
+    const entries = Object.entries((p && p.features) || {});
+    if (!entries.length || entries.length > 40 || !Number.isFinite(p.score)) return null;
+    if (!entries.every(([k, v]) => /^[a-z0-9_]{1,32}$/.test(k) && Number.isFinite(v))) return null;
+    players.push({ features: Object.fromEntries(entries), score: p.score, reported: p.reported === true, stats: cleanStats(p.stats) });
+  }
+  const app = /^[0-9A-Za-z.-]{1,20}$/.test(body.app) ? body.app : "";
+  return { v: 1, app, kind: body.kind, players };
+}
+
+async function handleTelemetry(request, env) {
+  if (request.method !== "POST") return new Response("POST only", { status: 405 });
+  const text = await request.text();
+  if (text.length > TELEMETRY_MAX_BYTES) return new Response("too large", { status: 413 });
+  let clean = null;
+  try {
+    clean = cleanTelemetry(JSON.parse(text));
+  } catch (_) {}
+  if (!clean) return new Response("bad request", { status: 400 });
+  // No IP address or other request details are stored.
+  const day = new Date().toISOString().slice(0, 10);
+  await env.FALLBACK_BUCKET.put(`telemetry/bot/${day}/${crypto.randomUUID()}.json`, JSON.stringify(clean), {
+    httpMetadata: { contentType: "application/json" },
+  });
+  return new Response(null, { status: 204 });
+}
+
+/** GET /__telemetry?cursor=... with the SEED_SECRET bearer token. */
+async function handleTelemetryExport(request, env, url) {
+  const auth = request.headers.get("authorization") || "";
+  if (!env.SEED_SECRET || auth !== `Bearer ${env.SEED_SECRET}`) return new Response("unauthorized", { status: 401 });
+  const page = await env.FALLBACK_BUCKET.list({
+    prefix: "telemetry/bot/",
+    limit: 200,
+    cursor: url.searchParams.get("cursor") || undefined,
+  });
+  const items = [];
+  for (const o of page.objects) {
+    const obj = await env.FALLBACK_BUCKET.get(o.key);
+    if (obj) items.push(await obj.json());
+  }
+  return Response.json({ items, cursor: page.truncated ? page.cursor : null });
 }
 
 /**

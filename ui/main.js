@@ -1093,6 +1093,7 @@ async function init() {
         if (e.target === document.getElementById('dev-modal')) document.getElementById('dev-modal').classList.remove('active');
     });
     document.getElementById('dev-refresh-btn')?.addEventListener('click', refreshDevPanel);
+    document.getElementById('dev-fetch-catalog-btn')?.addEventListener('click', forceFetchCatalog);
     document.getElementById('dev-check-psynet-btn')?.addEventListener('click', async () => {
         const msg = document.getElementById('dev-action-msg');
         if (msg) msg.textContent = 'Testing config.psynet.gg connection…';
@@ -1287,6 +1288,15 @@ async function loadData() {
         } else {
             await setAppLanguage('en');
         }
+
+        // A newer item list arrived after the window loaded the old one.
+        window.__TAURI__?.event?.listen('catalog-updated', async () => {
+            const fetched = await invoke('get_items').catch(() => null);
+            if (!fetched) return;
+            items = normalizeItems(Array.isArray(fetched) ? fetched : (fetched.items || fetched.Items || []));
+            renderCatalogGridPage();
+            updateCatalogSelectionUi();
+        });
 
         if (itemsResult) {
             const raw = Array.isArray(itemsResult) ? itemsResult : (itemsResult.items || itemsResult.Items || []);
@@ -1980,7 +1990,7 @@ async function sharePreset(p, anchorEl) {
     }
 }
 
-function appDialog({ title = 'VelocityRL', message = '', input = null, okLabel = 'OK', cancelLabel = 'Cancel' } = {}) {
+function appDialog({ title = 'VelocityRL', message = '', input = null, okLabel = 'OK', cancelLabel = 'Cancel', okOnly = false } = {}) {
     return new Promise(resolve => {
         const overlay = document.getElementById('app-dialog-overlay');
         if (!overlay) { resolve(input !== null ? (window.prompt(message) || '') : window.confirm(message)); return; }
@@ -2002,9 +2012,11 @@ function appDialog({ title = 'VelocityRL', message = '', input = null, okLabel =
         }
         okBtn.textContent = okLabel;
         cancelBtn.textContent = cancelLabel;
+        cancelBtn.style.display = okOnly ? 'none' : '';
         overlay.classList.add('active');
         const closeDialogWithValue = (value) => {
             overlay.classList.remove('active');
+            cancelBtn.style.display = '';
             okBtn.onclick = cancelBtn.onclick = closeBtn.onclick = null;
             inputEl.onkeydown = overlay.onkeydown = null;
             resolve(value);
@@ -2869,8 +2881,9 @@ function wirePresetsUI() {
             updateStatus('Rolling random car...', false);
             const swaps = await invoke('get_swaps').catch(() => []);
             const ownedIds = (swaps || []).map(s => s.owned_id);
+            const bodyDonorId = Number(document.getElementById('body-donor-select')?.value || 0) || null;
 
-            const plan = await invoke('random_swap_plan', { ownedIds });
+            const plan = await invoke('random_swap_plan', { ownedIds, bodyDonorId });
             const previewItems = plan.map(p => `• ${p.wanted_name} (${p.owned_name})`).join('\n');
             if (!(await askConfirm(`Randomize car with ${plan.length} item categories?\n\n${previewItems}\n\nThis loadout will also be saved to your Presets.`, 'Randomize Car'))) {
                 updateStatus('bitsfdb', false);
@@ -4856,7 +4869,7 @@ function clampFakeRanksRewardWins(fake_ranks) {
             const ov = fake_ranks.playlists[pid];
             if (ov && typeof ov === 'object') {
                 if (Number.isFinite(ov.display_mmr)) {
-                    ov.display_mmr = Math.max(0, Math.min(3000, Math.round(ov.display_mmr)));
+                    ov.display_mmr = Math.max(0, Math.round(ov.display_mmr));
                     ov.mu = Number(((ov.display_mmr - 100) / 20).toFixed(4));
                 }
                 if (Number.isFinite(ov.tier)) {
@@ -7314,8 +7327,8 @@ function wireReswapButton() {
     reswapBtn.addEventListener('click', async (e) => {
         if (isAppLoading()) return;
         const confirmed = await askConfirm(
-            'This action is irreversible and should only be used if you have recently verified your game files in the Epic Games launcher.\n\nAre you sure you want to reswap all items?',
-            'Reswap All Items'
+            'This restores all your items, then spawns them again.\n\nRespawn all items?',
+            'Respawn All Items'
         );
         if (!confirmed) return;
 
@@ -7326,9 +7339,9 @@ function wireReswapButton() {
             btn.disabled = true;
         }
         try {
-            updateStatus('Running Reswap...', false);
+            updateStatus('Respawning...', false);
             const result = await invoke('reswap_all');
-            showToast(result || 'Swaps re-applied successfully.', 'success');
+            showToast(result || 'Items respawned.', 'success');
             refreshBackups();
             setTimeout(() => updateStatus('bitsfdb', false), 2000);
         } catch (err) {
@@ -8082,6 +8095,37 @@ function categoriesMapFromPayload(data) {
     return {};
 }
 
+// Debug panel: download the item and title lists again, right now.
+async function forceFetchCatalog() {
+    const btn = document.getElementById('dev-fetch-catalog-btn');
+    const msg = document.getElementById('dev-action-msg');
+    const say = (text) => { if (msg) msg.textContent = text; };
+    if (btn) btn.disabled = true;
+    say('Downloading items and titles...');
+    let itemsLine;
+    try {
+        itemsLine = await invoke('force_refresh_catalog');
+        const fetched = await invoke('get_items');
+        items = normalizeItems(Array.isArray(fetched) ? fetched : (fetched.items || fetched.Items || []));
+    } catch (e) {
+        itemsLine = `Items failed: ${e}`;
+    }
+    let titlesLine;
+    const before = titlesDb;
+    try {
+        titlesDb = { titles: [], categories: {} };
+        await loadTitlesDatabase();
+        titlesLine = `${titlesDb.titles.length} titles loaded.`;
+    } catch (e) {
+        titlesDb = before;
+        titlesLine = `Titles failed: ${e}`;
+    }
+    renderCatalogGridPage();
+    updateCatalogSelectionUi();
+    say(`${itemsLine} ${titlesLine}`);
+    if (btn) btn.disabled = false;
+}
+
 async function loadTitlesDatabase() {
     if (titlesDb && titlesDb.titles && titlesDb.titles.length) return;
     const lists = [document.getElementById('donor-list'), document.getElementById('display-list')];
@@ -8095,13 +8139,6 @@ async function loadTitlesDatabase() {
             updateCatalogSelectionUi();
         }
     };
-    try {
-        const res = await fetch('titles.json');
-        if (res.ok) {
-            applyLoadedTitles(await res.json());
-            return;
-        }
-    } catch { }
     try {
         const res = await fetch(`https://api.velocityrl.tech/titles.json?t=${Date.now()}`);
         if (res.ok) {
@@ -8118,6 +8155,14 @@ async function loadTitlesDatabase() {
     } catch { }
     try {
         const res = await fetch(`https://raw.githubusercontent.com/bitsfdb/VelocityRL/main/tools/psynet_proxy/titles.json?t=${Date.now()}`);
+        if (res.ok) {
+            applyLoadedTitles(await res.json());
+            return;
+        }
+    } catch { }
+    // The copy shipped with the app is only for offline use: it has no new titles.
+    try {
+        const res = await fetch('titles.json');
         if (res.ok) {
             applyLoadedTitles(await res.json());
             return;
@@ -8947,6 +8992,28 @@ async function refreshWorkshopInstalled() {
 }
 
 
+// The app is not a web page: no developer tools, print, save, view source,
+// find, reload, back/forward or zoom from the keyboard or mouse wheel.
+(() => {
+    const blockedWithCtrl = new Set(['p', 's', 'u', 'r', 'f', 'g', 'o', 'j', 'k', 'l', 'h', 'd', 'n', 't', 'w', '+', '-', '=', '0']);
+    const blockedWithCtrlShift = new Set(['i', 'j', 'c', 'r', 'p', 'n', 't', 'k', 'e', 'delete']);
+    document.addEventListener('keydown', (e) => {
+        const key = String(e.key || '').toLowerCase();
+        const ctrl = e.ctrlKey || e.metaKey;
+        const bad =
+            key === 'f12' || key === 'f5' || key === 'f3' || key === 'f7' || key === 'f11' ||
+            (ctrl && !e.shiftKey && !e.altKey && blockedWithCtrl.has(key)) ||
+            (ctrl && e.shiftKey && blockedWithCtrlShift.has(key)) ||
+            (e.altKey && (key === 'arrowleft' || key === 'arrowright'));
+        if (bad) {
+            e.preventDefault();
+            e.stopPropagation();
+        }
+    }, true);
+    document.addEventListener('wheel', (e) => { if (e.ctrlKey) e.preventDefault(); }, { passive: false, capture: true });
+    window.print = () => {};
+})();
+
 document.addEventListener('contextmenu', (e) => e.preventDefault());
 
 function installUiDiagnostics() {
@@ -9390,6 +9457,28 @@ async function initPresence() {
     text.addEventListener('keydown', (e) => { if (e.key === 'Enter') save(true); });
 }
 
+async function initSpotify() {
+    document.getElementById('spotify-player-btn')?.addEventListener('click', () =>
+        invoke('spotify_open_window')
+            .then(() => showToast('The player shows over Rocket League', 'success'))
+            .catch(e => showToast(String(e), 'error')));
+    const line = document.getElementById('spotify-now-line');
+    if (!line) return;
+    const pane = document.getElementById('custom-status-pane');
+    const tick = async () => {
+        // Don't start the media-session helper until the Status tab is visible.
+        if (!pane || pane.offsetParent === null) return;
+        try {
+            const np = await invoke('spotify_now_playing');
+            line.textContent = np && np.title
+                ? `${np.title} — ${np.artist || 'Unknown artist'}`
+                : 'Not playing.';
+        } catch (_) {}
+    };
+    document.querySelector('[data-subtab="custom-status-pane"]')?.addEventListener('click', tick);
+    setInterval(tick, 3000);
+}
+
 async function startApp() {
     // Explicit, read-only browser preview; never intercept a native Tauri session.
     if (!window.__TAURI__ && new URLSearchParams(location.search).has('preview')) {
@@ -9400,6 +9489,7 @@ async function startApp() {
     installUiDiagnostics();
     initRlimCfg().catch(() => {});
     initPresence().catch(() => {});
+    initSpotify().catch(() => {});
     setTimeout(() => {
         if (appLoading) {
             console.warn('App loading safety watchdog triggered — releasing overlay');
@@ -9431,6 +9521,8 @@ async function startApp() {
     } catch (err) {
         console.warn('initFeatures non-fatal error:', err);
     }
+
+    askBotShareConsent();
 }
 
 if (document.readyState === 'loading') {
@@ -9973,6 +10065,15 @@ const RLIM_CHOICES = {
                 `<div class="rlim-preview" style="align-items:flex-start"><div class="rlim-preview-row"><b>Ball Speed</b></div><div class="rlim-preview-row"><b>87.35 km/h</b></div></div>` },
         ],
     },
+    'rlim-clock-format-grid': {
+        key: 'RLIM.ClockFormat.v1', fallback: '12',
+        options: [
+            { value: '12', name: '12 hour', meta: 'e.g. 11:37 PM', thumb:
+                `<div class="rlim-preview"><div class="rlim-preview-row"><b>11:37 PM</b></div></div>` },
+            { value: '24', name: '24 hour', meta: 'e.g. 23:37', thumb:
+                `<div class="rlim-preview"><div class="rlim-preview-row"><b>23:37</b></div></div>` },
+        ],
+    },
     'rlim-hud-unit-grid': {
         key: 'RLIM.HudBallUnit.v1', fallback: '0',
         options: [
@@ -10252,11 +10353,107 @@ async function rlimRenderLookGrid() {
 }
 
 const RLIM_SWITCHES = [
-    ['rlim-hud-fps', 'RLIM.HudFps.v1'], ['rlim-hud-ball', 'RLIM.HudBall.v1'],
-    ['rlim-autogg', 'RLIM.AutoGG.v1'], ['rlim-post-queue', 'RLIM.PostQueue.v1'],
+    ['rlim-hud-fps', 'RLIM.HudFps.v1'], ['rlim-hud-ball', 'RLIM.HudBall.v1'], ['rlim-hud-clock', 'RLIM.Clock.v1'],
+    ['rlim-autogg', 'RLIM.AutoGG.v1'], ['rlim-post-queue', 'RLIM.PostQueue.v1'], ['rlim-goal-speed', 'RLIM.GoalSpeed.v1'],
 ];
 
+async function rlimRenderSfx() {
+    const chosen = (await invoke('get_sfx_status')) || {};
+    for (const row of document.querySelectorAll('.rlim-sfx-row')) {
+        const name = chosen[row.dataset.sfx];
+        row.querySelector('.rlim-sfx-file').textContent = name || 'No sound';
+        for (const act of ['test', 'clear']) row.querySelector(`[data-sfx-act="${act}"]`).disabled = !name;
+    }
+}
+
+async function rlimSfxAction(event, act) {
+    try {
+        if (act === 'test') return await invoke('test_sfx', { event });
+        if (act === 'clear') {
+            await invoke('clear_sfx', { event });
+        } else {
+            const path = await openDialog({ multiple: false, filters: [{ name: 'Audio', extensions: ['wav', 'mp3', 'ogg', 'flac'] }] });
+            if (!path) return;
+            await invoke('set_sfx', { event, path });
+        }
+        // The command changed a setting; reload so the next save keeps it.
+        rlimCfg = await invoke('get_rlim_cfg');
+        await rlimRenderSfx();
+    } catch (e) {
+        showToast(`Could not set the sound: ${e}`, 'error');
+    }
+}
+
+async function rlimRenderOwnBanner() {
+    const clear = document.getElementById('rlim-own-banner-clear');
+    if (clear) clear.disabled = !(await invoke('has_own_banner'));
+}
+
+async function rlimPickOwnBanner() {
+    try {
+        const path = await openDialog({ multiple: false, filters: [{ name: 'Picture', extensions: ['png', 'jpg', 'jpeg', 'webp'] }] });
+        if (!path) return;
+        await invoke('set_own_banner', { path });
+        await rlimRenderOwnBanner();
+        rlimCfg = await invoke('get_rlim_cfg');
+        showToast('Banner saved. The game picks it up within a few seconds.', 'success');
+    } catch (e) {
+        showToast(`Could not use that picture: ${e}`, 'error');
+    }
+}
+
+// Custom Banners: an on/off switch plus a choice of Bot banner (2) or your own
+// picture (1). The choice is kept while the switch is off.
+function rlimBannerChoice() {
+    const current = rlimCfg['RLIM.PlayerBanner.v1'];
+    if (current === '1' || current === '2') return current;
+    try { return localStorage.getItem('vrl_banner_choice') === '1' ? '1' : '2'; } catch (_) { return '2'; }
+}
+
+function rlimSyncBannerControls() {
+    const on = document.getElementById('rlim-banner-on');
+    const dd = document.getElementById('rlim-banner-dd');
+    if (!on || !dd) return;
+    const choice = rlimBannerChoice();
+    on.checked = (rlimCfg['RLIM.PlayerBanner.v1'] || '0') !== '0';
+    dd.dataset.value = choice;
+    dd.querySelector('.vd-label').textContent = dd.querySelector(`.vd-opt[data-value="${choice}"]`)?.textContent || '';
+    dd.querySelectorAll('.vd-opt').forEach(o => o.setAttribute('aria-selected', String(o.dataset.value === choice)));
+}
+
+function rlimBindBannerControls() {
+    const on = document.getElementById('rlim-banner-on');
+    const dd = document.getElementById('rlim-banner-dd');
+    if (!on || !dd) return;
+    const btn = dd.querySelector('.vd-btn');
+    const pop = dd.querySelector('.vd-pop');
+    const setOpen = (open) => {
+        pop.hidden = !open;
+        dd.classList.toggle('open', open);
+        btn.setAttribute('aria-expanded', String(open));
+    };
+    const save = async () => {
+        const choice = dd.dataset.value || '2';
+        try { localStorage.setItem('vrl_banner_choice', choice); } catch (_) {}
+        await rlimSave({ 'RLIM.PlayerBanner.v1': on.checked ? choice : '0' });
+    };
+    btn.addEventListener('click', () => setOpen(pop.hidden));
+    pop.querySelectorAll('.vd-opt').forEach(opt => opt.addEventListener('click', async () => {
+        dd.dataset.value = opt.dataset.value;
+        setOpen(false);
+        await save();
+        rlimSyncBannerControls();
+    }));
+    on.addEventListener('change', save);
+    document.addEventListener('click', (e) => { if (!dd.contains(e.target)) setOpen(false); });
+    document.addEventListener('keydown', (e) => { if (e.key === 'Escape') setOpen(false); });
+}
+
 function rlimSyncControls() {
+    rlimRenderOwnBanner();
+    rlimSyncBannerControls();
+    const menuBg = document.getElementById('rlim-menu-bg');
+    if (menuBg) menuBg.value = rlimCfg['RLIM.MenuBG.v1'] || '';
     const mmrOn = document.getElementById('rlim-mmr-enabled');
     const anonOn = document.getElementById('rlim-anon-enabled');
     if (mmrOn) mmrOn.checked = rlimCfg['RLIM.MMR.v1'] === '1';
@@ -10270,6 +10467,7 @@ function rlimSyncControls() {
     const anon = rlimCfg['RLIM.AnonCars.v1'] || '0';
     if (anonOn) anonOn.checked = anon !== '0';
     if (anon !== '0') rlimAnonTarget = anon;
+    rlimRenderChoices('rlim-clock-format-grid');
     rlimRenderChoices('rlim-hud-unit-grid');
     rlimRenderChoices('rlim-hud-pos-grid');
     const hex = '#' + ['RLIM.HudR.v1', 'RLIM.HudG.v1', 'RLIM.HudB.v1']
@@ -10279,6 +10477,17 @@ function rlimSyncControls() {
     if (alphaEl && document.activeElement !== alphaEl) alphaEl.value = pct;
     const alphaTxt = document.getElementById('rlim-hud-alpha-value');
     if (alphaTxt) alphaTxt.textContent = pct + '%';
+    const flip = document.getElementById('rlim-flip-color');
+    const rgb = (rlimCfg['RLIM.FlipColor.v1'] || '').match(/^(\d{3})(\d{3})(\d{3})$/);
+    // #9298fe is the game's own flip reset colour.
+    if (flip) flip.value = rgb ? '#' + rgb.slice(1).map(n => Number(n).toString(16).padStart(2, '0')).join('') : '#9298fe';
+    const sfxVolume = document.getElementById('rlim-sfx-volume');
+    if (sfxVolume) {
+        sfxVolume.value = rlimCfg['RLIM.SfxVolume.v1'] || '80';
+        const t = document.getElementById('rlim-sfx-volume-value');
+        if (t) t.textContent = sfxVolume.value + '%';
+    }
+    rlimRenderSfx();
     const picker = document.getElementById('rlim-hud-color-picker');
     const hexBox = document.getElementById('rlim-hud-color-hex');
     if (picker) picker.value = hex;
@@ -10286,6 +10495,42 @@ function rlimSyncControls() {
     rlimRenderChoices('rlim-mmr-who-grid');
     rlimRenderChoices('rlim-mmr-source-grid');
     rlimRenderChoices('rlim-anon-target-grid');
+}
+
+let rlimActiveDecal = null;
+
+function rlimChosenDecalName() {
+    const id = Number(rlimCfg?.['RLIM.CDecal.ID.v1'] || 0);
+    if (!id || !Array.isArray(items)) return '';
+    const it = items.find(x => Number(x.ID ?? x.id) === id);
+    return it ? String(it.Product || it.product || it.name || '') : '';
+}
+
+function rlimRenderDecalResults(query) {
+    const box = document.getElementById('rlim-decal-results');
+    if (!box) return;
+    if (!Array.isArray(items) || !items.length) {
+        box.innerHTML = '<p class="rlim-cfg-note">Load the item list first (Items tab).</p>';
+        return;
+    }
+    const bodyId = Number(rlimActiveDecal?.body || 0);
+    const bodyName = rlimCarName(bodyId);
+    const q = String(query || '').toLowerCase().trim();
+    const matches = items.filter(it => {
+        if (normItemSlot(it.slot || it.category || it.Slot || '') !== 'Decal') return false;
+        const cb = Number(it.compatible_body_id ?? it.CompatibleBodyId ?? 0);
+        if (bodyId && cb && cb !== bodyId) return false;
+        const db = getItemDecalBody(it);
+        if (!cb && bodyName && db && db !== bodyName) return false;
+        const name = String(it.Product || it.product || it.name || '');
+        return !q || name.toLowerCase().includes(q);
+    }).slice(0, 40);
+    box.innerHTML = matches.length ? matches.map(it => {
+        const id = Number(it.ID ?? it.id);
+        const name = String(it.Product || it.product || it.name || '');
+        const thumb = it.image_url ? `<img src="${escHtml(it.image_url)}" alt="" style="width:32px;height:32px;object-fit:contain;margin-right:6px;">` : '';
+        return `<button type="button" class="action-btn action-btn-secondary" data-decal-id="${id}" style="display:block;width:100%;text-align:left;margin:2px 0;">${thumb}${escHtml(name)} <span class="rlim-cfg-note">#${id}</span></button>`;
+    }).join('') : '<p class="rlim-cfg-note">No decals found for this car.</p>';
 }
 
 const RLIM_SLOT_NAMES = {
@@ -10311,12 +10556,20 @@ function rlimPackLine(p) {
 
 async function rlimRefreshImages() {
     const lib = await invoke('list_custom_library').catch(() => []);
+    rlimActiveDecal = lib.find(p => p.kind === 'decal' && p.active) || null;
     for (const kind of ['decal', 'ball']) {
         const cur = lib.find(p => p.kind === kind && p.active);
         const box = document.getElementById(`rlim-${kind}-preview`);
         if (box) box.innerHTML = cur?.thumb ? `<img src="${cur.thumb}" alt="">` : '<span>None</span>';
         const info = document.getElementById(`rlim-${kind}-info`);
         if (info) info.innerHTML = cur ? `<b>${escHtml(cur.name)}</b><br>${rlimPackLine(cur)}` : 'Nothing applied';
+        if (kind === 'decal') {
+            const swap = document.getElementById('rlim-decal-swap-name');
+            if (swap) {
+                const chosen = rlimChosenDecalName();
+                swap.textContent = chosen ? `Shown in game as: ${chosen} (#${rlimCfg?.['RLIM.CDecal.ID.v1']})` : 'No decal chosen yet';
+            }
+        }
         const clear = document.getElementById(`rlim-${kind}-clear`);
         if (clear) clear.disabled = !cur;
     }
@@ -10340,6 +10593,11 @@ async function rlimRefreshImages() {
 }
 
 function rlimWireImagePickers() {
+    (async () => {
+        const icon = await invoke('get_bot_banner_icon').catch(() => '');
+        const box = document.getElementById('rlim-banner-icon');
+        if (icon && box) box.innerHTML = `<img src="${icon}" alt="AI banner icon">`;
+    })();
     document.getElementById('rlim-pack-import')?.addEventListener('click', async () => {
         try {
             const path = await openDialog({ multiple: false, title: 'Choose a pack (.zip)', filters: [{ name: 'Pack', extensions: ['zip'] }] });
@@ -10361,22 +10619,89 @@ function rlimWireImagePickers() {
             }
         });
     }
+    document.getElementById('rlim-decal-choose')?.addEventListener('click', () => {
+        const p = document.getElementById('rlim-decal-picker');
+        if (!p) return;
+        const show = p.style.display === 'none';
+        p.style.display = show ? 'block' : 'none';
+        if (show) rlimRenderDecalResults(document.getElementById('rlim-decal-search')?.value || '');
+    });
+    document.getElementById('rlim-decal-search')?.addEventListener('input', e => rlimRenderDecalResults(e.target.value));
+    document.getElementById('rlim-decal-results')?.addEventListener('click', async e => {
+        const btn = e.target.closest('button[data-decal-id]');
+        if (!btn) return;
+        const donor = (Array.isArray(items) ? items : []).find(x => Number(x.ID ?? x.id) === Number(btn.dataset.decalId));
+        // "0" = universal decal, a number = body-locked, empty = unknown.
+        const donorBody = donor ? (Number(donor.compatible_body_id ?? donor.CompatibleBodyId ?? 0) || 0) : null;
+        await rlimSave({
+            'RLIM.CDecal.ID.v1': btn.dataset.decalId,
+            'RLIM.CDecal.Body.v1': donorBody === null ? '' : String(donorBody),
+        });
+        const p = document.getElementById('rlim-decal-picker');
+        if (p) p.style.display = 'none';
+        await rlimRefreshImages();
+        showToast('Decal selected. Equip it on this car in game.', 'success');
+    });
     document.getElementById('rlim-library')?.addEventListener('click', async e => {
         const btn = e.target.closest('button[data-act]');
         const card = e.target.closest('.rlim-lib-card');
         if (!btn || !card) return;
         try {
+            const hadDonor = !!rlimCfg?.['RLIM.CDecal.ID.v1'];
             rlimCfg = await invoke(btn.dataset.act === 'apply' ? 'apply_custom_pack' : 'delete_custom_pack', { id: card.dataset.id });
             await rlimRefreshImages();
+            if (btn.dataset.act === 'apply' && hadDonor && !rlimCfg?.['RLIM.CDecal.ID.v1']) {
+                showToast('Custom decal applied. Pick a decal for this car, or equip None.', 'success', 8000);
+            }
         } catch (err) {
             showToast(`Could not ${btn.dataset.act} that pack: ${err}`, 'error');
         }
     });
 }
 
+function rlimAnonAliasList() {
+    return (document.getElementById('rlim-anon-aliases')?.value || '')
+        .split(',').map(s => s.trim()).filter(Boolean);
+}
+
+async function rlimWireAnonNames() {
+    const box = document.getElementById('rlim-anon-names-enabled');
+    if (!box) return;
+    const cfg = await invoke('get_name_anonymizer').catch(() => ({}));
+    box.checked = !!cfg.enabled;
+    const perAlias = cfg.per_alias || {};
+    const aliases = document.getElementById('rlim-anon-aliases');
+    if (aliases) aliases.value = (cfg.aliases || []).join(', ');
+    const save = async () => {
+        try {
+            await invoke('set_name_anonymizer', {
+                payload: { enabled: box.checked, aliases: rlimAnonAliasList(), per_alias: perAlias },
+            });
+            showToast('Name anonymizer saved', 'success');
+        } catch (e) {
+            showToast(`Could not save names: ${e}`, 'error');
+        }
+    };
+    box.addEventListener('change', save);
+    document.getElementById('rlim-anon-names-save')?.addEventListener('click', save);
+}
+
 async function initRlimCfg() {
     if (!document.getElementById('custom-mmr-pane')) return;
     rlimCfg = await invoke('get_rlim_cfg').catch(() => ({}));
+    rlimWireAnonNames();
+    const bodyDonorSelect = document.getElementById('body-donor-select');
+    if (bodyDonorSelect) {
+        bodyDonorSelect.value = rlimCfg['RLIM.BodyDonor.v1'] || '0';
+        bodyDonorSelect.addEventListener('change', async () => {
+            try {
+                await rlimSave({ 'RLIM.BodyDonor.v1': bodyDonorSelect.value || '0' });
+                showToast('Body hitbox donor saved.', 'success');
+            } catch (e) {
+                showToast(String(e), 'error');
+            }
+        });
+    }
     // Earlier test builds stored these slots under the wrong product-slot index
     // (6/8/9/10 are the game's Front, Bot, Logo and Underglow slots): move them.
     const moved = {};
@@ -10389,7 +10714,15 @@ async function initRlimCfg() {
     if (Object.keys(moved).length) await rlimSave(moved);
     rlimSyncControls();
     rlimWireImagePickers();
-    rlimRefreshImages();
+    await rlimRefreshImages();
+    // Packs applied before RLIM.CDecal.Name existed have no label in game.
+    // Re-apply the active one so the garage shows the pack name.
+    if (rlimActiveDecal && !rlimCfg?.['RLIM.CDecal.Name.v1']) {
+        try {
+            rlimCfg = await invoke('apply_custom_pack', { id: rlimActiveDecal.id });
+            await rlimRefreshImages();
+        } catch (_) {}
+    }
     document.getElementById('rlim-mmr-enabled')?.addEventListener('change', e =>
         rlimSave({ 'RLIM.MMR.v1': e.target.checked ? '1' : '0' }));
     const saveHudColor = async raw => {
@@ -10400,6 +10733,33 @@ async function initRlimCfg() {
         rlimSyncControls();
     };
     document.getElementById('rlim-hud-color-picker')?.addEventListener('change', e => saveHudColor(e.target.value));
+    for (const row of document.querySelectorAll('.rlim-sfx-row')) {
+        for (const btn of row.querySelectorAll('[data-sfx-act]')) {
+            btn.addEventListener('click', () => rlimSfxAction(row.dataset.sfx, btn.dataset.sfxAct));
+        }
+    }
+    const sfxVol = document.getElementById('rlim-sfx-volume');
+    sfxVol?.addEventListener('input', () => {
+        const t = document.getElementById('rlim-sfx-volume-value');
+        if (t) t.textContent = sfxVol.value + '%';
+    });
+    sfxVol?.addEventListener('change', () => rlimSave({ 'RLIM.SfxVolume.v1': String(Math.round(Number(sfxVol.value))) }));
+    rlimBindBannerControls();
+    document.getElementById('rlim-menu-bg')?.addEventListener('change', e => rlimSave({ 'RLIM.MenuBG.v1': e.target.value }));
+    document.getElementById('rlim-own-banner-pick')?.addEventListener('click', rlimPickOwnBanner);
+    document.getElementById('rlim-own-banner-clear')?.addEventListener('click', async () => {
+        await invoke('clear_own_banner');
+        rlimCfg = await invoke('get_rlim_cfg');
+        await rlimRenderOwnBanner();
+    });
+    document.getElementById('rlim-flip-color')?.addEventListener('change', e => {
+        const v = parseInt(e.target.value.slice(1), 16);
+        rlimSave({ 'RLIM.FlipColor.v1': [v >> 16 & 255, v >> 8 & 255, v & 255].map(n => String(n).padStart(3, '0')).join('') });
+    });
+    document.getElementById('rlim-flip-color-reset')?.addEventListener('click', async () => {
+        await rlimSave({ 'RLIM.FlipColor.v1': '' });
+        rlimSyncControls();
+    });
     const alphaEl = document.getElementById('rlim-hud-alpha');
     alphaEl?.addEventListener('input', () => {
         const t = document.getElementById('rlim-hud-alpha-value');
@@ -10451,72 +10811,247 @@ async function initRlimCfg() {
 }
 
 // ── Bot Detector Tab ────────────────────────────────────────────────────────
+// Lookup + scoring run in Rust (bot_check_player): the webview can't reach Tracker (CORS).
 
 let _botTabInited = false;
 
+function botTone(score) {
+    if (score >= 7) return { cls: 'tone-high', label: 'High bot probability' };
+    if (score >= 4) return { cls: 'tone-mid', label: 'Suspicious' };
+    return { cls: 'tone-low', label: 'Likely human' };
+}
+
+function botPlatformName(p) {
+    return ({ steam: 'Steam', epic: 'Epic', psn: 'PlayStation', xbl: 'Xbox', switch: 'Switch' })[String(p || '').toLowerCase()] || 'Epic';
+}
+
+const BOT_TIER_NAMES = ['Unranked', 'Bronze I', 'Bronze II', 'Bronze III', 'Silver I', 'Silver II', 'Silver III',
+    'Gold I', 'Gold II', 'Gold III', 'Platinum I', 'Platinum II', 'Platinum III', 'Diamond I', 'Diamond II', 'Diamond III',
+    'Champion I', 'Champion II', 'Champion III', 'Grand Champion I', 'Grand Champion II', 'Grand Champion III', 'Supersonic Legend'];
+const BOT_PLAYLIST_NAMES = { 10: '1v1', 11: '2v2', 13: '3v3' };
+
+function renderBotAutoStatus(st) {
+    const toggle = document.getElementById('bot-auto-enabled');
+    const hint = document.getElementById('bot-auto-hint');
+    if (!toggle || !hint || !st) return;
+    const tier = Number.isFinite(st.bestTier) ? st.bestTier : null;
+    const rank = tier !== null ? `${BOT_TIER_NAMES[tier] || 'Tier ' + tier} (${BOT_PLAYLIST_NAMES[st.bestPlaylist] || 'ranked'})` : null;
+    toggle.disabled = !st.eligible;
+    toggle.checked = !!(st.enabled && st.eligible);
+    if (!rank) {
+        hint.textContent = 'Your rank is not known yet. Open Rocket League with VelocityRL running, then come back.';
+    } else if (!st.eligible) {
+        hint.textContent = `Needs Grand Champion I or higher in 1v1, 2v2 or 3v3. Your best is ${rank}.`;
+    } else {
+        hint.textContent = `Available at your rank: ${rank}. You get a warning when a likely bot (7+/10) is in your match.`;
+    }
+}
+
+async function refreshBotAutoStatus() {
+    try { renderBotAutoStatus(await invoke('get_bot_detect_status')); } catch (_) { /* keep last state */ }
+}
+
+function renderBotTest(t) {
+    const btn = document.getElementById('bot-test-btn');
+    const status = document.getElementById('bot-test-status');
+    const list = document.getElementById('bot-test-list');
+    if (!btn || !status || !list || !t) return;
+    btn.textContent = t.armed ? 'Cancel' : 'Test next match';
+    btn.dataset.armed = t.armed ? '1' : '';
+    const players = (t.last && Array.isArray(t.last.players)) ? t.last.players : [];
+    if (t.armed) {
+        status.textContent = 'Waiting for your next match… queue up in Rocket League.';
+    } else if (t.last) {
+        const when = Number(t.last.at) > 0 ? new Date(Number(t.last.at) * 1000).toLocaleTimeString() : '';
+        status.textContent = `Last test${when ? ' at ' + when : ''}: ${players.length} players checked.`;
+    } else {
+        status.textContent = 'Checks every player in your next match, at any rank.';
+    }
+    if (!players.length) { list.hidden = true; list.innerHTML = ''; return; }
+    const num = (v, d) => (Number.isFinite(Number(v)) ? Number(v) : 0).toFixed(d);
+    const sorted = players.slice().sort((a, b) => (Number(b.check?.rawScore) || -1) - (Number(a.check?.rawScore) || -1));
+    list.innerHTML = sorted.map(p => {
+        if (!p.ok || !p.check) {
+            return `<div class="backup-item bot-log-item"><div style="min-width:0;"><div class="bot-log-name">${escHtml(String(p.playerId || '?'))}</div>
+                <div class="bot-log-meta">${escHtml(String(p.error || 'Lookup failed'))}</div></div><div class="bot-log-score">?</div></div>`;
+        }
+        const c = p.check;
+        if (c.belowGc) {
+            return `<div class="backup-item bot-log-item"><div style="min-width:0;"><div class="bot-log-name">${escHtml(c.handle || p.playerId)}</div>
+                <div class="bot-log-meta">${escHtml(c.rank || 'Unranked')} (${escHtml(String(c.mmr || 0))}) · below GC1, not analysed</div></div><div class="bot-log-score">–</div></div>`;
+        }
+        const raw = Number(c.rawScore) || 0;
+        const tone = raw >= 7 ? 'var(--danger)' : raw >= 4 ? '#f0a030' : '#3fb950';
+        const wr = c.recentWinRate === null || c.recentWinRate === undefined ? '?' : `${Math.round(Number(c.recentWinRate) * 100)}%`;
+        return `<div class="backup-item bot-log-item">
+                <div style="min-width:0;">
+                    <div class="bot-log-name">${escHtml(c.handle || p.playerId)}</div>
+                    <div class="bot-log-meta">${escHtml(c.rank || 'Unranked')} (${escHtml(String(c.mmr || 0))}) · ${escHtml(String(Math.round(Number(c.wins) || 0)))} wins · ${escHtml(String(Math.round(Number(c.seasonsOld) || 0)))} seasons · ${num(c.shotAccuracy, 1)}% shots · ${wr} recent wins</div>
+                </div>
+                <button class="action-btn action-btn-secondary bot-report-btn" type="button" data-pid="${escHtml(String(p.playerId))}">Report</button>
+                <div class="bot-log-score" style="color:${tone}">${num(raw, 2)}</div>
+            </div>`;
+    }).join('');
+    list.hidden = false;
+}
+
+async function refreshBotTest() {
+    try { renderBotTest(await invoke('get_bot_test')); } catch (_) { /* keep last state */ }
+}
+
+// Report buttons use the game's own player id ("Epic|<32 hex>|0"), never Tracker's.
+const BOT_GAME_ID = /^(Epic\|[0-9a-f]{32}|Steam\|\d+|PS4\|[^|]+|XboxOne\|[^|]+|Switch\|[^|]+)\|\d+$/;
+
+async function reportBotFromRow(ev) {
+    const b = ev.target?.closest?.('.bot-report-btn');
+    if (!b || b.disabled) return;
+    b.disabled = true;
+    b.textContent = 'Sending…';
+    const name = b.closest('.bot-log-item')?.querySelector('.bot-log-name')?.textContent?.trim() || '';
+    try {
+        await invoke('report_bot', { playerId: b.dataset.pid, name });
+        b.textContent = 'Reported';
+    } catch (e) {
+        // Success shows as a pop-up in game; a failure also shows here, in case the game is closed.
+        b.disabled = false;
+        b.textContent = 'Report';
+        const message = `❌ ${typeof e === 'string' ? e : (e?.message || String(e))}`;
+        await appDialog({ title: 'VelocityRL', message, okOnly: true });
+    }
+}
+
+const BOT_SHARE_QUESTION = 'Do you agree to send VelocityRL anonymous data about your game and who you are matchmaking with, to improve bot detection?\n\n'
+    + 'Sent after every online match, at any rank, and when you report a player: the other players\' Tracker stats and bot scores, whether you reported them, and your app version. '
+    + 'No names or account IDs, yours or theirs.\n\n'
+    + 'You can change this any time in the Bot Detector tab.';
+
+// Asked once: until there is an answer, nothing is sent.
+async function askBotShareConsent() {
+    try {
+        if ((await invoke('get_bot_share_consent')) !== null) return;
+        const share = await appDialog({ title: 'Improve bot detection', message: BOT_SHARE_QUESTION, okLabel: 'I agree', cancelLabel: 'No thanks' });
+        await invoke('set_bot_share_consent', { share: share === true });
+        const box = document.getElementById('bot-share-enabled');
+        if (box) box.checked = share === true;
+    } catch (_) { /* ask again next start */ }
+}
+
+async function refreshBotShare() {
+    const box = document.getElementById('bot-share-enabled');
+    if (!box) return;
+    try { box.checked = (await invoke('get_bot_share_consent')) === true; } catch (_) { /* keep last state */ }
+}
+
 function initBotDetectorTab() {
+    refreshBotShare();
+    refreshBotLog();
+    refreshBotAutoStatus();
+    refreshBotTest();
     if (_botTabInited) return;
     _botTabInited = true;
 
+    const testBtn = document.getElementById('bot-test-btn');
+    testBtn?.addEventListener('click', async () => {
+        testBtn.disabled = true;
+        try { renderBotTest(await invoke('arm_bot_test', { armed: testBtn.dataset.armed !== '1' })); }
+        catch (e) { const st = document.getElementById('bot-test-status'); if (st) st.textContent = typeof e === 'string' ? e : (e?.message || String(e)); }
+        finally { testBtn.disabled = false; }
+    });
+    const shareBox = document.getElementById('bot-share-enabled');
+    shareBox?.addEventListener('change', async () => {
+        try { await invoke('set_bot_share_consent', { share: shareBox.checked }); }
+        catch (_) { refreshBotShare(); }
+    });
+    for (const id of ['bot-test-list', 'bot-log-list']) {
+        document.getElementById(id)?.addEventListener('click', reportBotFromRow);
+    }
+    window.__TAURI__?.event?.listen('bot-test-result', () => { refreshBotTest(); refreshBotLog(); });
+
+    const autoToggle = document.getElementById('bot-auto-enabled');
+    autoToggle?.addEventListener('change', async () => {
+        const want = autoToggle.checked;
+        autoToggle.disabled = true;
+        try {
+            renderBotAutoStatus(await invoke('set_bot_detect_enabled', { enabled: want }));
+        } catch (e) {
+            autoToggle.checked = false;
+            const hint = document.getElementById('bot-auto-hint');
+            if (hint) hint.textContent = typeof e === 'string' ? e : (e?.message || String(e));
+            refreshBotAutoStatus();
+        }
+    });
+
     const btn = document.getElementById('bot-check-btn');
     const input = document.getElementById('bot-username-input');
+    const platformSel = document.getElementById('bot-platform-select');
     const result = document.getElementById('bot-result');
-    const logList = document.getElementById('bot-log-list');
+    if (!btn || !input || !platformSel || !result) return;
+
+    const showError = (msg) => {
+        result.className = 'bot-result is-error';
+        result.textContent = msg;
+        result.hidden = false;
+    };
 
     async function runCheck() {
-        const platform = document.getElementById('bot-platform-select').value;
+        const platform = platformSel.value;
         const username = input.value.trim();
-        if (!username) return;
+        if (!username) { input.focus(); return; }
+        if (btn.disabled) return;
 
         btn.disabled = true;
         btn.textContent = 'Checking…';
-        result.style.display = 'none';
+        result.hidden = true;
 
         try {
-            const apiKey = feat?.apiKey;
-            const apiUrl = feat?.apiUrl;
-            if (!apiKey || !apiUrl) throw new Error('API key not loaded');
+            const r = await invoke('bot_check_player', { platform, id: username });
+            if (!r) throw new Error('No response from the app backend.');
+            const score = Number(r.score) || 0;
+            const num = (v, d) => (Number.isFinite(Number(v)) ? Number(v) : 0).toFixed(d);
+            const tone = r.belowGc ? { cls: 'tone-low', label: 'Below Grand Champion: not scored' } : botTone(score);
+            const winRate = r.recentWinRate === null || r.recentWinRate === undefined ? '?' : `${Math.round(Number(r.recentWinRate) * 100)}%`;
+            const gain = Number(r.mmrGainPerGame) || 0;
 
-            const data = await invoke('fetch_trn', { apiUrl, apiKey, platform, username: encodeURIComponent(username) });
-
-            const segments = data?.data?.segments ?? [];
-            const overview = segments.find(s => s.type === 'overview')?.stats;
-            const avg = (segments.find(s => s.type === 'playlistAverage' && s.attributes?.playlist === 11) ??
-                         segments.find(s => s.type === 'playlistAverage'))?.stats;
-            const ratings = segments.filter(s => s.type === 'playlist' && s.stats?.rating?.value).map(s => s.stats.rating.value);
-            const mmr = ratings.length > 0 ? Math.max(...ratings) : 120;
-
-            const score = scorePlayerForUI(overview, avg, mmr);
-            const color = score >= 7 ? '#ef4444' : score >= 4 ? '#f59e0b' : '#22c55e';
-            const label = score >= 7 ? 'High Bot Probability' : score >= 4 ? 'Suspicious' : 'Likely Human';
-
-            const handle = data?.data?.platformInfo?.platformUserHandle ?? username;
-            result.style.display = 'block';
+            if (r.belowGc) {
+                result.className = 'bot-result tone-low';
+                result.innerHTML = `<div class="bot-verdict">Below Grand Champion I: not analysed</div>
+                    <div class="bot-sub">${escHtml(r.handle || username)} · ${botPlatformName(r.platform)} · ${escHtml(r.rank || 'Unranked')} (${escHtml(String(r.mmr || 0))})</div>`;
+                result.hidden = false;
+                return;
+            }
+            result.className = `bot-result ${tone.cls}`;
             result.innerHTML = `
-                <div style="display:flex;align-items:center;gap:14px;">
-                    <div style="font-size:36px;font-weight:800;color:${color};min-width:48px;">${score.toFixed(1)}</div>
+                <div class="bot-result-head">
+                    <div class="bot-score">${r.belowGc ? '–' : num(score, 1)}<small>/10</small></div>
                     <div>
-                        <div style="font-weight:700;font-size:15px;color:${color};margin-bottom:2px;">${label}</div>
-                        <div style="font-size:12px;color:var(--text-secondary);">${escHtml(handle)} · MMR ${mmr}</div>
+                        <div class="bot-verdict">${tone.label}</div>
+                        <div class="bot-sub">${escHtml(r.handle || username)} · ${botPlatformName(r.platform)} · ${escHtml(r.rank || 'Unranked')} (${escHtml(String(r.mmr || 0))})</div>
                     </div>
                 </div>
-                <div style="margin-top:12px;font-size:12px;color:var(--text-secondary);display:grid;grid-template-columns:1fr 1fr;gap:4px 16px;">
-                    <span>Shot accuracy: ${(overview?.goalShotRatio?.value ?? 0).toFixed(1)}%</span>
-                    <span>MVP rate: ${(avg?.avgMVPsPerGame?.value ?? 0).toFixed(2)}/game</span>
-                    <span>Assists/goal: ${(avg?.assistsGoalsRatio?.value ?? 0).toFixed(2)}</span>
-                    <span>Goals/game: ${(avg?.avgGoalsPerGame?.value ?? 0).toFixed(2)}</span>
+                <div class="bot-meter"><span style="width:${r.belowGc ? 0 : Math.min(100, Math.max(0, score * 10))}%"></span></div>
+                <div class="bot-stats">
+                    <span>Lifetime wins <b>${escHtml(String(Math.round(Number(r.wins) || 0)))}</b></span>
+                    <span>Seasons old <b>${escHtml(String(Math.round(Number(r.seasonsOld) || 0)))}</b></span>
+                    <span>Shot accuracy <b>${num(r.shotAccuracy, 1)}%</b></span>
+                    <span>Recent win rate <b>${winRate}</b></span>
+                    <span>MVPs / game <b>${num(r.mvpsPerGame, 2)}</b></span>
+                    <span>Saves / game <b>${num(r.savesPerGame, 2)}</b></span>
+                    <span>MMR / recent game <b>${gain > 0 ? '+' : ''}${num(gain, 1)}</b></span>
+                    <span>Tracker views <b>${escHtml(String(Math.round(Number(r.pageviews) || 0)))}</b></span>
                 </div>`;
+            result.hidden = false;
 
             if (score >= 7) {
-                invoke('log_bot_player', {
-                    playerId: `${platform}|${data?.data?.platformInfo?.platformUserId ?? username}|0`,
-                    score, platform, username: handle
-                }).catch(() => {});
+                try {
+                    await invoke('log_bot_player', {
+                        playerId: `${r.platform || platform}|${r.userId || username}|0`,
+                        score, platform: r.platform || platform, username: r.handle || username
+                    });
+                } catch (_) { /* logging is best effort */ }
                 refreshBotLog();
             }
         } catch (e) {
-            result.style.display = 'block';
-            result.innerHTML = `<span style="color:#ef4444;font-size:13px;">Error: ${escHtml(e.message)}</span>`;
+            showError(typeof e === 'string' ? e : (e?.message || String(e)));
         } finally {
             btn.disabled = false;
             btn.textContent = 'Check';
@@ -10525,59 +11060,34 @@ function initBotDetectorTab() {
 
     btn.addEventListener('click', runCheck);
     input.addEventListener('keydown', e => { if (e.key === 'Enter') runCheck(); });
-
-    refreshBotLog();
-}
-
-function scorePlayerForUI(overview, avg, mmr) {
-    if (!overview) return 0;
-    const norms = [
-        { floor: 0,    shotAcc: 32, mvpRate: 0.30, assistRatio: 0.20 },
-        { floor: 600,  shotAcc: 34, mvpRate: 0.28, assistRatio: 0.22 },
-        { floor: 900,  shotAcc: 36, mvpRate: 0.26, assistRatio: 0.25 },
-        { floor: 1100, shotAcc: 38, mvpRate: 0.25, assistRatio: 0.28 },
-        { floor: 1400, shotAcc: 40, mvpRate: 0.24, assistRatio: 0.30 },
-        { floor: 1600, shotAcc: 42, mvpRate: 0.23, assistRatio: 0.32 },
-        { floor: 1900, shotAcc: 44, mvpRate: 0.22, assistRatio: 0.35 },
-    ];
-    let norm = norms[0];
-    for (const n of norms) { if (mmr >= n.floor) norm = n; }
-
-    let score = 0;
-    const shotAcc = overview?.goalShotRatio?.value ?? 0;
-    const mvpRate = avg?.avgMVPsPerGame?.value ?? 0;
-    const assistRatio = avg?.assistsGoalsRatio?.value ?? 1;
-    const wins = overview?.wins?.value ?? 0;
-    const games = avg?.matches?.value ?? 1;
-    const winRate = games > 0 ? wins / games : 0;
-
-    const shotDelta = shotAcc - norm.shotAcc;
-    if (shotDelta > 20) score += 3.0;
-    else if (shotDelta > 12) score += 2.0;
-    else if (shotDelta > 6) score += 1.0;
-
-    const mvpDelta = mvpRate - norm.mvpRate;
-    if (mvpDelta > 0.25) score += 2.5;
-    else if (mvpDelta > 0.15) score += 1.5;
-    else if (mvpDelta > 0.08) score += 0.5;
-
-    if (assistRatio < 0.10) score += 1.5;
-    else if (assistRatio < 0.15) score += 0.8;
-
-    if (winRate > 0.80) score += 1.5;
-    else if (winRate > 0.70) score += 0.8;
-
-    if (mmr <= 120) score += 1.5;
-
-    return Math.min(10, score);
+    document.getElementById('bot-log-refresh')?.addEventListener('click', refreshBotLog);
 }
 
 async function refreshBotLog() {
     const logList = document.getElementById('bot-log-list');
     if (!logList) return;
-    // We store bot log via log_bot_player in app data dir; display from recent events in-memory only
-    // (Full log reading from disk not implemented yet — show placeholder)
-    if (logList.children.length === 0) {
-        logList.innerHTML = '<span style="color:var(--text-secondary);font-size:12px;">No bots detected yet this session.</span>';
+    let entries = [];
+    try {
+        entries = (await invoke('get_bot_log', { limit: 50 })) || [];
+    } catch (_) { entries = []; }
+
+    if (!entries.length) {
+        logList.innerHTML = '<div class="backup-empty">No bots detected yet.</div>';
+        return;
     }
+    logList.innerHTML = entries.map(e => {
+        const idParts = String(e.player_id || '').split('|');
+        const name = e.username || idParts[1] || 'Unknown';
+        const plat = e.platform || idParts[0] || '';
+        const when = Number(e.ts) > 0 ? new Date(Number(e.ts) * 1000).toLocaleString() : '';
+        const score = Number(e.score);
+        return `<div class="backup-item bot-log-item">
+                <div style="min-width:0;">
+                    <div class="bot-log-name">${escHtml(name)}</div>
+                    <div class="bot-log-meta">${escHtml(plat ? botPlatformName(plat) : '')}${when ? ' · ' + escHtml(when) : ''}</div>
+                </div>
+                ${BOT_GAME_ID.test(String(e.player_id || '')) ? `<button class="action-btn action-btn-secondary bot-report-btn" type="button" data-pid="${escHtml(String(e.player_id))}">Report</button>` : ''}
+                <div class="bot-log-score">${Number.isFinite(score) ? score.toFixed(2) : '?'}</div>
+            </div>`;
+    }).join('');
 }

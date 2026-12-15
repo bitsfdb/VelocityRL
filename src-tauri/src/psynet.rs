@@ -203,6 +203,56 @@ pub struct NameSpoofPayload {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct AliasLoadoutPayload {
+    #[serde(default)]
+    pub title_id: String,
+    #[serde(default)]
+    pub title_text: String,
+    /// Slot index -> product ID, applied to the anonymised player's loadout.
+    #[serde(default)]
+    pub loadout: std::collections::BTreeMap<String, i32>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct NameAnonymizerPayload {
+    #[serde(default)]
+    pub enabled: bool,
+    #[serde(default = "default_aliases")]
+    pub aliases: Vec<String>,
+    #[serde(default)]
+    pub per_alias: std::collections::BTreeMap<String, AliasLoadoutPayload>,
+}
+
+fn default_aliases() -> Vec<String> {
+    ["Zen", "Rw9", "Sypical", "Alpha54", "Fluffy", "Kaydop", "Musty",
+     "GarrettG", "Squishy", "Jinx", "Bacho", "Rising", "G2", "NRG", "FaZe"]
+        .iter().map(|s| s.to_string()).collect()
+}
+
+impl Default for NameAnonymizerPayload {
+    fn default() -> Self {
+        Self { enabled: false, aliases: default_aliases(), per_alias: Default::default() }
+    }
+}
+
+fn anonymizer_path() -> PathBuf {
+    crate::psynet::config_dir().join("name_anonymizer.json")
+}
+
+pub fn load_name_anonymizer() -> NameAnonymizerPayload {
+    fs::read_to_string(anonymizer_path()).ok()
+        .and_then(|s| serde_json::from_str::<NameAnonymizerPayload>(&s).ok())
+        .unwrap_or_default()
+}
+
+pub fn save_name_anonymizer(cfg: &NameAnonymizerPayload) -> Result<(), String> {
+    let dir = crate::psynet::config_dir();
+    fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    fs::write(anonymizer_path(), serde_json::to_string_pretty(cfg).map_err(|e| e.to_string())?)
+        .map_err(|e| e.to_string())
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct CreditSpoofPayload {
     #[serde(default)]
     pub enabled: bool,
@@ -1267,6 +1317,7 @@ fn psynet_hosts_redirected() -> bool {
         || hosts_has_pair(&text, "127.0.0.1", "api.rlpp.psynet.gg")
         || hosts_has_pair(&text, "127.0.0.1", "ws.rlpp.psynet.gg")
         || hosts_has_pair(&text, "127.0.0.1", "api.epicgames.dev")
+        || hosts_has_pair(&text, "127.0.0.1", "connect.epicgames.dev")
         || text.contains("api.rlpp.psynet.gg")
         || text.contains("ws.rlpp.psynet.gg")
 }
@@ -1651,8 +1702,11 @@ fn sync_wine_user_reg(path: &Path, enabled: bool) -> Result<(), std::io::Error> 
 pub fn kill_proxy_on_exit() {
     crate::applog::event("psynet: exit cleanup — stopping proxy and reverting hosts");
     set_system_proxy_enabled(false);
-    crate::proxy::stop_native_proxy(true);
+    // Hosts first: stopping the proxy also restores modded maps, which can take
+    // long, and the game must not be left pointing at a closing app.
     let _ = revert_config_hosts();
+    crate::applog::event("psynet: exit cleanup — hosts reverted");
+    crate::proxy::stop_native_proxy(true);
 }
 
 #[cfg(windows)]
@@ -2417,7 +2471,7 @@ $hostsPath = Join-Path $env:SystemRoot "System32\drivers\etc\hosts"
 if (Test-Path -LiteralPath $hostsPath) {
     try { (Get-Item -LiteralPath $hostsPath).IsReadOnly = $false } catch {}
     $lines = Get-Content -LiteralPath $hostsPath
-    $clean = $lines | Where-Object { $_ -notmatch 'config\.psynet\.gg' -and $_ -notmatch 'ws\.rlpp\.psynet\.gg' -and $_ -notmatch 'api\.rlpp\.psynet\.gg' -and $_ -notmatch 'api\.epicgames\.dev' }
+    $clean = $lines | Where-Object { $_ -notmatch 'config\.psynet\.gg' -and $_ -notmatch 'ws\.rlpp\.psynet\.gg' -and $_ -notmatch 'api\.rlpp\.psynet\.gg' -and $_ -notmatch 'api\.epicgames\.dev' -and $_ -notmatch 'connect\.epicgames\.dev' }
     [System.IO.File]::WriteAllLines($hostsPath, $clean)
     ipconfig /flushdns | Out-Null
 }
