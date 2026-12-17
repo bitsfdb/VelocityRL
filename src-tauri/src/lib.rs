@@ -4763,8 +4763,6 @@ pub fn run() {
             bot_detector::report_bot,
             bot_detector::arm_bot_test,
             bot_detector::get_bot_test,
-            bot_detector::get_bot_share_consent,
-            bot_detector::set_bot_share_consent,
             workshop::workshop_get_auth,
             workshop::workshop_get_installed,
             workshop::workshop_install_custom_map,

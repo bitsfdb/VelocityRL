@@ -9429,8 +9429,6 @@ async function startApp() {
     } catch (err) {
         console.warn('initFeatures non-fatal error:', err);
     }
-
-    askBotShareConsent();
 }
 
 if (document.readyState === 'loading') {
@@ -10967,30 +10965,7 @@ async function reportBotFromRow(ev) {
     }
 }
 
-const BOT_SHARE_QUESTION = 'Do you agree to send VelocityRL anonymous data about your game and who you are matchmaking with, to improve bot detection?\n\n'
-    + 'Sent after every online match, at any rank, and when you report a player: the other players\' Tracker stats and bot scores, whether you reported them, and your app version. '
-    + 'No names or account IDs, yours or theirs.\n\n'
-    + 'You can change this any time in the Bot Detector tab.';
-
-// Asked once: until there is an answer, nothing is sent.
-async function askBotShareConsent() {
-    try {
-        if ((await invoke('get_bot_share_consent')) !== null) return;
-        const share = await appDialog({ title: 'Improve bot detection', message: BOT_SHARE_QUESTION, okLabel: 'I agree', cancelLabel: 'No thanks' });
-        await invoke('set_bot_share_consent', { share: share === true });
-        const box = document.getElementById('bot-share-enabled');
-        if (box) box.checked = share === true;
-    } catch (_) { /* ask again next start */ }
-}
-
-async function refreshBotShare() {
-    const box = document.getElementById('bot-share-enabled');
-    if (!box) return;
-    try { box.checked = (await invoke('get_bot_share_consent')) === true; } catch (_) { /* keep last state */ }
-}
-
 function initBotDetectorTab() {
-    refreshBotShare();
     refreshBotLog();
     refreshBotAutoStatus();
     refreshBotTest();
@@ -11003,11 +10978,6 @@ function initBotDetectorTab() {
         try { renderBotTest(await invoke('arm_bot_test', { armed: testBtn.dataset.armed !== '1' })); }
         catch (e) { const st = document.getElementById('bot-test-status'); if (st) st.textContent = typeof e === 'string' ? e : (e?.message || String(e)); }
         finally { testBtn.disabled = false; }
-    });
-    const shareBox = document.getElementById('bot-share-enabled');
-    shareBox?.addEventListener('change', async () => {
-        try { await invoke('set_bot_share_consent', { share: shareBox.checked }); }
-        catch (_) { refreshBotShare(); }
     });
     for (const id of ['bot-test-list', 'bot-log-list']) {
         document.getElementById(id)?.addEventListener('click', reportBotFromRow);

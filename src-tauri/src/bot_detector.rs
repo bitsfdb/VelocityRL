@@ -447,12 +447,10 @@ async fn trn_get(client: &reqwest::Client, url: &str, key: &str) -> Result<serde
 /// Look up one player on Tracker and score them. `id` may be a display name or a platform account id.
 #[tauri::command]
 pub async fn bot_check_player(app: tauri::AppHandle, platform: String, id: String) -> Result<BotCheck, String> {
-    look_up(app, platform, id, false).await.map(|(check, _)| check)
+    look_up(app, platform, id).await
 }
 
-/// `collect` also builds the anonymous training sample, at any rank. What the
-/// player is shown still follows the rank rule.
-async fn look_up(app: tauri::AppHandle, platform: String, id: String, collect: bool) -> Result<(BotCheck, Option<serde_json::Value>), String> {
+async fn look_up(app: tauri::AppHandle, platform: String, id: String) -> Result<BotCheck, String> {
     let platform = match platform.trim().to_ascii_lowercase().as_str() {
         "steam" => "steam",
         "psn" | "ps4" | "ps5" => "psn",
@@ -479,13 +477,11 @@ async fn look_up(app: tauri::AppHandle, platform: String, id: String, collect: b
         msg
     })?;
     let first = score_profile(&profile, None, platform, id)?;
-    if first.below_gc && !collect {
-        return Ok((first, None));
+    if first.below_gc {
+        return Ok(first);
     }
     let sessions = trn_get(&client, &format!("{url}/sessions"), &key).await.ok();
-    let sample = if collect { sample_of(&profile, sessions.as_ref()) } else { None };
-    let check = if first.below_gc { first } else { score_profile(&profile, sessions.as_ref(), platform, id)? };
-    Ok((check, sample))
+    score_profile(&profile, sessions.as_ref(), platform, id)
 }
 
 // ── On/off switch (GC+ only) ────────────────────────────────────────────────
@@ -600,22 +596,20 @@ fn split_player_id(pid: &str) -> Option<(&'static str, String)> {
 async fn run_check(player_ids: Vec<String>, test: bool, auto: bool) {
     let Some(app) = crate::proxy::get_app_handle() else { return };
     let started = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
-    let collect = share_consent() == Some(true);
     let lookups = player_ids.iter().map(|pid| {
         let app = app.clone();
         let pid = pid.clone();
         async move {
             match split_player_id(&pid) {
-                Some((platform, id)) => match look_up(app, platform.to_string(), id, collect).await {
-                    Ok((c, sample)) => (serde_json::json!({ "playerId": pid, "ok": true, "check": c }), sample.map(|s| (pid, s))),
-                    Err(e) => (serde_json::json!({ "playerId": pid, "ok": false, "error": e }), None),
+                Some((platform, id)) => match look_up(app, platform.to_string(), id).await {
+                    Ok(c) => serde_json::json!({ "playerId": pid, "ok": true, "check": c }),
+                    Err(e) => serde_json::json!({ "playerId": pid, "ok": false, "error": e }),
                 },
-                None => (serde_json::json!({ "playerId": pid, "ok": false, "error": "Unrecognised player id" }), None),
+                None => serde_json::json!({ "playerId": pid, "ok": false, "error": "Unrecognised player id" }),
             }
         }
     });
-    let (players, samples): (Vec<_>, Vec<_>) = futures_util::future::join_all(lookups).await.into_iter().unzip();
-    remember_and_share(samples.into_iter().flatten().collect());
+    let players: Vec<serde_json::Value> = futures_util::future::join_all(lookups).await;
     let top = players
         .iter()
         .filter(|p| p.pointer("/check/belowGc").and_then(|v| v.as_bool()) == Some(false))
@@ -727,96 +721,6 @@ impl MatchWatcher {
 static WATCHER: std::sync::LazyLock<Mutex<MatchWatcher>> = std::sync::LazyLock::new(Default::default);
 
 /// Report one player from a checked match to Psyonix as a cheater, through the
-// ── Anonymous training data (opt-in) ────────────────────────────────────────
-
-const SHARE_URL: &str = "https://api.velocityrl.tech/v2/rl/telemetry/bot";
-
-/// Samples of checked players by game id, so a later report can be labelled.
-/// The id stays here: it is never sent.
-static CHECKED: std::sync::LazyLock<Mutex<std::collections::HashMap<String, serde_json::Value>>> = std::sync::LazyLock::new(Default::default);
-
-fn share_path() -> std::path::PathBuf {
-    crate::psynet::config_dir().join("bot_share_all.json")
-}
-
-/// None until the player has answered the question.
-fn share_consent() -> Option<bool> {
-    let s = std::fs::read_to_string(share_path()).ok()?;
-    serde_json::from_str::<serde_json::Value>(&s).ok()?.get("share")?.as_bool()
-}
-
-#[tauri::command]
-pub fn get_bot_share_consent() -> Option<bool> {
-    share_consent()
-}
-
-#[tauri::command]
-pub fn set_bot_share_consent(share: bool) -> Result<(), String> {
-    std::fs::create_dir_all(crate::psynet::config_dir()).map_err(|e| e.to_string())?;
-    std::fs::write(share_path(), serde_json::json!({ "share": share }).to_string()).map_err(|e| format!("Could not save setting: {e}"))?;
-    crate::applog::event(&format!("bot_detector: share data={share}"));
-    Ok(())
-}
-
-/// Every numeric Tracker stat, by segment. Names, ids, avatars and links are
-/// never copied: only numbers under their stat names.
-fn stats_of(profile: &serde_json::Value) -> Vec<serde_json::Value> {
-    let segments = profile.pointer("/data/segments").and_then(|v| v.as_array());
-    segments
-        .into_iter()
-        .flatten()
-        .filter_map(|s| {
-            let values: serde_json::Map<String, serde_json::Value> = s
-                .get("stats")?
-                .as_object()?
-                .iter()
-                .filter_map(|(k, v)| Some((k.clone(), v.get("value").filter(|n| n.is_number())?.clone())))
-                .collect();
-            Some(serde_json::json!({
-                "type": s.get("type").and_then(|v| v.as_str()).unwrap_or_default(),
-                "playlist": s.pointer("/attributes/playlistId").and_then(|v| v.as_i64()),
-                "season": s.pointer("/attributes/season").and_then(|v| v.as_i64()),
-                "values": values,
-            }))
-        })
-        .collect()
-}
-
-/// What leaves the machine for one player: model inputs, score and stats.
-fn sample_of(profile: &serde_json::Value, sessions: Option<&serde_json::Value>) -> Option<serde_json::Value> {
-    let (f, _) = bot_features(profile, sessions).ok()?;
-    let features: std::collections::BTreeMap<&str, f64> = f.iter().map(|(k, v)| (*k, (v * 100.0).round() / 100.0)).collect();
-    let score = (bot_probability(&f) * 100.0).round() / 10.0;
-    Some(serde_json::json!({ "features": features, "score": score, "reported": false, "stats": stats_of(profile) }))
-}
-
-fn payload(kind: &str, players: Vec<serde_json::Value>) -> serde_json::Value {
-    serde_json::json!({ "v": 1, "app": env!("CARGO_PKG_VERSION"), "kind": kind, "players": players })
-}
-
-fn share(kind: &'static str, players: Vec<serde_json::Value>) {
-    if players.is_empty() || share_consent() != Some(true) {
-        return;
-    }
-    let body = payload(kind, players);
-    tauri::async_runtime::spawn(async move {
-        let Ok(client) = reqwest::Client::builder().user_agent(crate::app_user_agent()).timeout(std::time::Duration::from_secs(10)).build() else { return };
-        let result = client.post(SHARE_URL).json(&body).send().await;
-        crate::applog::event(&format!("bot_detector: shared {kind} data: {}", result.map_or_else(|e| e.to_string(), |r| r.status().to_string())));
-    });
-}
-
-fn remember_and_share(checked_players: Vec<(String, serde_json::Value)>) {
-    {
-        let mut checked = CHECKED.lock().unwrap();
-        if checked.len() > 64 {
-            checked.clear();
-        }
-        checked.extend(checked_players.iter().cloned());
-    }
-    share("match", checked_players.into_iter().map(|(_, sample)| sample).collect());
-}
-
 /// The report waiting for Epic's answer.
 static REPORT_WAIT: Mutex<Option<tokio::sync::oneshot::Sender<u16>>> = Mutex::new(None);
 const REPORT_TIMEOUT_SECS: u64 = 15;
@@ -847,10 +751,6 @@ pub async fn report_bot(player_id: String, name: Option<String>) -> Result<(), S
     crate::rlim_cfg::push_report(&player_id);
     let result = match tokio::time::timeout(std::time::Duration::from_secs(REPORT_TIMEOUT_SECS), rx).await {
         Ok(Ok(status)) if (200..300).contains(&status) => {
-            if let Some(mut sample) = CHECKED.lock().unwrap().get(&player_id).cloned() {
-                sample["reported"] = true.into();
-                share("report", vec![sample]);
-            }
             Ok(())
         }
         Ok(Ok(status)) => Err(format!("Report failed: Epic answered HTTP {status}.")),
@@ -891,7 +791,7 @@ async fn check_match(player_ids: Vec<String>) {
     let test = TEST_ARMED.swap(false, std::sync::atomic::Ordering::SeqCst);
     let auto = is_active();
     crate::applog::event(&format!("bot_detector: match with {} other players (test={test}, auto={auto})", player_ids.len()));
-    if player_ids.is_empty() || !(test || auto || share_consent() == Some(true)) {
+    if player_ids.is_empty() || !(test || auto) {
         return;
     }
     run_check(player_ids, test, auto).await;
