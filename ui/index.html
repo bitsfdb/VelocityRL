@@ -132,7 +132,7 @@
                 <div class="subtab-strip" role="tablist">
                     <button type="button" class="subtab-btn active" data-subtab="spawner-pane" data-i18n="subtabs.spawner">Spawner</button>
                     <button type="button" class="subtab-btn" data-subtab="restore-pane" data-i18n="subtabs.restore">Restore</button>
-                    <button type="button" class="subtab-btn" data-subtab="presets-pane" data-i18n="subtabs.presets">Presets</button>
+                    <button type="button" class="subtab-btn" data-subtab="presets-pane" data-i18n="subtabs.presets">Loadouts</button>
                 </div>
 
                 <div id="spawner-pane" class="subtab-pane active catalog-pane">
@@ -191,7 +191,22 @@
                             <span id="catalog-spawn-btn-text" data-i18n="swapper.spawn_selected">Spawn Selected</span>
                         </button>
 
-                        <div class="catalog-select-wrap catalog-paint-wrap">
+                        <div class="catalog-paint-picker" id="catalog-paint-picker">
+                            <button type="button" class="catalog-select-wrap cpp-btn" aria-haspopup="dialog" aria-expanded="false">
+                                <span class="catalog-paint-dot cpp-dot"></span><span class="cpp-label">Paint: None</span>
+                                <svg width="12" height="8" viewBox="0 0 12 8" aria-hidden="true"><path d="M1 1l5 5 5-5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                            </button>
+                            <div class="cpp-pop" role="dialog" aria-label="Paint colour" hidden>
+                                <div class="cpp-grid"></div>
+                                <label class="cpp-custom"><input type="color" class="cpp-color" value="#ff0000"><span>Custom colour (body, wheels, boost)</span></label>
+                                <div class="cpp-anim" hidden>
+                                    <label class="cpp-tick"><input type="checkbox" class="cpp-anim-on"><span>Animated (body and wheels)</span></label>
+                                    <label class="cpp-tick is-off"><input type="checkbox" class="cpp-anim-rainbow" disabled><span>Rainbow</span></label>
+                                    <div class="cpp-anim-colors" hidden><span class="cpp-anim-swatch"><input type="color" value="#ff0000" aria-label="Animation colour 1"></span><span class="cpp-anim-swatch"><input type="color" value="#0000ff" aria-label="Animation colour 2"></span><span class="cpp-anim-swatch" hidden><input type="color" value="#00ff00" aria-label="Animation colour 3"></span><span class="cpp-anim-swatch" hidden><input type="color" value="#ffff00" aria-label="Animation colour 4"></span><span class="cpp-anim-swatch" hidden><input type="color" value="#ff00ff" aria-label="Animation colour 5"></span><span class="cpp-anim-swatch" hidden><input type="color" value="#00ffff" aria-label="Animation colour 6"></span><button type="button" class="cpp-anim-add" aria-label="Add a colour">+</button></div>
+                                </div>
+                            </div>
+                        </div>
+                        <div class="catalog-select-wrap catalog-paint-wrap" hidden>
                             <span id="catalog-paint-preview" class="catalog-paint-dot"></span>
                             <select id="catalog-paint-select" class="catalog-dropdown" aria-label="Select paint color">
                                 <option value="0">Paint: None</option>
@@ -276,6 +291,7 @@
                     <h2 class="section-title" data-i18n="restore.title">Restore / Revert</h2>
                     <p class="section-desc" data-i18n="restore.desc">Revert individual files or restore everything from clean backups.</p>
                     <div class="restoration-grid">
+                        <input type="search" id="restore-search" placeholder="Search your items" autocomplete="off" spellcheck="false" style="width:100%;box-sizing:border-box;margin-bottom:10px;background:var(--input-bg);color:var(--text);border:1px solid var(--border);border-radius:6px;padding:8px 12px;font-size:12px;">
                         <div id="backup-container" class="backup-list">
                             <div class="backup-empty" data-i18n="restore.scanning">Scanning for backups...</div>
                         </div>
@@ -287,39 +303,25 @@
                 </div>
 
                 <div id="presets-pane" class="subtab-pane">
-                    <h2 class="section-title" data-i18n="presets.title">Presets</h2>
-                    <p class="section-desc" data-i18n="presets.desc">Save your active swaps as a loadout, share it with a code, or roll a random car.</p>
-                    <div class="swapper-controls">
-                        <button id="preset-save-btn" class="action-btn" type="button" data-i18n="presets.save_current">Save current as preset</button>
-                        <button id="preset-import-btn" class="action-btn action-btn-secondary" type="button" data-i18n="presets.import_code">Import code</button>
-                        <button id="preset-random-btn" class="action-btn" type="button" style="background: var(--accent-blue); color: #fff;" data-i18n="presets.randomize">Randomize car</button>
-                    </div>
-                    <div class="card spoof-card" style="margin-top:14px;">
-                        <p class="switch-title" style="font-weight:600;font-size:13px;margin:0 0 6px;">Body hitbox donor</p>
-                        <p class="switch-hint" style="margin:0 0 10px;">Online, custom bodies report as this real car so the server keeps its hitbox instead of reverting to Octane. Pick the hitbox you want, then equip that car in-game for the visual swap.</p>
-                        <select id="body-donor-select" style="width:100%;background:var(--input-bg);color:var(--text);border:1px solid var(--border);border-radius:6px;padding:8px 12px;font-size:12px;">
-                            <option value="0">Auto — use the body being swapped</option>
-                            <option value="803">Dominus hitbox — Batmobile (2016)</option>
-                            <option value="403">Dominus hitbox — Dominus</option>
-                            <option value="2666">Plank hitbox — Batmobile (1989)</option>
-                            <option value="23">Octane hitbox — Octane</option>
-                            <option value="4284">Octane hitbox — Fennec</option>
-                            <option value="22">Breakout hitbox — Breakout</option>
-                            <option value="1624">Hybrid hitbox — Endo</option>
-                        </select>
-                    </div>
-                    <div class="card spoof-card" id="loadout-import-card" style="margin-top:16px;">
-                        <p class="switch-title" style="font-weight:600;font-size:13px;margin:0 0 6px;">Import loadouts</p>
-                        <p class="switch-hint" style="margin:0 0 10px;">Paste a loadout code, or open a presets.data file. Each loadout's items (with their paints) can be spawned into your inventory with one click.</p>
-                        <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
-                            <input type="text" id="loadout-code-input" placeholder="Paste a loadout code" autocomplete="off" spellcheck="false" style="flex:1;min-width:220px;background:var(--input-bg);color:var(--text);border:1px solid var(--border);border-radius:6px;padding:8px 12px;font-size:12px;">
-                            <button type="button" class="action-btn" id="loadout-code-add">Add code</button>
-                            <button type="button" class="action-btn action-btn-secondary" id="loadout-file-open">Open presets.data</button>
+                    <h2 class="section-title" data-i18n="presets.title">Loadouts</h2>
+                    <p class="section-desc" data-i18n="presets.desc">Loadout options. Presets are saved in the game's garage.</p>
+                    <div class="card spoof-card" style="margin-top:16px;">
+                        <div class="settings-group">
+                            <label class="switch-row" for="rlim-server-loadout">
+                                <input type="checkbox" id="rlim-server-loadout" class="switch-input" role="switch">
+                                <span class="switch-ui" aria-hidden="true">
+                                    <span class="switch-track"><span class="switch-thumb"></span></span>
+                                    <span class="switch-state">
+                                        <span class="switch-state-on">On</span>
+                                        <span class="switch-state-off">Off</span>
+                                    </span>
+                                </span>
+                                <span class="switch-copy">
+                                    <span class="switch-title">Separate server loadout</span>
+                                    <span class="switch-hint">Adds a Server tab to the garage. What you pick there is what the server sees; your own car keeps your normal loadout. Off keeps the classic behaviour.</span>
+                                </span>
+                            </label>
                         </div>
-                        <div id="loadout-list" style="display:flex;flex-direction:column;gap:8px;margin-top:12px;"></div>
-                    </div>
-                    <div id="preset-list" class="backup-list" style="margin-top:12px;">
-                        <div class="backup-empty" data-i18n="presets.loading">Loading presets...</div>
                     </div>
                     <div class="card spoof-card" style="margin-top:14px;">
                         <div class="settings-group">
@@ -879,15 +881,8 @@
                                 <div class="rlim-img-copy">
                                     <h3 class="rlim-img-title">Active decal</h3>
                                     <p class="rlim-img-info" id="rlim-decal-info">Nothing applied</p>
-                                    <p class="rlim-img-must">Choose a real decal to swap out, or equip None on this car. A decal from another car will be cleared automatically. Only one custom decal can be active at a time.</p>
-                                    <p class="rlim-cfg-note" id="rlim-decal-swap-name">No decal chosen yet</p>
                                     <div class="rlim-img-actions">
-                                        <button type="button" class="action-btn action-btn-secondary" id="rlim-decal-choose">Choose decal to replace</button>
                                         <button type="button" class="action-btn action-btn-secondary" id="rlim-decal-clear">Remove</button>
-                                    </div>
-                                    <div id="rlim-decal-picker" style="display:none;margin-top:8px;">
-                                        <input type="search" id="rlim-decal-search" placeholder="Search decals for this car" style="width:100%;box-sizing:border-box;">
-                                        <div id="rlim-decal-results" class="rlim-lib-list" style="max-height:220px;overflow:auto;margin-top:6px;"></div>
                                     </div>
                                 </div>
                             </div>
@@ -1022,6 +1017,13 @@
                 <div id="custom-hud-pane" class="subtab-pane">
                     <h2 class="section-title">HUD</h2>
                     <p class="section-desc">Drawn by the game itself, not an overlay: works in fullscreen, and only you see it.</p>
+                    <div class="card spoof-card rlim-cfg-card">
+                        <div class="settings-group">
+                            <label for="rlim-ping">Ping you see</label>
+                            <input type="text" id="rlim-ping" inputmode="numeric" maxlength="7" placeholder="Real ping" autocomplete="off">
+                            <p class="rlim-cfg-note">A number (25) or a range (40-60). Changes only what your own screen shows. Leave empty for your real ping.</p>
+                        </div>
+                    </div>
                     <div class="card spoof-card rlim-cfg-card">
                         <div class="swapper-header">
                             <label class="switch-row" for="rlim-hud-fps">
@@ -1665,7 +1667,7 @@
                         </span>
                     </span>
                     <span class="switch-copy">
-                        <span class="switch-title" data-i18n="settings.minimize_tray_title">Minimize to system tray</span>
+                        <span class="switch-title" data-i18n="settings.minimize_tray_title">Close to system tray</span>
                         <span class="switch-hint" data-i18n="settings.minimize_tray_desc">Keep VelocityRL running in background when closed</span>
                     </span>
                 </label>

@@ -141,7 +141,9 @@ fn next_message() -> Option<String> {
     None
 }
 
-pub const KEYS: [&str; 75] = [
+pub const KEYS: [&str; 80] = [
+    // Ping shown to you only: "MINMAX" as two 3-digit numbers; empty = real ping.
+    "RLIM.Ping.v1",
     // In-game clock: enable toggle and 12 h / 24 h format.
     "RLIM.Clock.v1",
     "RLIM.ClockFormat.v1",
@@ -198,6 +200,8 @@ pub const KEYS: [&str; 75] = [
     "RLIM.CDecal.Name.v1",
     // Real body reported online for custom/spawned bodies (0 = use the swapped item).
     "RLIM.BodyDonor.v1",
+    // Forced paints: "PPRRRGGGBBBIIIII" (paint, colour, item ID) for body, wheels, boost; empty = off.
+    "RLIM.ForcePaint.v1",
     // Flip reset effect colour, "RRRGGGBBB"; empty keeps the game colour.
     "RLIM.FlipColor.v1",
     // Custom sounds: "1" when a file is chosen, plus their volume (0-100).
@@ -229,6 +233,12 @@ pub const KEYS: [&str; 75] = [
     "RLIM.Alias.v1.13",
     "RLIM.Alias.v1.14",
     "RLIM.Alias.v1.15",
+    // Send a separate "[SRV]" loadout to the server and draw your own car from your normal one.
+    "RLIM.ServerLoadout.v1",
+    // The account's real items as ",ID:PAINT:INSTANCE" entries. Worked out on load, never saved.
+    "RLIM.RealItems.v1",
+    // Colour steps ("RRRGGGBBB" each) the custom paint cycles through; empty = still.
+    "RLIM.AnimPaint.v1",
 ];
 
 fn default_for(key: &str) -> &'static str {
@@ -257,6 +267,7 @@ fn default_for(key: &str) -> &'static str {
         "RLIM.PostLeave.v1" => "0",
         // Real body reported online for custom bodies (0 = off/auto).
         "RLIM.BodyDonor.v1" => "0",
+        "RLIM.ServerLoadout.v1" => "0",
         _ => "",
     }
 }
@@ -313,13 +324,22 @@ fn valid_value(key: &str, value: &str) -> bool {
             value.is_empty() || (value.len() <= 10 && value.bytes().all(|b| (0x20..0x7f).contains(&b)))
         }
         // Real decal product to swap out, or empty for none.
-        "RLIM.CDecal.ID.v1" => value.is_empty() || (value.len() <= 7 && value.bytes().all(|b| b.is_ascii_digit())),
+        // The decal to replace is no longer chosen: a custom decal goes on the car it is for
+        // when that car has no decal. Anything saved earlier is dropped.
+        "RLIM.CDecal.ID.v1" => value.is_empty(),
         // Car body the chosen donor decal fits, or empty when unknown/none.
         "RLIM.CDecal.Body.v1" => value.is_empty() || (value.len() <= 7 && value.bytes().all(|b| b.is_ascii_digit())),
         // Custom in-garage decal name; empty restores the original decal label.
         "RLIM.CDecal.Name.v1" => value.is_empty() || (value.len() <= 60 && value.bytes().all(|b| (0x20..0x7f).contains(&b))),
-        // Real donor body product ID reported online, or "0" for off.
-        "RLIM.BodyDonor.v1" => value.len() <= 7 && value.bytes().all(|b| b.is_ascii_digit()),
+        // The hitbox stand-in is always picked automatically, so only "0" is valid.
+        // This also drops any donor saved by an earlier test build.
+        "RLIM.BodyDonor.v1" => value == "0",
+        "RLIM.ServerLoadout.v1" => value == "0" || value == "1",
+        "RLIM.AnimPaint.v1" => value.len() <= 720 && value.len() % 9 == 0 && value.bytes().all(|b| b.is_ascii_digit()),
+        "RLIM.RealItems.v1" => value.len() <= REAL_ITEMS_MAX && value.bytes().all(|b| b.is_ascii_alphanumeric() || b == b',' || b == b':'),
+        "RLIM.Ping.v1" => value.is_empty() || (value.len() == 6 && value.bytes().all(|b| b.is_ascii_digit())),
+        // Three "PPRRRGGGBBBIIIII" groups, or empty.
+        "RLIM.ForcePaint.v1" => value.is_empty() || (value.len() == 48 && value.bytes().all(|b| b.is_ascii_digit())),
         k if k.starts_with("RLIM.AnonLook.v1.") => {
             value.is_empty() || (value.len() <= 7 && value.bytes().all(|b| b.is_ascii_digit()))
         }
@@ -332,12 +352,49 @@ fn path() -> PathBuf {
 }
 
 /// All settings, with defaults filled in for keys never saved.
+/// Longest list sent to the game, about 1300 items.
+const REAL_ITEMS_MAX: usize = 60_000;
+
+/// `,ID:PAINT:INSTANCE` for every item in the server's untouched inventory
+/// reply, with a closing comma. The game matches a spawned item against it.
+fn real_items(reply: &str) -> String {
+    fn walk(value: &serde_json::Value, out: &mut String) {
+        match value {
+            serde_json::Value::Object(map) => {
+                let id = map.get("ProductID").and_then(|v| v.as_i64());
+                let instance = map.get("InstanceID").and_then(|v| v.as_str())
+                    .filter(|v| v.len() == 32 && v.bytes().all(|b| b.is_ascii_hexdigit()));
+                if let (Some(id), Some(instance)) = (id, instance) {
+                    let paint = map.get("Attributes").and_then(|v| v.as_array()).and_then(|list| {
+                        list.iter().find(|a| a.get("Key").and_then(|k| k.as_str()) == Some("Painted"))
+                    }).and_then(|a| a.get("Value")).and_then(|v| v.as_i64().or_else(|| v.as_str()?.parse().ok())).unwrap_or(0);
+                    let entry = format!(",{id}:{paint}:{instance}");
+                    if out.len() + entry.len() < REAL_ITEMS_MAX {
+                        out.push_str(&entry);
+                    }
+                }
+                map.values().for_each(|v| walk(v, out));
+            }
+            serde_json::Value::Array(list) => list.iter().for_each(|v| walk(v, out)),
+            _ => {}
+        }
+    }
+    let mut out = String::new();
+    if let Ok(value) = serde_json::from_str(reply) {
+        walk(&value, &mut out);
+    }
+    if !out.is_empty() {
+        out.push(',');
+    }
+    out
+}
+
 pub fn load() -> BTreeMap<String, String> {
     let saved: BTreeMap<String, String> = std::fs::read_to_string(path())
         .ok()
         .and_then(|s| serde_json::from_str(&s).ok())
         .unwrap_or_default();
-    KEYS.iter()
+    let mut settings: BTreeMap<String, String> = KEYS.iter()
         .map(|k| {
             let v = saved
                 .get(*k)
@@ -346,7 +403,12 @@ pub fn load() -> BTreeMap<String, String> {
                 .unwrap_or_else(|| default_for(k).to_string());
             (k.to_string(), v)
         })
-        .collect()
+        .collect();
+    let real = std::fs::read_to_string(crate::psynet::config_dir().join("real_inventory.json"))
+        .map(|raw| real_items(&raw))
+        .unwrap_or_default();
+    settings.insert("RLIM.RealItems.v1".to_string(), real);
+    settings
 }
 
 /// Merge `changes` into the saved settings. Unknown keys or invalid values

@@ -71,6 +71,9 @@ pub struct PrepatchedManifest {
     #[serde(default)]
     pub feature_set: String,
     pub files: HashMap<String, PrepatchedFileInfo>,
+    /// Optional extra game packages, installed the same way. Older apps ignore this.
+    #[serde(default)]
+    pub extras: HashMap<String, PrepatchedFileInfo>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]

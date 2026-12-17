@@ -5,6 +5,8 @@ use std::{fs, io::Write, path::{Path, PathBuf}};
 
 const API: &str = "https://api.velocityrl.tech";
 const FILES: [&str; 2] = ["ProjectX.upk", "TAGame.upk"];
+/// Packages a manifest may add on top of `FILES`. Anything else in `extras` is refused.
+const EXTRAS: [&str; 1] = ["GFx_GarageMenu_SF.upk"];
 static INSTALL: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 /// Channel for the RLIM hook build (loadout recorder, titles, avatars, name).
@@ -14,7 +16,7 @@ static INSTALL: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 /// apps without that route ignore the reply, so those features just stay off.
 /// Each release that changes how the game files talk to the app gets its own
 /// folder, so older apps keep the files they were built for.
-const MANIFEST_PATH: &str = "/v2/rl/prepatched/rlim/2.3.0/manifest";
+const MANIFEST_PATH: &str = "/v2/rl/prepatched/rlim/2.4.0/manifest";
 
 pub fn validate_manifest(m: &PrepatchedManifest, version: &str) -> Result<(), String> {
     if version.is_empty() || m.game_version.trim().is_empty() || version != m.game_version {
@@ -23,7 +25,10 @@ pub fn validate_manifest(m: &PrepatchedManifest, version: &str) -> Result<(), St
     if m.files.len() != FILES.len() || FILES.iter().any(|name| !m.files.contains_key(*name)) {
         return Err(format!("API must publish a complete release: {}", FILES.join(", ")));
     }
-    for info in m.files.values() {
+    if m.extras.keys().any(|name| !EXTRAS.contains(&name.as_str())) {
+        return Err("API lists an extra file this app does not install".into());
+    }
+    for info in m.files.values().chain(m.extras.values()) {
         if info.size == 0 || info.size > 4 * 1024 * 1024 * 1024 {
             return Err("Invalid API artifact size".into());
         }
@@ -78,7 +83,7 @@ fn recover(cooked: &Path, stage: &Path, version: &str) -> Result<(), String> {
     if !path.exists() { return Ok(()); }
     let journal: Journal = serde_json::from_slice(&fs::read(path).map_err(|e| e.to_string())?)
         .map_err(|e| format!("Invalid installation recovery journal: {e}. Verify game files in the launcher."))?;
-    if journal.files.iter().any(|n| !FILES.contains(&n.as_str())) {
+    if journal.files.iter().any(|n| !FILES.contains(&n.as_str()) && !EXTRAS.contains(&n.as_str())) {
         return Err("Invalid recovery file list. Verify game files in the launcher.".into());
     }
     if !journal.committed {
@@ -171,9 +176,11 @@ async fn sync_inner(app: Option<&tauri::AppHandle>, game: &Path, force: bool) ->
     }
     validate_manifest(&manifest, &version)?;
     let mut changed = Vec::new();
-    let initial_stamps: Vec<_> = FILES.iter().map(|name| file_stamp(&cooked.join(name))).collect::<Result<_, _>>()?;
-    for name in FILES {
-        let info = &manifest.files[name];
+    let names: Vec<&str> = FILES.iter().copied()
+        .chain(EXTRAS.iter().copied().filter(|n| manifest.extras.contains_key(*n))).collect();
+    let initial_stamps: Vec<_> = names.iter().map(|name| file_stamp(&cooked.join(name))).collect::<Result<_, _>>()?;
+    for name in names.iter().copied() {
+        let info = manifest.files.get(name).or_else(|| manifest.extras.get(name)).ok_or("API manifest is missing a listed file")?;
         let target = cooked.join(name);
         // A missing package (e.g. deleted) is restored from the API; the install
         // itself was verified above (engine packages + exact exe build match).
@@ -242,7 +249,7 @@ async fn sync_inner(app: Option<&tauri::AppHandle>, game: &Path, force: bool) ->
     if integrity::detect_local_game_version(game).as_deref() != Some(version.as_str()) {
         return Err("Rocket League updated during download. Retry with its new build; no files installed.".into());
     }
-    for (name, initial) in FILES.iter().zip(&initial_stamps) {
+    for (name, initial) in names.iter().zip(&initial_stamps) {
         if &file_stamp(&cooked.join(name))? != initial {
             return Err(format!("{name} changed during download, possibly from launcher verification. Nothing installed; retry when it finishes."));
         }

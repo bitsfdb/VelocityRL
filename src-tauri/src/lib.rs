@@ -12,6 +12,10 @@ use std::path::{Path, PathBuf};
 use tauri::Manager;
 
 mod applog;
+mod diag_summary;
+#[cfg(windows)]
+mod freeze_trace;
+mod save_backup;
 mod integrity;
 mod prepatched;
 mod game_file_access;
@@ -3408,6 +3412,64 @@ async fn export_diagnostics(app: tauri::AppHandle) -> Result<String, String> {
         }
     }
 
+    // summary.txt: what happened, in plain words, before anyone opens the raw logs.
+    {
+        use sha2::{Digest, Sha256};
+        let mut sum = String::new();
+        sum.push_str(&format!(
+            "VelocityRL diagnostics {}\napp {} (build {})\n\n== Game files ==\n",
+            presets::utc_filename_stamp(),
+            env!("CARGO_PKG_VERSION"),
+            env!("VRL_BUILD_NUMBER")
+        ));
+        let game_dir = get_config(app.clone()).await.map(|c| c.game_dir).unwrap_or_default();
+        let cooked = upk::palette::resolve_cooked_dir(Path::new(&game_dir)).unwrap_or_else(|_| PathBuf::from(&game_dir));
+        let tagame = [cooked.join("TAGame.upk"), cooked.join("TAGame/CookedPCConsole/TAGame.upk")]
+            .into_iter()
+            .find(|p| p.is_file());
+        match tagame.and_then(|p| fs::read(&p).ok().map(|b| (p, b))) {
+            Some((p, bytes)) => {
+                let sha: String = Sha256::digest(&bytes).iter().map(|b| format!("{b:02x}")).collect();
+                let manifest = fs::read_to_string(cooked.join(".velocity-prepatched/verified-manifest.json")).unwrap_or_default();
+                sum.push_str(&format!(
+                    "TAGame.upk: {} bytes, sha256 {}...\nmatches the verified prepatched manifest: {}\n",
+                    bytes.len(),
+                    &sha[..16],
+                    if manifest.is_empty() { "no manifest found" } else if manifest.contains(&sha) { "yes" } else { "NO (stock or modified differently)" }
+                ));
+                let _ = p;
+            }
+            None => sum.push_str("TAGame.upk: not found (game folder not set or moved)\n"),
+        }
+        sum.push_str("\n== Settings (only on/off style values) ==\n");
+        let cfg = rlim_cfg::load();
+        for key in ["RLIM.PlayerBanner.v1", "RLIM.Clock.v1", "RLIM.ClockFormat.v1", "RLIM.ForcePaint.v1"] {
+            sum.push_str(&format!("{key} = {}\n", cfg.get(key).map(String::as_str).unwrap_or("(unset)")));
+        }
+        sum.push_str("\n== Real inventory capture ==\n");
+        match fs::metadata(psynet::config_dir().join("real_inventory.json")) {
+            Ok(m) => sum.push_str(&format!(
+                "saved: {} bytes, written {}s ago\n",
+                m.len(),
+                m.modified().ok().and_then(|t| t.elapsed().ok()).map(|d| d.as_secs()).unwrap_or(0)
+            )),
+            Err(_) => sum.push_str("not captured yet (needs one inventory reply while the proxy is on)\n"),
+        }
+        sum.push_str("\n== Game log (Launch.log) ==\n");
+        match user_rl_logs_dir().map(|d| d.join("Launch.log")).and_then(|p| fs::read(p).ok()) {
+            Some(b) => sum.push_str(&diag_summary::digest_game_log(&String::from_utf8_lossy(&b))),
+            None => sum.push_str("Launch.log not found\n"),
+        }
+        sum.push_str("\n== App log ==\n");
+        match fs::read(logs_dir.join("launch.log")) {
+            Ok(b) => sum.push_str(&diag_summary::digest_app_log(&String::from_utf8_lossy(&b))),
+            Err(_) => sum.push_str("launch.log not found\n"),
+        }
+        if zip.start_file("summary.txt", opts).is_ok() {
+            let _ = zip.write_all(sum.as_bytes());
+        }
+    }
+
     let _ = zip.finish();
 
     #[cfg(windows)]
@@ -3905,13 +3967,9 @@ async fn save_rlim_config(app: tauri::AppHandle, config: upk::RlimMasterConfig) 
 
 #[tauri::command]
 async fn app_window_minimize(app: tauri::AppHandle) -> Result<(), String> {
-    let to_tray = get_config(app.clone()).await.map(|c| c.minimize_to_tray).unwrap_or(false);
+    // Minimising always goes to the taskbar; only closing can go to the tray.
     if let Some(win) = app.get_webview_window("main") {
-        if to_tray {
-            win.hide().map_err(|e| e.to_string())?;
-        } else {
-            win.minimize().map_err(|e| e.to_string())?;
-        }
+        win.minimize().map_err(|e| e.to_string())?;
     }
     Ok(())
 }
@@ -4178,6 +4236,10 @@ fn spawn_window_thread_watchdog(app: tauri::AppHandle) {
         }
         if rx.recv_timeout(LIMIT).is_err() {
             applog::event("watchdog: window thread not responding for 5s");
+            #[cfg(windows)]
+            for what in freeze_trace::describe() {
+                applog::event(&format!("watchdog: {what}"));
+            }
             write_freeze_dump_once();
             if rx.recv().is_err() {
                 break;
@@ -4250,6 +4312,10 @@ pub fn run() {
         .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(psynet::PsyNetState::default())
         .setup(|app| {
+            // setup runs on the window thread, which is the one to watch
+            #[cfg(windows)]
+            freeze_trace::install();
+            save_backup::start();
             spawn_window_thread_watchdog(app.handle().clone());
             crate::proxy::set_app_handle(app.handle().clone());
             let _ = tokio_rustls::rustls::crypto::ring::default_provider().install_default();
@@ -4308,20 +4374,7 @@ pub fn run() {
                 lock_down_webview(&main);
             }
 
-            // Hidden window for TRN bot-detection fetches (passes Cloudflare via WebView2)
-            tauri::WebviewWindowBuilder::new(app.handle(), "trn-fetch", tauri::WebviewUrl::App("trn-fetch.html".into()))
-                .title("")
-                .inner_size(1.0, 1.0)
-                .visible(false)
-                .skip_taskbar(true)
-                .decorations(false)
-                .devtools(false)
-                .additional_browser_args(&webview2_browser_args())
-                .build()
-                .map(|w| lock_down_webview(&w))?;
-
-            // The Spotify player is pre-created hidden here, in the
-            // same place the (verified working) trn-fetch window is built. The
+            // The Spotify player is pre-created hidden here. The
             // buttons then only show/hide an existing webview, because creating
             // a webview at runtime from a command can fail silently on some
             // WebView2 installs.

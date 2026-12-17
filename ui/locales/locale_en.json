@@ -25,7 +25,7 @@
     "swapper": "Swapper",
     "swaps": "Swapper",
     "restore": "Restore",
-    "presets": "Presets"
+    "presets": "Loadouts"
   },
   "categories": {
     "all": "All Items",
@@ -75,8 +75,8 @@
     "no_backups": "No backups found."
   },
   "presets": {
-    "title": "Presets",
-    "desc": "Save your active swaps as a loadout, share it with a code, or roll a random car.",
+    "title": "Loadouts",
+    "desc": "Loadout options. Presets are saved in the game's garage.",
     "save_current": "Save current as preset",
     "import_code": "Import code",
     "randomize": "Randomize car",
@@ -283,7 +283,7 @@
     "browse": "Browse",
     "startup_title": "Start VelocityRL on startup",
     "startup_desc": "Automatically starts VelocityRL in background on login",
-    "minimize_tray_title": "Minimize to system tray",
+    "minimize_tray_title": "Close to system tray",
     "minimize_tray_desc": "Keep VelocityRL running in background when closed",
     "diagnostics_title": "Troubleshooting",
     "debug_panel": "Debug Panel",

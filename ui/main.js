@@ -865,6 +865,7 @@ async function init() {
     progressBarContainer = document.getElementById('progress-bar-container');
     progressFill = document.getElementById('progress-fill');
     backupContainer = document.getElementById('backup-container');
+    wireRestoreSearch();
 
     setupSearch(ownedSearch, ownedResults, (item) => {
         if (!item) return;
@@ -940,7 +941,7 @@ async function init() {
             if (paneId === 'custom-balls-pane') initBallsTab();
             if (paneId === 'custom-titlescreen-pane') initTitleScreenPane();
             if (paneId === 'restore-pane') refreshBackups();
-            if (paneId === 'presets-pane') { refreshPresets(); initLoadoutImport(); }
+            if (paneId === 'presets-pane') { refreshPresets(); }
             if (paneId === 'maplib-pane') refreshWorkshopLibrary();
             if (paneId === 'mappresets-pane') refreshWorkshopPresets();
             if (paneId === 'weather-pane') { initWeather(); renderWeather(); }
@@ -2168,6 +2169,7 @@ function updateCatalogPaintPreview() {
 }
 
 function updateCatalogSelectionUi() {
+    document.dispatchEvent(new Event('catalog-selection'));
     const count = selectedCatalogItems.size;
     const countEl = document.getElementById('catalog-selection-count');
     const spawnBtn = document.getElementById('catalog-spawn-btn');
@@ -2679,6 +2681,7 @@ function initCatalogGrid() {
             renderCatalogGridPage();
         });
         updateCatalogPaintPreview();
+        wireCatalogPaintPicker();
     }
 
     const selectCatalogItem = (item) => {
@@ -2788,6 +2791,7 @@ function initCatalogGrid() {
             spawnBtn.disabled = true;
 
             try {
+                await rlimForcePaintFor([...selectedCatalogItems.values()]);
                 let spawnedCount = 0;
                 if (regularItemsToSpawn.length > 0) {
                     spawnedCount += await invoke('spawn_items_batch', { items: regularItemsToSpawn });
@@ -2876,52 +2880,6 @@ function wirePresetsUI() {
 
         await openPresetPreviewModal(preview, { isImport: true, code: code.trim() });
     });
-    document.getElementById('preset-random-btn')?.addEventListener('click', async () => {
-        try {
-            updateStatus('Rolling random car...', false);
-            const swaps = await invoke('get_swaps').catch(() => []);
-            const ownedIds = (swaps || []).map(s => s.owned_id);
-            const bodyDonorId = Number(document.getElementById('body-donor-select')?.value || 0) || null;
-
-            const plan = await invoke('random_swap_plan', { ownedIds, bodyDonorId });
-            const previewItems = plan.map(p => `• ${p.wanted_name} (${p.owned_name})`).join('\n');
-            if (!(await askConfirm(`Randomize car with ${plan.length} item categories?\n\n${previewItems}\n\nThis loadout will also be saved to your Presets.`, 'Randomize Car'))) {
-                updateStatus('bitsfdb', false);
-                return;
-            }
-
-            showProgress(true, 40);
-            const results = await invoke('apply_swap_plan', { plan });
-            showProgress(true, 80);
-            const fails = results.filter(r => r.startsWith('FAIL'));
-
-            let presetName = 'Random Car';
-            try {
-                const existing = await invoke('get_presets').catch(() => []);
-                let num = 1;
-                while (existing.some(p => p.name === `Random Car ${num}`)) {
-                    num++;
-                }
-                presetName = `Random Car ${num}`;
-                await invoke('save_preset', { name: presetName });
-                refreshPresets();
-            } catch (err) {
-                console.warn('Auto-save random car preset:', err);
-            }
-
-            showProgress(true, 100);
-            if (fails.length === 0) {
-                showToast(`Random car applied and saved as <strong>${escHtml(presetName)}</strong>!`, 'success');
-            } else {
-                showToast(`Random car applied with ${fails.length} error(s) and saved as <strong>${escHtml(presetName)}</strong>`, 'warning');
-            }
-            await refreshBackups();
-        } catch (e) {
-            showToast(String(e), 'error');
-        } finally {
-            setTimeout(() => { showProgress(false); updateStatus('bitsfdb', false); }, 1500);
-        }
-    });
     document.getElementById('preset-history-clear')?.addEventListener('click', async () => {
         try {
             await invoke('clear_swap_history');
@@ -2934,6 +2892,37 @@ function wirePresetsUI() {
 
 let refreshBackupsInFlight = false;
 let refreshBackupsQueued = false;
+
+// Hides the restore cards that don't match what was typed. It runs again each
+// time the list is rebuilt.
+function applyRestoreFilter() {
+    if (!backupContainer) return;
+    const query = (document.getElementById('restore-search')?.value || '').trim().toLowerCase();
+    let shown = 0;
+    const cards = backupContainer.querySelectorAll('.backup-item');
+    cards.forEach(card => {
+        const match = !query || card.textContent.toLowerCase().includes(query);
+        card.style.display = match ? '' : 'none';
+        if (match) shown++;
+    });
+    let note = document.getElementById('restore-search-empty');
+    if (!note) {
+        note = document.createElement('div');
+        note.id = 'restore-search-empty';
+        note.className = 'backup-empty';
+        note.textContent = 'No items match your search.';
+        backupContainer.insertAdjacentElement('afterend', note);
+    }
+    note.style.display = query && cards.length > 0 && shown === 0 ? '' : 'none';
+}
+
+function wireRestoreSearch() {
+    const box = document.getElementById('restore-search');
+    if (!box || box.dataset.wired === '1') return;
+    box.dataset.wired = '1';
+    box.addEventListener('input', applyRestoreFilter);
+    new MutationObserver(applyRestoreFilter).observe(backupContainer, { childList: true });
+}
 async function refreshBackups() {
     if (!backupContainer) return;
     if (refreshBackupsInFlight) {
@@ -3502,6 +3491,7 @@ async function handleRestore() {
         await refreshSwapRlHint();
         updateStatus('Running Restoration...', false);
         const result = await invoke('restore_backups');
+        await rlimSave({ 'RLIM.ForcePaint.v1': '' }).catch(() => {});
         updateStatus(result, false);
         showToast(result, 'success', 9000);
         refreshBackups();
@@ -4800,11 +4790,11 @@ function attachCloseGuard() {
     const appWindow = winApi.getCurrentWindow();
     appWindow.onCloseRequested(async (event) => {
         event.preventDefault();
-        // Alt+F4 or closing from the taskbar: honour "Minimize to tray".
+        // Alt+F4 or closing from the taskbar: honour "Close to system tray".
         const cfg = await invoke('get_config').catch(() => ({}));
         if (cfg.minimize_to_tray) {
             // The backend hides the window when the setting is on (no window ACL needed).
-            invoke('app_window_minimize').catch(() => {});
+            invoke('app_window_close').catch(() => {});
             return;
         }
         finishAppClose(appWindow, true);
@@ -9265,88 +9255,6 @@ async function initMerge() {
     renderMerge();
 }
 
-const LOADOUT_SLOTS = { 0: 'Body', 1: 'Decal', 2: 'Wheels', 3: 'Boost', 4: 'Antenna', 5: 'Topper', 7: 'Paint finish', 12: 'Accent finish', 13: 'Engine', 14: 'Trail', 15: 'Goal explosion', 18: 'Anthem' };
-const LOADOUT_PAINTS = ['', 'Crimson', 'Lime', 'Black', 'Sky Blue', 'Cobalt', 'Burnt Sienna', 'Forest Green', 'Purple', 'Pink', 'Orange', 'Grey', 'Titanium White', 'Saffron', 'Gold', 'Rose Gold', 'White Gold', 'Onyx', 'Platinum'];
-const importedLoadouts = [];
-
-function loadoutItemName(id) {
-    const it = Array.isArray(items) ? items.find(x => x && Number(x.ID ?? x.id) === Number(id)) : null;
-    return it ? String(it.Product || it.product || id) : `#${id}`;
-}
-
-// Every distinct (product, paint) of both teams, slots without an item skipped.
-function loadoutSpawnList(l) {
-    const seen = new Set();
-    return [...l.blue, ...l.orange].filter(i => i.product_id > 0).filter(i => {
-        const k = `${i.product_id}:${i.paint}`;
-        if (seen.has(k)) return false;
-        seen.add(k);
-        return true;
-    });
-}
-
-function renderLoadouts() {
-    const list = document.getElementById('loadout-list');
-    if (!list) return;
-    list.innerHTML = importedLoadouts.map((e, idx) => {
-        const parts = loadoutSpawnList(e.loadout).map(i => `${escHtml(LOADOUT_SLOTS[i.slot] || 'Item')}: ${escHtml(loadoutItemName(i.product_id))}${i.paint ? ` (${escHtml(LOADOUT_PAINTS[i.paint] || 'paint ' + i.paint)})` : ''}`);
-        return `<div style="display:flex;align-items:center;gap:12px;padding:10px 12px;border:1px solid var(--border);border-radius:10px;">
-            <div style="flex:1;min-width:0;">
-                <div class="switch-title">${escHtml(e.name)}${e.loadout.same_for_both ? '' : ' <span class="field-hint">· per team</span>'}</div>
-                <div class="field-hint" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;" title="${parts.join(' · ')}">${parts.join(' · ') || 'No items'}</div>
-            </div>
-            <button type="button" class="action-btn" data-loadout-spawn="${idx}">Spawn</button>
-            <button type="button" class="action-btn action-btn-secondary" data-loadout-remove="${idx}">Remove</button>
-        </div>`;
-    }).join('');
-}
-
-function initLoadoutImport() {
-    const card = document.getElementById('loadout-import-card');
-    if (!card || card.dataset.wired) return;
-    card.dataset.wired = '1';
-    const addCode = async () => {
-        const input = document.getElementById('loadout-code-input');
-        const code = (input?.value || '').trim();
-        if (!code) return;
-        try {
-            const loadout = await invoke('loadout_code_decode', { code });
-            importedLoadouts.unshift({ name: `Loadout ${importedLoadouts.length + 1}`, code, loadout });
-            input.value = '';
-            renderLoadouts();
-        } catch (err) {
-            showToast(String(err), 'error');
-        }
-    };
-    document.getElementById('loadout-code-add')?.addEventListener('click', addCode);
-    document.getElementById('loadout-code-input')?.addEventListener('keydown', e => { if (e.key === 'Enter') addCode(); });
-    document.getElementById('loadout-file-open')?.addEventListener('click', async () => {
-        const path = await openDialog({ multiple: false, title: 'Open presets.data', filters: [{ name: 'Presets', extensions: ['data', 'txt'] }] });
-        if (!path) return;
-        try {
-            const list = await invoke('loadout_presets_import', { path: Array.isArray(path) ? path[0] : path });
-            importedLoadouts.unshift(...list);
-            renderLoadouts();
-        } catch (err) {
-            showToast(String(err), 'error');
-        }
-    });
-    card.addEventListener('click', async (e) => {
-        const rm = e.target.closest('[data-loadout-remove]');
-        if (rm) { importedLoadouts.splice(Number(rm.dataset.loadoutRemove), 1); renderLoadouts(); return; }
-        const sp = e.target.closest('[data-loadout-spawn]');
-        if (!sp) return;
-        const entry = importedLoadouts[Number(sp.dataset.loadoutSpawn)];
-        const batch = loadoutSpawnList(entry.loadout).map(i => ({ wanted_id: String(i.product_id), paint_id: i.paint || null }));
-        try {
-            const n = await withBusy(sp, 'Spawning…', null, () => invoke('spawn_items_batch', { items: batch }));
-            flashButtonLabel(sp, `Spawned ${n}`);
-        } catch (err) {
-            showToast(String(err), 'error');
-        }
-    });
-}
-
 function renderFakeFriends(list) {
     const host = document.getElementById('friends-list');
     if (!host) return;
@@ -10449,9 +10357,219 @@ function rlimBindBannerControls() {
     document.addEventListener('keydown', (e) => { if (e.key === 'Escape') setOpen(false); });
 }
 
+// Custom colours (and paints on items the game can't paint) for body, wheels and
+// boost, applied by the game to the spawned item only. RLIM.ForcePaint.v1 is
+// three "PPRRRGGGBBBIIIII" groups: PP 00 = off, 01-29 = a game paint, 99 =
+// custom colour; IIIII = the item's ID. Everything else uses the game's paints.
+const RLIM_FORCE_SLOTS = { 'body': 0, 'wheels': 1, 'rocket boost': 2 };
+
+function rlimForceSlot(entry) {
+    return RLIM_FORCE_SLOTS[String(entry?.item?.slot || entry?.item?.Slot || entry?.slot || '').toLowerCase()];
+}
+
+// The game's paint colours are linear, so the picked colour is converted.
+function rlimPaintLinear(hex) {
+    return [1, 3, 5].map((i) => {
+        const v = parseInt(hex.slice(i, i + 2), 16) / 255;
+        return String(Math.round(Math.pow(v, 2.2) * 255)).padStart(3, '0');
+    }).join('');
+}
+
+// The new setting after spawning these entries.
+function rlimForcedValue(current, entries, paintId, customHex) {
+    const off = '0'.repeat(16);
+    const groups = [0, 1, 2].map((i) => (current.length === 48 ? current.slice(i * 16, i * 16 + 16) : off));
+    for (const entry of entries) {
+        const slot = rlimForceSlot(entry);
+        const id = Number(entry.numericId ?? entry.id ?? entry.item?.ID);
+        if (slot === undefined || !(id > 0 && id < 100000)) continue;
+        const paint = Number(paintId);
+        let head = null;
+        if (customHex) head = '99' + rlimPaintLinear(customHex);
+        else if (paint >= 1 && paint <= 29 && !itemIsPaintable(entry.item)) head = String(paint).padStart(2, '0') + '000000000';
+        if (head) groups[slot] = head + String(id).padStart(5, '0');
+        // the same item spawned again with a normal paint drops its forced one
+        else if (Number(groups[slot].slice(11)) === id) groups[slot] = off;
+    }
+    return groups.every((g) => g.startsWith('00')) ? '' : groups.join('');
+}
+
+async function rlimForcePaintFor(entries) {
+    if (!entries.some((e) => rlimForceSlot(e) !== undefined)) return;
+    try {
+        const cfg = await invoke('get_rlim_cfg');
+        const next = rlimForcedValue(cfg['RLIM.ForcePaint.v1'] || '', entries, catalogPaintId, catalogCustomHex);
+        await rlimSave({ 'RLIM.ForcePaint.v1': next, 'RLIM.AnimPaint.v1': catalogCustomHex ? catalogAnimStrip() : '' });
+        const what = entries.map((e) => `${e.numericId ?? e.id}:${rlimForceSlot(e) ?? '-'}`).join(',');
+        invoke('append_launch_log', { message: `forced paint: custom=${catalogCustomHex || 'none'} paint=${catalogPaintId} items=${what} saved=${next || '(empty)'}` }).catch(() => {});
+    } catch (e) {
+        console.warn('forced paint not saved', e);
+    }
+}
+
+// The toolbar's paint picker: swatches plus a custom colour. The hidden select
+// stays the source of truth, so the spawner's own handling is unchanged.
+let catalogCustomHex = null;
+
+// The colour steps for an animated paint: each pair of neighbouring colours is
+// blended in `perColor` steps and the list wraps round to the start.
+function rlimAnimStrip(colors, perColor) {
+    const channels = (hex) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
+    const hex = (rgb) => '#' + rgb.map((v) => Math.round(v).toString(16).padStart(2, '0')).join('');
+    let strip = '';
+    colors.forEach((from, i) => {
+        const a = channels(from);
+        const b = channels(colors[(i + 1) % colors.length]);
+        for (let step = 0; step < perColor; step++) {
+            strip += rlimPaintLinear(hex(a.map((v, c) => v + (b[c] - v) * step / perColor)));
+        }
+    });
+    return strip;
+}
+
+const RLIM_RAINBOW = ['#ff0000', '#ffff00', '#00ff00', '#00ffff', '#0000ff', '#ff00ff'];
+
+// What the picker's animation controls ask for; '' when not animating.
+function catalogAnimStrip() {
+    const box = document.querySelector('#catalog-paint-picker .cpp-anim');
+    if (!box || !box.querySelector('.cpp-anim-on').checked) return '';
+    if (box.querySelector('.cpp-anim-rainbow').checked) return rlimAnimStrip(RLIM_RAINBOW, 12);
+    const own = [...box.querySelectorAll('.cpp-anim-swatch:not([hidden]) input')].map((i) => i.value);
+    return rlimAnimStrip(own.slice(0, 6), 12);
+}
+
+function wireCatalogAnimation(root) {
+    const box = root.querySelector('.cpp-anim');
+    if (!box) return;
+    const on = box.querySelector('.cpp-anim-on');
+    const rainbow = box.querySelector('.cpp-anim-rainbow');
+    const colors = box.querySelector('.cpp-anim-colors');
+    const add = box.querySelector('.cpp-anim-add');
+    // Rainbow only means something while the paint is animated.
+    const sync = () => {
+        rainbow.disabled = !on.checked;
+        if (!on.checked) rainbow.checked = false;
+        rainbow.closest('.cpp-tick').classList.toggle('is-off', !on.checked);
+        colors.hidden = !on.checked || rainbow.checked;
+    };
+    on.addEventListener('change', sync);
+    rainbow.addEventListener('change', sync);
+    add.addEventListener('click', () => {
+        const next = colors.querySelector('.cpp-anim-swatch[hidden]');
+        if (next) next.hidden = false;
+        add.hidden = !colors.querySelector('.cpp-anim-swatch[hidden]');
+    });
+    sync();
+}
+
+function wireCatalogPaintPicker() {
+    const root = document.getElementById('catalog-paint-picker');
+    const select = document.getElementById('catalog-paint-select');
+    if (!root || !select) return;
+    const btn = root.querySelector('.cpp-btn');
+    const pop = root.querySelector('.cpp-pop');
+    const grid = root.querySelector('.cpp-grid');
+    const color = root.querySelector('.cpp-color');
+    const setOpen = (open) => { pop.hidden = !open; btn.setAttribute('aria-expanded', String(open)); };
+    const show = () => {
+        const value = catalogCustomHex ? 'custom' : String(select.value);
+        const name = catalogCustomHex ? catalogCustomHex.toUpperCase()
+            : (select.selectedOptions[0]?.textContent || 'None').replace(/^Paint: /, '');
+        root.querySelector('.cpp-label').textContent = `Paint: ${name}`;
+        root.querySelector('.cpp-dot').style.background = catalogCustomHex
+            || root.querySelector(`.cpp-swatch[data-value="${value}"]`)?.style.background || '';
+        grid.querySelectorAll('.cpp-swatch').forEach((w) => w.setAttribute('aria-pressed', String(w.dataset.value === value)));
+    };
+    for (const option of select.options) {
+        const swatch = document.createElement('button');
+        swatch.type = 'button';
+        swatch.className = 'cpp-swatch';
+        swatch.dataset.value = option.value;
+        swatch.title = option.textContent.replace(/^Paint: /, '');
+        swatch.setAttribute('aria-label', swatch.title);
+        swatch.style.background = option.value === 'all'
+            ? 'conic-gradient(#ff0055, #ffaa00, #00ff66, #00bbff, #bb00ff, #ff0055)'
+            : (PAINT_SWATCH_COLORS[Number(option.value)] || '#555');
+        swatch.addEventListener('click', () => {
+            catalogCustomHex = null;
+            select.value = option.value;
+            select.dispatchEvent(new Event('change'));
+            show();
+            setOpen(false);
+        });
+        grid.appendChild(swatch);
+    }
+    const custom = root.querySelector('.cpp-custom');
+    const category = document.getElementById('catalog-category-select');
+    const offerCustom = () => {
+        // what is selected decides; with nothing selected, the category does
+        const picked = typeof selectedCatalogItems === 'undefined' ? [] : [...selectedCatalogItems.values()];
+        const kind = String(category?.value || 'All').toLowerCase();
+        custom.hidden = picked.length
+            ? picked.some((e) => rlimForceSlot(e) === undefined)
+            : !(kind === 'all' || kind in RLIM_FORCE_SLOTS);
+        if (custom.hidden && catalogCustomHex) { catalogCustomHex = null; show(); }
+    };
+    category?.addEventListener('change', offerCustom);
+    document.addEventListener('catalog-selection', offerCustom);
+    offerCustom();
+    // Opening the custom colour already chooses it: the box starts on a colour,
+    // and keeping that one fires no change.
+    const choose = () => {
+        if (catalogCustomHex !== color.value) {
+            select.value = '0';
+            select.dispatchEvent(new Event('change'));
+            catalogCustomHex = color.value;
+        }
+        show();
+    };
+    custom.addEventListener('click', choose);
+    // animation is a property of the custom colour
+    custom.addEventListener('click', () => { root.querySelector('.cpp-anim').hidden = false; });
+    grid.addEventListener('click', () => { root.querySelector('.cpp-anim').hidden = true; });
+    wireCatalogAnimation(root);
+    color.addEventListener('input', choose);
+    color.addEventListener('change', choose);
+    btn.addEventListener('click', () => setOpen(pop.hidden));
+    // the colour picker's popover lives on <body>; using it keeps this one open
+    document.addEventListener('click', (e) => { if (!root.contains(e.target) && !e.target.closest?.('.cp-pop')) setOpen(false); });
+    document.addEventListener('keydown', (e) => { if (e.key === 'Escape') setOpen(false); });
+    show();
+}
+
+// Ping shown to you: "25" or "40-60" in the box, stored as two 3-digit numbers.
+function rlimPingValue(text) {
+    const m = String(text).trim().match(/^(\d{1,3})(?:\s*-\s*(\d{1,3}))?$/);
+    if (!m) return String(text).trim() ? null : '';
+    const a = Number(m[1]);
+    const b = m[2] === undefined ? a : Number(m[2]);
+    return [Math.min(a, b), Math.max(a, b)].map((n) => String(n).padStart(3, '0')).join('');
+}
+
+function rlimSyncPing() {
+    const input = document.getElementById('rlim-ping');
+    const value = rlimCfg['RLIM.Ping.v1'] || '';
+    if (!input) return;
+    const [lo, hi] = [value.slice(0, 3), value.slice(3)].map(Number);
+    input.value = value.length === 6 ? (lo === hi ? String(lo) : `${lo}-${hi}`) : '';
+}
+
+function rlimBindPing() {
+    document.getElementById('rlim-ping')?.addEventListener('change', (e) => {
+        const value = rlimPingValue(e.target.value);
+        if (value === null) {
+            showToast('Use a number like 25, or a range like 40-60.', 'error');
+            rlimSyncPing();
+            return;
+        }
+        rlimSave({ 'RLIM.Ping.v1': value });
+    });
+}
+
 function rlimSyncControls() {
     rlimRenderOwnBanner();
     rlimSyncBannerControls();
+    rlimSyncPing();
     const menuBg = document.getElementById('rlim-menu-bg');
     if (menuBg) menuBg.value = rlimCfg['RLIM.MenuBG.v1'] || '';
     const mmrOn = document.getElementById('rlim-mmr-enabled');
@@ -10499,40 +10617,6 @@ function rlimSyncControls() {
 
 let rlimActiveDecal = null;
 
-function rlimChosenDecalName() {
-    const id = Number(rlimCfg?.['RLIM.CDecal.ID.v1'] || 0);
-    if (!id || !Array.isArray(items)) return '';
-    const it = items.find(x => Number(x.ID ?? x.id) === id);
-    return it ? String(it.Product || it.product || it.name || '') : '';
-}
-
-function rlimRenderDecalResults(query) {
-    const box = document.getElementById('rlim-decal-results');
-    if (!box) return;
-    if (!Array.isArray(items) || !items.length) {
-        box.innerHTML = '<p class="rlim-cfg-note">Load the item list first (Items tab).</p>';
-        return;
-    }
-    const bodyId = Number(rlimActiveDecal?.body || 0);
-    const bodyName = rlimCarName(bodyId);
-    const q = String(query || '').toLowerCase().trim();
-    const matches = items.filter(it => {
-        if (normItemSlot(it.slot || it.category || it.Slot || '') !== 'Decal') return false;
-        const cb = Number(it.compatible_body_id ?? it.CompatibleBodyId ?? 0);
-        if (bodyId && cb && cb !== bodyId) return false;
-        const db = getItemDecalBody(it);
-        if (!cb && bodyName && db && db !== bodyName) return false;
-        const name = String(it.Product || it.product || it.name || '');
-        return !q || name.toLowerCase().includes(q);
-    }).slice(0, 40);
-    box.innerHTML = matches.length ? matches.map(it => {
-        const id = Number(it.ID ?? it.id);
-        const name = String(it.Product || it.product || it.name || '');
-        const thumb = it.image_url ? `<img src="${escHtml(it.image_url)}" alt="" style="width:32px;height:32px;object-fit:contain;margin-right:6px;">` : '';
-        return `<button type="button" class="action-btn action-btn-secondary" data-decal-id="${id}" style="display:block;width:100%;text-align:left;margin:2px 0;">${thumb}${escHtml(name)} <span class="rlim-cfg-note">#${id}</span></button>`;
-    }).join('') : '<p class="rlim-cfg-note">No decals found for this car.</p>';
-}
-
 const RLIM_SLOT_NAMES = {
     BD: 'Body colors', BS: 'Body mask', CD: 'Chassis colors', CM: 'Chassis mask',
     D: 'Colors', N: 'Bump', M: 'Mask',
@@ -10563,13 +10647,6 @@ async function rlimRefreshImages() {
         if (box) box.innerHTML = cur?.thumb ? `<img src="${cur.thumb}" alt="">` : '<span>None</span>';
         const info = document.getElementById(`rlim-${kind}-info`);
         if (info) info.innerHTML = cur ? `<b>${escHtml(cur.name)}</b><br>${rlimPackLine(cur)}` : 'Nothing applied';
-        if (kind === 'decal') {
-            const swap = document.getElementById('rlim-decal-swap-name');
-            if (swap) {
-                const chosen = rlimChosenDecalName();
-                swap.textContent = chosen ? `Shown in game as: ${chosen} (#${rlimCfg?.['RLIM.CDecal.ID.v1']})` : 'No decal chosen yet';
-            }
-        }
         const clear = document.getElementById(`rlim-${kind}-clear`);
         if (clear) clear.disabled = !cur;
     }
@@ -10619,40 +10696,13 @@ function rlimWireImagePickers() {
             }
         });
     }
-    document.getElementById('rlim-decal-choose')?.addEventListener('click', () => {
-        const p = document.getElementById('rlim-decal-picker');
-        if (!p) return;
-        const show = p.style.display === 'none';
-        p.style.display = show ? 'block' : 'none';
-        if (show) rlimRenderDecalResults(document.getElementById('rlim-decal-search')?.value || '');
-    });
-    document.getElementById('rlim-decal-search')?.addEventListener('input', e => rlimRenderDecalResults(e.target.value));
-    document.getElementById('rlim-decal-results')?.addEventListener('click', async e => {
-        const btn = e.target.closest('button[data-decal-id]');
-        if (!btn) return;
-        const donor = (Array.isArray(items) ? items : []).find(x => Number(x.ID ?? x.id) === Number(btn.dataset.decalId));
-        // "0" = universal decal, a number = body-locked, empty = unknown.
-        const donorBody = donor ? (Number(donor.compatible_body_id ?? donor.CompatibleBodyId ?? 0) || 0) : null;
-        await rlimSave({
-            'RLIM.CDecal.ID.v1': btn.dataset.decalId,
-            'RLIM.CDecal.Body.v1': donorBody === null ? '' : String(donorBody),
-        });
-        const p = document.getElementById('rlim-decal-picker');
-        if (p) p.style.display = 'none';
-        await rlimRefreshImages();
-        showToast('Decal selected. Equip it on this car in game.', 'success');
-    });
     document.getElementById('rlim-library')?.addEventListener('click', async e => {
         const btn = e.target.closest('button[data-act]');
         const card = e.target.closest('.rlim-lib-card');
         if (!btn || !card) return;
         try {
-            const hadDonor = !!rlimCfg?.['RLIM.CDecal.ID.v1'];
             rlimCfg = await invoke(btn.dataset.act === 'apply' ? 'apply_custom_pack' : 'delete_custom_pack', { id: card.dataset.id });
             await rlimRefreshImages();
-            if (btn.dataset.act === 'apply' && hadDonor && !rlimCfg?.['RLIM.CDecal.ID.v1']) {
-                showToast('Custom decal applied. Pick a decal for this car, or equip None.', 'success', 8000);
-            }
         } catch (err) {
             showToast(`Could not ${btn.dataset.act} that pack: ${err}`, 'error');
         }
@@ -10690,16 +10740,12 @@ async function initRlimCfg() {
     if (!document.getElementById('custom-mmr-pane')) return;
     rlimCfg = await invoke('get_rlim_cfg').catch(() => ({}));
     rlimWireAnonNames();
-    const bodyDonorSelect = document.getElementById('body-donor-select');
-    if (bodyDonorSelect) {
-        bodyDonorSelect.value = rlimCfg['RLIM.BodyDonor.v1'] || '0';
-        bodyDonorSelect.addEventListener('change', async () => {
-            try {
-                await rlimSave({ 'RLIM.BodyDonor.v1': bodyDonorSelect.value || '0' });
-                showToast('Body hitbox donor saved.', 'success');
-            } catch (e) {
-                showToast(String(e), 'error');
-            }
+    const serverLoadout = document.getElementById('rlim-server-loadout');
+    if (serverLoadout) {
+        serverLoadout.checked = rlimCfg['RLIM.ServerLoadout.v1'] === '1';
+        serverLoadout.addEventListener('change', async () => {
+            await rlimSave({ 'RLIM.ServerLoadout.v1': serverLoadout.checked ? '1' : '0' });
+            showToast(serverLoadout.checked ? 'Server loadout on. Restart Rocket League to apply it.' : 'Server loadout off.', 'success');
         });
     }
     // Earlier test builds stored these slots under the wrong product-slot index
@@ -10745,6 +10791,7 @@ async function initRlimCfg() {
     });
     sfxVol?.addEventListener('change', () => rlimSave({ 'RLIM.SfxVolume.v1': String(Math.round(Number(sfxVol.value))) }));
     rlimBindBannerControls();
+    rlimBindPing();
     document.getElementById('rlim-menu-bg')?.addEventListener('change', e => rlimSave({ 'RLIM.MenuBG.v1': e.target.value }));
     document.getElementById('rlim-own-banner-pick')?.addEventListener('click', rlimPickOwnBanner);
     document.getElementById('rlim-own-banner-clear')?.addEventListener('click', async () => {

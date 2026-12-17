@@ -143,6 +143,12 @@
     function enhance(input) {
         if (input.dataset.cp) return;
         input.dataset.cp = '1';
+        // An invisible input laid over a button (the paint chips): that button is
+        // already the swatch, so only its click needs taking over.
+        if (input.style.opacity === '0') {
+            input.dataset.cpBare = '1';
+            return;
+        }
         const trigger = document.createElement('button');
         trigger.type = 'button';
         trigger.className = 'cp-trigger';
@@ -163,6 +169,17 @@
         sync();
         trigger.addEventListener('click', () => (open?.trigger === trigger ? close() : show(input, trigger)));
     }
+
+    // The system dialog never opens, whatever clicked the input: the input itself,
+    // a <label> around it, or one the page created after load.
+    document.addEventListener('click', (e) => {
+        const input = e.target;
+        if (!(input instanceof HTMLInputElement) || input.type !== 'color') return;
+        e.preventDefault();
+        enhance(input);
+        const anchor = input.dataset.cpBare ? input.parentElement : input.nextElementSibling;
+        if (open?.trigger !== anchor) show(input, anchor);
+    }, true);
 
     document.addEventListener('pointerdown', (e) => {
         if (open && !open.pop.contains(e.target) && e.target !== open.trigger) {

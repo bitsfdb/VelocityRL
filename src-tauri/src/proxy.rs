@@ -2070,6 +2070,9 @@ async fn handle_forward_intercepted_request(
             .and_then(|c| c.name_spoof.as_ref())
             .filter(|n| n.enabled && !n.display_name.trim().is_empty());
 
+        if is_real_inventory_response(&path.to_ascii_lowercase(), &resp_bytes) {
+            spawn_save_real_inventory(&path, &resp_bytes);
+        }
         let mut final_body = resp_bytes;
         let mut body_modified = false;
         if let Some(next) = crate::fake_friends::patch_friends_reply(&path, &final_body) {
@@ -3311,6 +3314,28 @@ async fn handle_broker_request(
         }
     }
 
+    // The garage asks for the items of an imported preset code. Answered like
+    // the sound report: an empty settings reply.
+    if path_str == "/rlim/cfg" {
+        if let Some(list) = query_param(req.uri().query().unwrap_or_default(), "spawn") {
+            let items = parse_spawn_list(&list);
+            let added = register_spawned_items(&items);
+            crate::applog::event(&format!(
+                "garage import: game asked for {} item(s), {} new",
+                items.len(),
+                added.len()
+            ));
+            return Ok(Response::builder()
+                .status(StatusCode::OK)
+                .header("Content-Type", "text/plain")
+                .header("Content-Length", "0")
+                .header("Cache-Control", "no-store")
+                .header("Connection", "close")
+                .body(full_body(Vec::new()))
+                .unwrap());
+        }
+    }
+
     // The menu asks which scene to show every time it loads. Sent through
     // /rlim/cfg so the game's callback reads the answer as a setting.
     if path_str == "/rlim/cfg" && query_param(req.uri().query().unwrap_or_default(), "menubg").is_some() {
@@ -3933,6 +3958,9 @@ async fn handle_broker_request(
         }
     };
 
+    if is_real_inventory_response(&path_and_query.to_ascii_lowercase(), &resp_bytes) {
+        spawn_save_real_inventory(&path_and_query, &resp_bytes);
+    }
     let mut out_body = resp_bytes;
     let mut patched = false;
 
@@ -4781,6 +4809,10 @@ pub async fn patch_ws_frame_binary(frame: &[u8], from_server: bool) -> (Vec<u8>,
         .iter()
         .any(|k| product_svc.contains(k));
     if is_products && !is_claim_or_reward {
+        if is_inventory_list {
+            // body_part is the frame as the server sent it
+            spawn_save_real_inventory(&product_svc, body_part);
+        }
         let spawned_items = load_active_spawned_items(cfg_opt.as_ref());
         if is_inventory_list && (!spawned_items.is_empty() || !spawned_title_ids().is_empty()) {
             let (new_body, changed) = patch_player_products_json(&current_body, &spawned_items);
@@ -5637,6 +5669,97 @@ fn extract_and_save_real_skills(body: &[u8]) {
         "proxy: saved {} playlists to real_skill.json",
         file_data.skills.len()
     ));
+}
+
+/// True for a reply that carries the account's full product list (not a claim,
+/// a reward or a loadout slice).
+fn is_real_inventory_response(svc_lower: &str, body: &[u8]) -> bool {
+    if svc_lower.contains("getplayerproducts") || svc_lower.contains("getuserproducts") {
+        return true;
+    }
+    let partial = [
+        "reward", "claimentitlement", "drop", "unlockcontainer", "tradein", "purchase", "ecom",
+        "loadout",
+    ]
+    .iter()
+    .any(|k| svc_lower.contains(k));
+    !partial && find_bytes(body, b"\"ProductData\"").is_some()
+}
+
+fn inventory_product_array(root: &serde_json::Value) -> Option<&Vec<serde_json::Value>> {
+    let result = root.get("Result");
+    for holder in [result, Some(root)].into_iter().flatten() {
+        for key in ["ProductData", "Products", "PlayerProducts"] {
+            if let Some(a) = holder.get(key).and_then(|v| v.as_array()) {
+                return Some(a);
+            }
+        }
+    }
+    result.and_then(|r| r.as_array()).or_else(|| root.as_array())
+}
+
+/// Saves the account's real inventory reply to `real_inventory.json`, byte for
+/// byte as PsyNet sent it. Call it on the upstream body BEFORE anything edits
+/// it; the file is a separate copy and is never changed or sent to the game.
+fn spawn_save_real_inventory(service: &str, body: &[u8]) {
+    let body = body.to_vec();
+    // no query string: it can carry account IDs
+    let service = service.split('?').next().unwrap_or_default().to_string();
+    let _ = tauri::async_runtime::spawn_blocking(move || save_real_inventory(&service, &body));
+}
+
+/// How many products the reply lists (0 = not an inventory, so don't save it).
+fn count_products(body: &[u8]) -> usize {
+    serde_json::from_slice::<serde_json::Value>(body)
+        .ok()
+        .and_then(|root| inventory_product_array(&root).map(|a| a.len()))
+        .unwrap_or(0)
+}
+
+fn save_real_inventory(service: &str, body: &[u8]) {
+    let count = count_products(body);
+    if count == 0 {
+        return;
+    }
+    let path = crate::psynet::config_dir().join("real_inventory.json");
+    if std::fs::read(&path).is_ok_and(|old| old == body) {
+        return;
+    }
+    // Write to a temp file first so a crash mid-write can't leave a torn file.
+    let tmp = path.with_extension("json.tmp");
+    if std::fs::write(&tmp, body).is_err() || std::fs::rename(&tmp, &path).is_err() {
+        let _ = std::fs::remove_file(&tmp);
+        return;
+    }
+    crate::applog::event(&format!("proxy: saved {count} real products from '{service}' to real_inventory.json (untouched)"));
+}
+
+#[cfg(test)]
+mod real_inventory_tests {
+    use super::*;
+
+    fn body(products: &str) -> Vec<u8> {
+        format!(r#"{{"Result":{{"ProductData":{products}}}}}"#).into_bytes()
+    }
+
+    #[test]
+    fn counts_every_product_the_server_sent() {
+        // no guessing by timestamp: the reply is real because it is captured unedited
+        assert_eq!(count_products(&body(r#"[{"ProductID":1,"AddedTimestamp":1700000000},{"ProductID":2}]"#)), 2);
+        assert_eq!(count_products(b"not json"), 0);
+        assert_eq!(count_products(br#"{"Result":{"Skills":[]}}"#), 0);
+        assert_eq!(count_products(&body("[]")), 0);
+    }
+
+    #[test]
+    fn only_full_inventory_replies_are_captured() {
+        let with_data = br#"{"Result":{"ProductData":[]}}"#;
+        assert!(is_real_inventory_response("products/getplayerproducts", b"{}"));
+        assert!(is_real_inventory_response("", with_data));
+        assert!(!is_real_inventory_response("products/claimentitlements", with_data));
+        assert!(!is_real_inventory_response("products/getloadoutproducts", with_data));
+        assert!(!is_real_inventory_response("matchmaking/reward", with_data));
+    }
 }
 
 #[derive(Clone)]
@@ -9733,3 +9856,26 @@ mod tests;
 #[path = "../local_tests/proxy/runtime_regression_tests.rs"]
 mod runtime_regression_tests;
 
+/// `ID.PAINT` pairs separated by commas. A loadout holds at most 15 items.
+fn parse_spawn_list(list: &str) -> Vec<(i32, i32)> {
+    list.split(',')
+        .filter_map(|item| {
+            let (id, paint) = item.split_once('.')?;
+            let (id, paint) = (id.parse::<i32>().ok()?, paint.parse::<i32>().ok()?);
+            (id > 0 && (0..=30).contains(&paint)).then_some((id, paint))
+        })
+        .take(15)
+        .collect()
+}
+
+#[cfg(test)]
+mod spawn_list_tests {
+    use super::parse_spawn_list;
+
+    #[test]
+    fn reads_pairs_and_drops_junk() {
+        assert_eq!(parse_spawn_list("4284.3,386.0,x,5.99,0.1,32.0"), vec![(4284, 3), (386, 0), (32, 0)]);
+        assert!(parse_spawn_list("").is_empty());
+        assert_eq!(parse_spawn_list(&"7.0,".repeat(40)).len(), 15);
+    }
+}

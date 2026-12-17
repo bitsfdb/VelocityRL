@@ -12,8 +12,35 @@ use tauri::{Emitter, Manager};
 
 static BOT_CHECK_TX: Mutex<Option<oneshot::Sender<bool>>> = Mutex::new(None);
 
+/// `Epic|<account id>|0` or `Steam|<steam64>|0`, as the game names a player.
+fn lobby_player(entry: &str) -> Option<(&'static str, &str)> {
+    let mut parts = entry.split('|');
+    let platform = if parts.next()?.eq_ignore_ascii_case("steam") { "steam" } else { "epic" };
+    parts.next().filter(|id| !id.is_empty()).map(|id| (platform, id))
+}
+
+/// Looks everyone up at once, answers the waiting match, then notes the bots.
+async fn check_lobby(app: tauri::AppHandle, player_ids: Vec<String>) {
+    let lookups = player_ids.iter().map(|entry| {
+        let app = app.clone();
+        async move {
+            let (platform, id) = lobby_player(entry)?;
+            let check = bot_check_player(app, platform.to_string(), id.to_string()).await.ok()?;
+            Some((entry.clone(), check))
+        }
+    });
+    let results: Vec<_> = futures_util::future::join_all(lookups).await.into_iter().flatten().collect();
+    let top = results.iter().map(|(_, c)| c.score).fold(0.0, f64::max);
+    resolve_bot_check(top >= BOT_THRESHOLD, Some(top));
+    for (entry, check) in results {
+        if check.score >= BOT_THRESHOLD {
+            log_bot_player(entry, check.score, check.platform.clone(), check.handle.clone());
+        }
+    }
+}
+
 /// Called from proxy.rs when a ReservationsReadyMessage arrives.
-/// Emits `bot-lobby` to the hidden TRN window, holds for up to 3s, returns true = bot detected.
+/// Scores everyone in the lobby, holds for up to 3s, returns true = bot detected.
 pub async fn hold_and_check(player_ids: Vec<String>) -> bool {
     let app = match crate::proxy::get_app_handle() {
         Some(h) => h,
@@ -26,7 +53,7 @@ pub async fn hold_and_check(player_ids: Vec<String>) -> bool {
         *lock = Some(tx);
     }
 
-    let _ = app.emit("bot-lobby", &player_ids);
+    tauri::async_runtime::spawn(check_lobby(app, player_ids));
 
     match tokio::time::timeout(std::time::Duration::from_secs(3), rx).await {
         Ok(Ok(detected)) => detected,
@@ -868,4 +895,17 @@ async fn check_match(player_ids: Vec<String>) {
         return;
     }
     run_check(player_ids, test, auto).await;
+}
+
+#[cfg(test)]
+mod lobby_tests {
+    use super::lobby_player;
+
+    #[test]
+    fn reads_platform_and_account() {
+        assert_eq!(lobby_player("Steam|7656|0"), Some(("steam", "7656")));
+        assert_eq!(lobby_player("Epic|abc|0"), Some(("epic", "abc")));
+        assert_eq!(lobby_player("Epic||0"), None);
+        assert_eq!(lobby_player("junk"), None);
+    }
 }
