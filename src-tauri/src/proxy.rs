@@ -1334,12 +1334,27 @@ pub async fn start_native_proxy() -> Result<(), String> {
 
     let acceptor = create_tls_acceptor()?;
 
+    // Linux: a normal user may not listen on 443 until root allows it, and the
+    // game has to trust our certificate. Ask once, now, before the bind below
+    // would fail (the prompt can take as long as the user needs).
+    #[cfg(target_os = "linux")]
+    {
+        match tauri::async_runtime::spawn_blocking(crate::psynet::prepare_listen_environment).await {
+            Ok(Ok(())) => {}
+            Ok(Err(e)) => {
+                crate::applog::event(&format!("proxy: system preparation failed: {e}"));
+                return Err(e);
+            }
+            Err(e) => return Err(format!("system preparation failed: {e}")),
+        }
+    }
+
     let listener_v4 = match tokio::net::TcpListener::bind("127.0.0.1:443").await {
         Ok(l) => l,
         Err(e) => {
             #[cfg(target_os = "linux")]
             let msg = if e.kind() == std::io::ErrorKind::PermissionDenied {
-                "Failed to bind 127.0.0.1:443 (Permission denied). To allow port 443 on Linux, run: sudo sysctl -w net.ipv4.ip_unprivileged_port_start=80".to_string()
+                "Failed to bind 127.0.0.1:443 (Permission denied). VelocityRL could not get permission to use port 443. Run 'velocity-rl --setup' once, or start it again and approve the administrator prompt.".to_string()
             } else {
                 format!("Failed to bind 127.0.0.1:443: {e}")
             };

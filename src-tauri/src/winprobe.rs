@@ -215,18 +215,26 @@ pub fn terminate_process(pid: u32) -> bool {
     true
 }
 
+/// Ask the process to quit (SIGTERM) and give it a moment to clean up; only a
+/// process that ignores that is killed.
 #[cfg(target_os = "linux")]
 pub fn terminate_process(pid: u32) -> bool {
-    if pid == 0 || pid == std::process::id() {
+    if pid <= 1 || pid == std::process::id() {
         return false;
     }
+    let start = crate::linux_env::process_start_ticks(pid);
     unsafe {
-        if libc::kill(pid as i32, libc::SIGTERM) == 0 {
-            let _ = libc::kill(pid as i32, libc::SIGKILL);
+        if libc::kill(pid as i32, libc::SIGTERM) != 0 {
+            return false;
+        }
+    }
+    for _ in 0..20 {
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        if !crate::linux_env::process_alive(pid, start) {
             return true;
         }
     }
-    false
+    unsafe { libc::kill(pid as i32, libc::SIGKILL) == 0 }
 }
 
 #[cfg(not(any(windows, target_os = "linux")))]
@@ -424,9 +432,26 @@ pub fn process_name(_pid: u32) -> Option<String> {
     None
 }
 
+/// Does a process called `candidate` count as one of the wanted programs?
+///
+/// Linux cuts a process's `comm` name to 15 characters, so `RocketLeague.exe`
+/// shows up as `RocketLeague.ex`; that cut-off form is accepted, any other
+/// partial match is not (a substring test would also hit unrelated programs).
+#[cfg(target_os = "linux")]
+pub(crate) fn name_matches(candidate: &str, wanted: &[String]) -> bool {
+    let c = candidate.to_ascii_lowercase();
+    if c.is_empty() {
+        return false;
+    }
+    wanted.iter().any(|w| {
+        c == *w || (c.len() == 15 && w.len() > 15 && w.starts_with(c.as_str()))
+    })
+}
+
 #[cfg(target_os = "linux")]
 pub fn find_process_any(names: &[&str]) -> Option<(u32, String)> {
     let wanted: Vec<String> = names.iter().map(|n| n.to_ascii_lowercase()).collect();
+    let me = std::process::id();
     let proc_dir = std::fs::read_dir("/proc").ok()?;
     for entry in proc_dir.flatten() {
         let Ok(file_name) = entry.file_name().into_string() else {
@@ -435,18 +460,27 @@ pub fn find_process_any(names: &[&str]) -> Option<(u32, String)> {
         let Ok(pid) = file_name.parse::<u32>() else {
             continue;
         };
+        if pid == me {
+            continue;
+        }
+        // The name Linux reports (Wine sets it to the game's file name) ...
         if let Some(name) = process_name(pid) {
-            let lower = name.to_ascii_lowercase();
-            if wanted.iter().any(|w| lower == *w || lower.contains(w) || w.contains(&lower)) {
+            if name_matches(&name, &wanted) {
                 return Some((pid, name));
             }
         }
-        if let Ok(cmdline) = std::fs::read(format!("/proc/{pid}/cmdline")) {
-            let cmdline_str = String::from_utf8_lossy(&cmdline).to_ascii_lowercase();
-            for w in &wanted {
-                if cmdline_str.contains(w.as_str()) {
-                    let name = process_name(pid).unwrap_or_else(|| w.clone());
-                    return Some((pid, name));
+        // ... or a Windows program started by Wine/Proton, which carries its
+        // own path as an argument.
+        let comm = std::fs::read_to_string(format!("/proc/{pid}/comm")).unwrap_or_default();
+        let comm = comm.trim().to_ascii_lowercase();
+        if comm.starts_with("wine") || comm.starts_with("proton") || comm.ends_with("preloader") {
+            if let Ok(cmdline) = std::fs::read(format!("/proc/{pid}/cmdline")) {
+                for arg in cmdline.split(|&b| b == 0) {
+                    let arg = String::from_utf8_lossy(arg);
+                    let base = arg.rsplit(['/', '\\']).next().unwrap_or("");
+                    if name_matches(base, &wanted) {
+                        return Some((pid, base.to_string()));
+                    }
                 }
             }
         }
@@ -478,6 +512,25 @@ pub fn flush_dns_cache() -> bool {
     unsafe { DnsFlushResolverCache() != 0 }
 }
 
+/// `/proc/net/tcp{,6}` local address field: does it cover 127.0.0.1:443?
+/// (all addresses, IPv4 loopback, IPv6 any/loopback or an IPv4-mapped loopback)
+#[cfg(target_os = "linux")]
+pub(crate) fn listens_on_loopback_443(local_addr: &str) -> bool {
+    let Some((addr, port)) = local_addr.split_once(':') else { return false };
+    if !port.eq_ignore_ascii_case("01BB") {
+        return false;
+    }
+    matches!(
+        addr.to_ascii_uppercase().as_str(),
+        "00000000"                           // 0.0.0.0
+            | "0100007F"                     // 127.0.0.1
+            | "00000000000000000000000000000000" // ::
+            | "00000000000000000000000001000000" // ::1
+            | "0000000000000000FFFF00000100007F" // ::ffff:127.0.0.1
+            | "0000000000000000FFFF000000000000" // ::ffff:0.0.0.0
+    )
+}
+
 #[cfg(target_os = "linux")]
 pub fn loopback_443_owner() -> Option<u32> {
     let mut inodes: Vec<u64> = Vec::new();
@@ -490,7 +543,7 @@ pub fn loopback_443_owner() -> Option<u32> {
                 }
                 let local_addr = parts[1];
                 let state = parts[3];
-                if state == "0A" && local_addr.ends_with(":01BB") {
+                if state == "0A" && listens_on_loopback_443(local_addr) {
                     if let Ok(inode) = parts[9].parse::<u64>() {
                         inodes.push(inode);
                     }
@@ -534,82 +587,24 @@ pub fn loopback_443_owner() -> Option<u32> {
     None
 }
 
+/// glibc reads /etc/hosts on every lookup, so only caching daemons need a
+/// nudge. Nothing is restarted: a flush request is enough, and it is silently
+/// skipped when the daemon is not there or not ours to signal.
 #[cfg(target_os = "linux")]
 pub fn flush_dns_cache() -> bool {
-    // 1. systemd-resolved (systemd)
-    let _ = std::process::Command::new("resolvectl")
-        .arg("flush-caches")
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .status();
-    let _ = std::process::Command::new("systemd-resolve")
-        .arg("--flush-caches")
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .status();
-
-    // 2. NetworkManager (Debian, Ubuntu, Fedora, Arch, OpenSUSE)
-    let _ = std::process::Command::new("nmcli")
-        .args(["general", "reload", "dns-full"])
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .status();
-
-    // 3. nscd / unscd (glibc Name Service Cache Daemon)
-    let _ = std::process::Command::new("nscd")
-        .args(["-i", "hosts"])
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .status();
-    let _ = std::process::Command::new("unscd")
-        .args(["-i", "hosts"])
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .status();
-
-    // 4. dnsmasq (SIGHUP triggers cache flush)
-    let _ = std::process::Command::new("pkill")
-        .args(["-HUP", "-x", "dnsmasq"])
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .status();
-
-    // 5. OpenRC (Alpine Linux, Gentoo, Artix)
-    let _ = std::process::Command::new("rc-service")
-        .args(["--ifexists", "dnsmasq", "restart"])
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .status();
-    let _ = std::process::Command::new("rc-service")
-        .args(["--ifexists", "nscd", "restart"])
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .status();
-
-    // 6. Runit (Void Linux)
-    let _ = std::process::Command::new("sv")
-        .args(["restart", "nscd"])
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .status();
-    let _ = std::process::Command::new("sv")
-        .args(["hup", "dnsmasq"])
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .status();
-
-    // 7. SysVinit / Debian service fallback
-    let _ = std::process::Command::new("service")
-        .args(["dnsmasq", "restart"])
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .status();
-    let _ = std::process::Command::new("service")
-        .args(["nscd", "restart"])
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .status();
-
+    use std::process::{Command, Stdio};
+    let quiet = |cmd: &str, args: &[&str]| {
+        let _ = Command::new(cmd)
+            .args(args)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
+    };
+    quiet("resolvectl", &["flush-caches"]); // systemd-resolved
+    quiet("nscd", &["-i", "hosts"]); // glibc name service cache
+    quiet("unscd", &["-i", "hosts"]);
+    quiet("pkill", &["-HUP", "-x", "dnsmasq"]); // dnsmasq drops its cache on SIGHUP
     true
 }
 
@@ -673,3 +668,48 @@ pub fn refresh_wininet_settings() {
 
 #[cfg(not(windows))]
 pub fn refresh_wininet_settings() {}
+
+#[cfg(all(test, target_os = "linux"))]
+mod linux_tests {
+    use super::*;
+
+    fn wanted() -> Vec<String> {
+        ["rocketleague.exe", "rocketleague_eac.exe", "rocketleague"].iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn exact_names_and_the_15_character_cut_match() {
+        let w = wanted();
+        assert!(name_matches("RocketLeague.exe", &w));
+        assert!(name_matches("rocketleague", &w));
+        // Linux shortens the process name to 15 characters.
+        assert!(name_matches("RocketLeague.ex", &w));
+        assert!(name_matches("RocketLeague_EA", &w)); // 15-character cut of rocketleague_eac.exe
+        assert!(!name_matches("RocketLeague_EAC", &w)); // Linux never reports 16 characters
+    }
+
+    #[test]
+    fn unrelated_names_do_not_match() {
+        let w = wanted();
+        for n in ["", "sh", "e", "le", "bash", "rocketleague.exe.log", "myrocketleague", "tail", "RocketLeague.e"] {
+            assert!(!name_matches(n, &w), "{n} must not match");
+        }
+    }
+
+    #[test]
+    fn only_loopback_listeners_count_for_port_443() {
+        assert!(listens_on_loopback_443("0100007F:01BB"));
+        assert!(listens_on_loopback_443("00000000:01bb"));
+        assert!(listens_on_loopback_443("00000000000000000000000001000000:01BB"));
+        assert!(listens_on_loopback_443("0000000000000000FFFF00000100007F:01BB"));
+        // a LAN address, another port, garbage
+        assert!(!listens_on_loopback_443("0501A8C0:01BB"));
+        assert!(!listens_on_loopback_443("0100007F:0050"));
+        assert!(!listens_on_loopback_443("nonsense"));
+    }
+
+    #[test]
+    fn this_process_is_not_found_as_rocket_league() {
+        assert!(find_process_any(&["definitely-not-a-real-program.exe"]).is_none());
+    }
+}

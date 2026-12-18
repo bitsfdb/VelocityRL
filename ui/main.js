@@ -3544,6 +3544,7 @@ async function handleSaveSettings() {
     document.getElementById('install-chooser').style.display = 'none';
     showToast(dir ? 'Settings saved' : 'Game path cleared', 'success');
     refreshPaletteStatus();
+    if (dir && dir !== (existing.game_dir || '')) installApiFilesForNewGameDir();
 }
 
 async function handleCancelSettings() {
@@ -3575,6 +3576,30 @@ function installBuildText(install) {
     return install.version ? `Build ${install.version}` : 'Build unknown';
 }
 
+// A newly chosen game folder gets its API files right away (startup only does
+// this when a folder was already saved), so the game accepts the local PsyNet URL.
+async function installApiFilesForNewGameDir() {
+    try {
+        const res = await invoke('ensure_game_patches');
+        if (!res) return;
+        if (res.status === 'Success') {
+            showToast('Pre-patched game files verified & updated.', 'success');
+        } else if (res.status === 'Deferred') {
+            showToast('Close Rocket League, then use Settings → Install API Files to verify this build.', 'warning', 6000);
+        } else if (res.status === 'VersionMismatch') {
+            const localV = res.details?.local_version || 'Unknown';
+            const serverV = res.details?.server_version || 'Unknown';
+            showToast(`RL Version Mismatch: Game ${localV} vs API ${serverV}. API installation blocked to prevent game instability.`, 'warning', 9000);
+        } else if (res.status === 'Failed') {
+            showToast(res.details?.error || 'API verification failed. No new files installed.', 'error', 9000);
+        }
+        refreshPaletteStatus();
+        await updateGamePatchStatusUI();
+    } catch (e) {
+        console.warn('API install after game dir change:', e);
+    }
+}
+
 async function saveDetectedInstall(install) {
     document.getElementById('game-dir').value = install.path;
     const existing = await invoke('get_config').catch(() => ({}));
@@ -3584,6 +3609,7 @@ async function saveDetectedInstall(install) {
     container.style.display = 'none';
     showToast(`${install.label} install saved`, 'success');
     refreshPaletteStatus();
+    installApiFilesForNewGameDir();
 }
 
 // Ask before saving a detected install: detection can pick an outdated copy
@@ -3662,6 +3688,7 @@ async function handleBrowse() {
         await invoke('save_config', { config: { ...existing, game_dir: finalDir } }).catch(() => {});
         showToast('Game path selected and saved', 'success');
         refreshPaletteStatus();
+        installApiFilesForNewGameDir();
     }
 }
 

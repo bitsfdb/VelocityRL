@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE policyconfig PUBLIC "-//freedesktop//DTD PolicyKit Policy Configuration 1.0//EN"
+ "http://www.freedesktop.org/standards/PolicyKit/1.0/policyconfig.dtd">
+<!--
+  Lets `pkexec /usr/bin/velocity-rl --root-helper <pid>` show a clear message and
+  remember the authorization for a few minutes, instead of the generic
+  "run this program as the super user" prompt.
+
+  The helper is not a general root shell: it accepts three requests (map a fixed
+  list of Rocket League host names to 127.0.0.1, trust the certificate built
+  into the program, allow ports 80/443 for normal users) and undoes them when
+  VelocityRL closes. See src/linux_sys.rs.
+-->
+<policyconfig>
+  <vendor>VelocityRL</vendor>
+  <vendor_url>https://github.com/bitsfdb/VelocityRL</vendor_url>
+
+  <action id="com.velocityrl.app.helper">
+    <description>Let VelocityRL redirect Rocket League to its local proxy</description>
+    <message>VelocityRL needs administrator rights to point Rocket League at its local proxy. It undoes this when it closes.</message>
+    <defaults>
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>auth_admin</allow_inactive>
+      <allow_active>auth_admin_keep</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/bin/velocity-rl</annotate>
+    <annotate key="org.freedesktop.policykit.exec.allow_gui">false</annotate>
+  </action>
+</policyconfig>

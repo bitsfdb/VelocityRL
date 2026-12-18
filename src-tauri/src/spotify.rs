@@ -5,17 +5,23 @@
  * Licensed under the GNU General Public License v3.0.
  * unauthorized rebranding or stripping of this copyright notice is strictly prohibited.
  */
-//! Now-playing data from the Windows media session (SMTC), plus a tiny
-//! always-on-top player. Works with the Spotify desktop app,
-//! Spotify in a browser, and any other app that exposes a media session.
+//! Now-playing data from the system media session, plus a tiny always-on-top
+//! player. Works with the Spotify desktop app, Spotify in a browser, and any
+//! other app that exposes a media session.
 //!
-//! A long-lived PowerShell helper polls the session once a second and prints
+//! Windows: a long-lived PowerShell helper polls the SMTC session and prints
 //! one JSON object per line; a reader thread keeps the latest value in memory.
 //! Controls spawn short one-shot PowerShell calls.
+//!
+//! Linux: the same information comes from the MPRIS D-Bus interface that
+//! Spotify, browsers and most players publish; see the `mpris` module.
 
 use serde::{Deserialize, Serialize};
+#[cfg(windows)]
 use std::io::{BufRead, BufReader};
+#[cfg(windows)]
 use std::path::PathBuf;
+#[cfg(windows)]
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{LazyLock, Mutex};
@@ -44,6 +50,7 @@ pub struct NowPlaying {
     /// Cover as base64, sent by the helper only when it changes. Kept out of
     /// the once-a-second snapshot; the page asks for it through `spotify_art`.
     #[serde(default, skip_serializing)]
+    #[cfg_attr(not(windows), allow(dead_code))]
     pub art: Option<String>,
     /// Bumped whenever the cover changes.
     #[serde(default)]
@@ -52,8 +59,10 @@ pub struct NowPlaying {
 
 static STATE: LazyLock<Mutex<NowPlaying>> = LazyLock::new(|| Mutex::new(NowPlaying::default()));
 static ART: LazyLock<Mutex<(u64, String)>> = LazyLock::new(|| Mutex::new((0, String::new())));
+#[cfg(windows)]
 static HELPER: LazyLock<Mutex<Option<Child>>> = LazyLock::new(|| Mutex::new(None));
 
+#[cfg(windows)]
 const POLL_SCRIPT: &str = r#"
 param([int]$ParentPid = 0)
 $ErrorActionPreference = "Stop"
@@ -127,6 +136,7 @@ while ($true) {
 }
 "#;
 
+#[cfg(windows)]
 const CONTROL_SCRIPT: &str = r#"
 param([string]$Action = "toggle")
 $ErrorActionPreference = "Stop"
@@ -149,10 +159,12 @@ try {
 } catch {}
 "#;
 
+#[cfg(windows)]
 fn script_dir() -> PathBuf {
     crate::psynet::config_dir().join("spotify")
 }
 
+#[cfg(windows)]
 fn write_script(name: &str, body: &str) -> Result<PathBuf, String> {
     let dir = script_dir();
     std::fs::create_dir_all(&dir).map_err(|e| format!("Could not create {}: {e}", dir.display()))?;
@@ -171,9 +183,7 @@ fn hide_console(cmd: &mut Command) {
     cmd.creation_flags(CREATE_NO_WINDOW);
 }
 
-#[cfg(not(windows))]
-fn hide_console(_cmd: &mut Command) {}
-
+#[cfg(windows)]
 fn spawn_powershell(args: &[&str]) -> Result<Child, String> {
     let mut cmd = Command::new("powershell.exe");
     cmd.args(["-NoProfile", "-ExecutionPolicy", "Bypass"])
@@ -184,6 +194,7 @@ fn spawn_powershell(args: &[&str]) -> Result<Child, String> {
     cmd.spawn().map_err(|e| format!("Could not start PowerShell: {e}"))
 }
 
+#[cfg(windows)]
 /// Start the poller if it is not already running (or if it died).
 pub fn ensure_helper() {
     let Ok(mut guard) = HELPER.lock() else { return };
@@ -238,6 +249,32 @@ pub fn ensure_helper() {
     });
 }
 
+#[cfg(target_os = "linux")]
+pub fn ensure_helper() {
+    mpris::ensure_running();
+}
+
+#[cfg(target_os = "linux")]
+pub fn control(action: &str) -> Result<(), String> {
+    let method = match action {
+        "play" => "Play",
+        "pause" => "Pause",
+        "toggle" => "PlayPause",
+        "next" => "Next",
+        "prev" => "Previous",
+        _ => return Err("Unknown media action".into()),
+    };
+    mpris::control(method)
+}
+
+#[cfg(not(any(windows, target_os = "linux")))]
+pub fn ensure_helper() {}
+
+#[cfg(not(any(windows, target_os = "linux")))]
+pub fn control(_action: &str) -> Result<(), String> {
+    Err("Media controls are not available on this platform".into())
+}
+
 /// Latest snapshot (never blocks on PowerShell: the reader thread fills it).
 pub fn now_playing() -> NowPlaying {
     ensure_helper();
@@ -255,6 +292,7 @@ pub fn spotify_art() -> String {
     format!("data:image/{kind};base64,{data}")
 }
 
+#[cfg(windows)]
 /// Send a media control command: play, pause, toggle, next, prev.
 pub fn control(action: &str) -> Result<(), String> {
     let action = match action {
@@ -271,6 +309,16 @@ pub fn control(action: &str) -> Result<(), String> {
 }
 
 /// Stop the poller (called on app exit).
+#[cfg(target_os = "linux")]
+pub fn shutdown() {
+    mpris::stop();
+}
+
+#[cfg(not(any(windows, target_os = "linux")))]
+pub fn shutdown() {}
+
+/// Stop the poller (called on app exit).
+#[cfg(windows)]
 pub fn shutdown() {
     if let Ok(mut guard) = HELPER.lock() {
         if let Some(mut child) = guard.take() {
@@ -337,9 +385,14 @@ fn follow_game(win: &tauri::WebviewWindow) {
     }
 }
 
+/// Linux: no portable way to ask which window is in front (Wayland does not
+/// allow it), so the player is shown while Rocket League is running.
 #[cfg(not(windows))]
 fn follow_game(win: &tauri::WebviewWindow) {
-    let _ = if WANTED.load(Ordering::SeqCst) { win.show() } else { win.hide() };
+    let show = WANTED.load(Ordering::SeqCst) && crate::psynet::rocket_league_running();
+    if win.is_visible().unwrap_or(false) != show {
+        let _ = if show { win.show() } else { win.hide() };
+    }
 }
 
 fn watch(app: tauri::AppHandle) {
@@ -391,7 +444,18 @@ pub fn spotify_set_opacity(app: tauri::AppHandle, percent: u8) {
             SetLayeredWindowAttributes(hwnd as _, 0, alpha, LWA_ALPHA);
         });
     }
-    #[cfg(not(windows))]
+    #[cfg(target_os = "linux")]
+    if let Some(win) = app.get_webview_window(WINDOW) {
+        use gtk::prelude::WidgetExt;
+        let alpha = f64::from(percent.clamp(20, 100)) / 100.0;
+        let target = win.clone();
+        let _ = win.run_on_main_thread(move || {
+            if let Ok(w) = target.gtk_window() {
+                w.set_opacity(alpha);
+            }
+        });
+    }
+    #[cfg(not(any(windows, target_os = "linux")))]
     let _ = (app, percent);
 }
 
@@ -431,4 +495,264 @@ pub async fn spotify_close_window(app: tauri::AppHandle) -> Result<(), String> {
         win.hide().map_err(|e| e.to_string())?;
     }
     Ok(())
+}
+
+
+#[cfg(target_os = "linux")]
+mod mpris {
+    //! Now-playing from MPRIS (`org.mpris.MediaPlayer2.*` on the session bus).
+    use super::{NowPlaying, ART, STATE};
+    use base64::Engine;
+    use std::collections::HashMap;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::time::Duration;
+    use zbus::blocking::{fdo::DBusProxy, Connection, Proxy};
+    use zbus::zvariant::{OwnedValue, Value};
+
+    const PREFIX: &str = "org.mpris.MediaPlayer2.";
+    const PATH: &str = "/org/mpris/MediaPlayer2";
+    const PLAYER: &str = "org.mpris.MediaPlayer2.Player";
+    const ROOT: &str = "org.mpris.MediaPlayer2";
+
+    static RUNNING: AtomicBool = AtomicBool::new(false);
+    static STOP: AtomicBool = AtomicBool::new(false);
+
+    pub fn stop() {
+        STOP.store(true, Ordering::SeqCst);
+    }
+
+    pub fn ensure_running() {
+        if RUNNING.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        STOP.store(false, Ordering::SeqCst);
+        std::thread::spawn(|| {
+            poll();
+            RUNNING.store(false, Ordering::SeqCst);
+            crate::applog::event("spotify: MPRIS poller stopped");
+        });
+    }
+
+    fn inner<'a, 'b>(v: &'a Value<'b>) -> &'a Value<'b> {
+        match v {
+            Value::Value(b) => inner(b),
+            other => other,
+        }
+    }
+
+    fn text(v: &Value) -> String {
+        match inner(v) {
+            Value::Str(s) => s.to_string(),
+            Value::Array(a) => a
+                .iter()
+                .filter_map(|x| match inner(x) {
+                    Value::Str(s) => Some(s.to_string()),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+                .join(", "),
+            _ => String::new(),
+        }
+    }
+
+    fn micros(v: &Value) -> Option<f64> {
+        Some(match inner(v) {
+            Value::I64(n) => *n as f64,
+            Value::U64(n) => *n as f64,
+            Value::I32(n) => f64::from(*n),
+            Value::U32(n) => f64::from(*n),
+            Value::F64(n) => *n,
+            _ => return None,
+        })
+    }
+
+    fn string_of(md: &HashMap<String, OwnedValue>, key: &str) -> String {
+        md.get(key).map(|v| text(v)).unwrap_or_default()
+    }
+
+    /// Bus names of the media players currently running.
+    fn player_names(conn: &Connection) -> Result<Vec<String>, String> {
+        let bus = DBusProxy::new(conn).map_err(|e| e.to_string())?;
+        let names = bus.list_names().map_err(|e| e.to_string())?;
+        Ok(names.iter().map(|n| n.to_string()).filter(|n| n.starts_with(PREFIX)).collect())
+    }
+
+    fn read_all(conn: &Connection) -> Result<Vec<(String, Reading)>, String> {
+        Ok(player_names(conn)?
+            .into_iter()
+            .filter_map(|n| read(conn, &n).map(|r| (n, r)))
+            .collect())
+    }
+
+    struct Reading {
+        np: NowPlaying,
+        art_url: String,
+        playing: bool,
+    }
+
+    fn read(conn: &Connection, name: &str) -> Option<Reading> {
+        let player = Proxy::new(conn, name.to_string(), PATH, PLAYER).ok()?;
+        let status: String = player.get_property("PlaybackStatus").ok()?;
+        let md: HashMap<String, OwnedValue> = player.get_property("Metadata").unwrap_or_default();
+        let pos_us: i64 = player.get_property("Position").unwrap_or(0);
+        let dur_us = md.get("mpris:length").and_then(|v| micros(v)).unwrap_or(0.0);
+        let app = Proxy::new(conn, name.to_string(), PATH, ROOT)
+            .ok()
+            .and_then(|p| p.get_property::<String>("Identity").ok())
+            .unwrap_or_else(|| name.trim_start_matches(PREFIX).to_string());
+        let dur = (dur_us / 1e6 * 10.0).round() / 10.0;
+        let pos = ((pos_us.max(0) as f64) / 1e6 * 10.0).round() / 10.0;
+        let playing = status == "Playing";
+        Some(Reading {
+            np: NowPlaying {
+                title: string_of(&md, "xesam:title"),
+                artist: string_of(&md, "xesam:artist"),
+                album: string_of(&md, "xesam:album"),
+                status,
+                pos: if dur > 0.0 { pos.min(dur) } else { pos },
+                dur,
+                app,
+                art: None,
+                art_seq: 0,
+            },
+            art_url: string_of(&md, "mpris:artUrl"),
+            playing,
+        })
+    }
+
+    /// Spotify first (so a video in a browser does not take the player over),
+    /// then whatever is playing, then anything.
+    fn pick(mut readings: Vec<(String, Reading)>) -> Option<Reading> {
+        let rank = |(name, r): &(String, Reading)| {
+            let spotify = name.to_ascii_lowercase().contains("spotify");
+            (!(spotify), !r.playing)
+        };
+        readings.sort_by_key(rank);
+        readings.into_iter().next().map(|(_, r)| r)
+    }
+
+    fn percent_decode(s: &str) -> Vec<u8> {
+        let b = s.as_bytes();
+        let mut out = Vec::with_capacity(b.len());
+        let mut i = 0;
+        while i < b.len() {
+            if b[i] == b'%' && i + 2 < b.len() {
+                // Work on bytes: slicing the str could cut a multi-byte character.
+                let hex = std::str::from_utf8(&b[i + 1..i + 3]).ok().and_then(|h| u8::from_str_radix(h, 16).ok());
+                if let Some(v) = hex {
+                    out.push(v);
+                    i += 3;
+                    continue;
+                }
+            }
+            out.push(b[i]);
+            i += 1;
+        }
+        out
+    }
+
+    /// The cover as base64, or empty when there is none (or it is too large).
+    fn cover(url: &str) -> String {
+        const MAX: usize = 3 * 1024 * 1024;
+        let bytes: Option<Vec<u8>> = if let Some(path) = url.strip_prefix("file://") {
+            let decoded = percent_decode(path);
+            std::str::from_utf8(&decoded).ok().and_then(|p| std::fs::read(p).ok())
+        } else if url.starts_with("http://") || url.starts_with("https://") {
+            let url = url.to_string();
+            tauri::async_runtime::block_on(async move {
+                let client = reqwest::Client::builder().timeout(Duration::from_secs(5)).build().ok()?;
+                let resp = client.get(url).send().await.ok()?.error_for_status().ok()?;
+                resp.bytes().await.ok().map(|b| b.to_vec())
+            })
+        } else {
+            None
+        };
+        match bytes {
+            Some(b) if !b.is_empty() && b.len() <= MAX => base64::engine::general_purpose::STANDARD.encode(b),
+            _ => String::new(),
+        }
+    }
+
+    fn publish(mut np: NowPlaying, art: Option<String>) {
+        if let Ok(mut a) = ART.lock() {
+            if let Some(new) = art {
+                *a = (a.0 + 1, new);
+            }
+            np.art_seq = a.0;
+        }
+        if let Ok(mut state) = STATE.lock() {
+            *state = np;
+        }
+    }
+
+    fn poll() {
+        let mut conn: Option<Connection> = None;
+        let mut last_art_url = String::new();
+        while !STOP.load(Ordering::SeqCst) {
+            if conn.is_none() {
+                conn = Connection::session().ok();
+            }
+            let mut reading: Option<Reading> = None;
+            let mut lost = false;
+            if let Some(c) = &conn {
+                match read_all(c) {
+                    Ok(found) => reading = pick(found),
+                    Err(_) => lost = true,
+                }
+            }
+            if lost {
+                conn = None;
+            }
+            match reading {
+                Some(r) => {
+                    let art = if r.art_url != last_art_url {
+                        last_art_url = r.art_url.clone();
+                        Some(cover(&r.art_url))
+                    } else {
+                        None
+                    };
+                    publish(r.np, art);
+                }
+                None => publish(NowPlaying::default(), None),
+            }
+            std::thread::sleep(Duration::from_millis(800));
+        }
+    }
+
+    pub fn control(method: &str) -> Result<(), String> {
+        let conn = Connection::session().map_err(|e| format!("no D-Bus session: {e}"))?;
+        let found = read_all(&conn)?;
+        let target = {
+            let rank = |(name, r): &(String, Reading)| {
+                (!name.to_ascii_lowercase().contains("spotify"), !r.playing)
+            };
+            let mut sorted = found;
+            sorted.sort_by_key(rank);
+            sorted.into_iter().next().map(|(n, _)| n)
+        };
+        let Some(name) = target else { return Ok(()) };
+        let player = Proxy::new(&conn, name, PATH, PLAYER).map_err(|e| e.to_string())?;
+        player.call_method(method, &()).map(|_| ()).map_err(|e| e.to_string())
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn percent_decoding_handles_spaces_and_edges() {
+            assert_eq!(percent_decode("/a%20b/c.png"), b"/a b/c.png");
+            assert_eq!(percent_decode("100%"), b"100%");
+            assert_eq!(percent_decode("%zz%41"), b"%zzA");
+            assert_eq!(percent_decode("%4"), b"%4");
+        }
+
+        #[test]
+        fn values_are_read_through_variant_wrappers() {
+            let v = Value::Value(Box::new(Value::Str("x".into())));
+            assert_eq!(text(&v), "x");
+            assert_eq!(micros(&Value::U64(2_000_000)), Some(2_000_000.0));
+            assert_eq!(micros(&Value::Str("no".into())), None);
+        }
+    }
 }

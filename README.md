@@ -1,10 +1,10 @@
 # VelocityRL
 
-The all-in-one customization app for Rocket League (Windows). Spawn items, run in-game presets, swap your look for the server, show ranks and MMR, change names, paints, maps and more. Most changes are client-side; your spoofed name and loadout are what others see.
+The all-in-one customization app for Rocket League (Windows and Linux). Spawn items, run in-game presets, swap your look for the server, show ranks and MMR, change names, paints, maps and more. Most changes are client-side; your spoofed name and loadout are what others see.
 
 ![Downloads](https://img.shields.io/github/downloads/bitsfdb/velocityrl/total?style=for-the-badge&color=5865F2&labelColor=111111)
 ![Release](https://img.shields.io/github/v/release/bitsfdb/velocityrl?style=for-the-badge&color=e0e0e0&labelColor=111111)
-![Platform](https://img.shields.io/badge/Platform-Windows-111111?style=for-the-badge&logo=windows&logoColor=00d9ff)
+![Platform](https://img.shields.io/badge/Platform-Windows%20%7C%20Linux-111111?style=for-the-badge&logo=linux&logoColor=00d9ff)
 
 ## A Thank you to the following users & translators
 
@@ -91,6 +91,28 @@ VelocityRL is available in 9 languages:
 3. VelocityRL downloads the game files it needs and keeps itself up to date.
 
 > **Note:** old VelocityRL preset codes from before 2.4.0 no longer import. Presets now live in the game.
+
+### Linux
+
+VelocityRL runs natively on Linux; Rocket League runs under Proton/Wine as usual. It finds the game in Steam (Proton), Heroic, Lutris, Bottles and plain Wine prefixes.
+
+1. Install the `.deb`, `.rpm` or `.AppImage` from the [Releases](https://github.com/bitsfdb/VelocityRL/releases) page. You need `polkit` (installed on most desktops) and, for the copy buttons, `wl-clipboard` (Wayland) or `xclip` (X11).
+2. Start VelocityRL **as your normal user**, not with `sudo`. Your settings live in `~/.config/VelocityRL`.
+3. It asks for your password **once per session** (a standard polkit prompt). That is needed to point Rocket League at the local proxy, which means three things, all undone when VelocityRL closes (or if it crashes):
+   - `/etc/hosts` gets a few `127.0.0.1 … # VelocityRL` lines (every other line is left exactly as it was);
+   - normal users may use ports 80 and 443 (the value is put back afterwards);
+   - the VelocityRL certificate is trusted system-wide, so the game accepts the local proxy (removed again afterwards).
+4. Start Rocket League while VelocityRL is open. Close Rocket League before closing VelocityRL.
+
+If anything is ever left behind (power loss while it was running, say), this puts everything back and removes the certificate:
+
+```
+velocity-rl --recover
+```
+
+`velocity-rl --setup` makes the port and certificate changes permanent, so those two no longer need to be redone each session (you are still asked once for `/etc/hosts`). `--recover` undoes that too.
+
+Not tested, and likely to need extra setup: the Flatpak and Snap builds of Steam (their sandbox may not see the host's `/etc/hosts` or certificate store). The Spotify overlay shows while Rocket League is running; whether a Wayland compositor keeps it above a fullscreen game depends on the compositor, so borderless windowed mode is the safe choice.
 
 ## Credits
 

@@ -18,12 +18,37 @@ use sha2::{Digest, Sha256};
 const KEEP: usize = 40;
 const EVERY: Duration = Duration::from_secs(300);
 
+#[cfg(not(target_os = "linux"))]
 fn save_dir() -> Option<PathBuf> {
     let profile = std::env::var_os("USERPROFILE")?;
     let dir = PathBuf::from(profile)
         .join("Documents").join("My Games").join("Rocket League")
         .join("TAGame").join("SaveDataEpic").join("DBE_Production");
     dir.is_dir().then_some(dir)
+}
+
+/// Linux: the save lives inside the Wine/Proton prefix the game runs in. When
+/// more than one prefix has one (Steam and Epic, say), the most recently
+/// written is the one being played.
+#[cfg(target_os = "linux")]
+fn save_dir() -> Option<PathBuf> {
+    let mut best: Option<(std::time::SystemTime, PathBuf)> = None;
+    for docs in crate::linux_env::all_documents_dirs() {
+        for sub in ["SaveDataEpic", "SaveData"] {
+            let dir = docs.join("My Games/Rocket League/TAGame").join(sub).join("DBE_Production");
+            let Ok(entries) = std::fs::read_dir(&dir) else { continue };
+            let newest = entries
+                .flatten()
+                .filter(|e| e.file_name().to_string_lossy().ends_with(".save"))
+                .filter_map(|e| e.metadata().ok()?.modified().ok())
+                .max()
+                .unwrap_or(std::time::SystemTime::UNIX_EPOCH);
+            if best.as_ref().map_or(true, |(t, _)| newest > *t) {
+                best = Some((newest, dir));
+            }
+        }
+    }
+    best.map(|(_, d)| d)
 }
 
 fn backup_dir() -> PathBuf {

@@ -30,6 +30,10 @@ pub mod psynet;
 pub mod upk;
 pub mod workshop;
 pub mod winprobe;
+#[cfg(target_os = "linux")]
+pub mod linux_env;
+#[cfg(target_os = "linux")]
+pub mod linux_sys;
 pub mod proxy;
 pub mod features;
 pub mod savedata;
@@ -1304,11 +1308,11 @@ async fn get_launch_on_startup(app: tauri::AppHandle) -> Result<bool, String> {
     }
     #[cfg(target_os = "linux")]
     {
-        for home in crate::psynet::candidate_user_homes() {
-            let desktop = home.join(".config/autostart/velocityrl.desktop");
-            if desktop.exists() {
-                return Ok(true);
-            }
+        if crate::linux_env::config_home()
+            .map(|c| c.join("autostart/velocityrl.desktop").exists())
+            .unwrap_or(false)
+        {
+            return Ok(true);
         }
         if let Ok(cfg) = get_config(app).await {
             if cfg.launch_on_startup {
@@ -1348,17 +1352,31 @@ async fn set_launch_on_startup(app: tauri::AppHandle, enable: bool) -> Result<()
     }
     #[cfg(target_os = "linux")]
     {
-        let homes = crate::psynet::candidate_user_homes();
-        let target_home = homes.into_iter().next().unwrap_or_else(|| PathBuf::from(std::env::var("HOME").unwrap_or_default()));
-        let autostart_dir = target_home.join(".config/autostart");
+        let autostart_dir = crate::linux_env::config_home()
+            .ok_or("cannot find your configuration folder")?
+            .join("autostart");
         let desktop_file = autostart_dir.join("velocityrl.desktop");
 
         if enable {
-            let exe = std::env::current_exe().map_err(|e| e.to_string())?;
-            let _ = std::fs::create_dir_all(&autostart_dir);
+            // An AppImage's own mount point disappears when it exits; its file stays.
+            let exe = std::env::var_os("APPIMAGE")
+                .map(PathBuf::from)
+                .filter(|p| p.is_file())
+                .map(Ok)
+                .unwrap_or_else(std::env::current_exe)
+                .map_err(|e| e.to_string())?;
+            // Desktop Entry quoting: backslash-escape the characters special inside quotes.
+            let quoted: String = exe
+                .to_string_lossy()
+                .chars()
+                .flat_map(|c| match c {
+                    '"' | '`' | '$' | '\\' => vec!['\\', c],
+                    other => vec![other],
+                })
+                .collect();
+            std::fs::create_dir_all(&autostart_dir).map_err(|e| e.to_string())?;
             let content = format!(
-                "[Desktop Entry]\nType=Application\nName=VelocityRL\nExec=\"{}\"\nHidden=false\nNoDisplay=false\nX-GNOME-Autostart-enabled=true\nTerminal=false\nCategories=Game;Utility;\n",
-                exe.display()
+                "[Desktop Entry]\nType=Application\nName=VelocityRL\nExec=\"{quoted}\"\nHidden=false\nNoDisplay=false\nX-GNOME-Autostart-enabled=true\nTerminal=false\nCategories=Game;Utility;\n"
             );
             std::fs::write(&desktop_file, content).map_err(|e| e.to_string())?;
         } else if desktop_file.exists() {
@@ -2357,11 +2375,99 @@ fn copy_to_clipboard(text: String) -> Result<(), String> {
         let _ = child.wait();
         Ok(())
     }
-    #[cfg(not(windows))]
+    #[cfg(target_os = "linux")]
+    {
+        linux_clipboard_set("text/plain", text.as_bytes())
+    }
+    #[cfg(not(any(windows, target_os = "linux")))]
     {
         let _ = text;
-        Err("clipboard is Windows-only".into())
+        Err("clipboard is not supported on this platform".into())
     }
+}
+
+/// Put `data` on the Linux clipboard as `mime` using whichever clipboard tool
+/// the desktop has (`wl-copy` on Wayland, `xclip`/`xsel` on X11).
+#[cfg(target_os = "linux")]
+fn linux_clipboard_set(mime: &str, data: &[u8]) -> Result<(), String> {
+    use std::io::Write;
+    use std::process::{Command, Stdio};
+    let is_text = mime == "text/plain";
+    let wayland = std::env::var_os("WAYLAND_DISPLAY").is_some();
+    let mut tools: Vec<(&str, Vec<&str>)> = Vec::new();
+    let wl: Vec<&str> = if is_text { vec![] } else { vec!["--type", mime] };
+    if wayland {
+        tools.push(("wl-copy", wl.clone()));
+    }
+    tools.push(("xclip", vec!["-selection", "clipboard", "-t", mime, "-i"]));
+    if is_text {
+        tools.push(("xsel", vec!["--clipboard", "--input"]));
+    }
+    if !wayland {
+        tools.push(("wl-copy", wl));
+    }
+    let mut last_err = String::new();
+    for (tool, args) in tools {
+        let spawned = Command::new(tool)
+            .args(&args)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn();
+        let mut child = match spawned {
+            Ok(c) => c,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(e) => {
+                last_err = format!("{tool}: {e}");
+                continue;
+            }
+        };
+        if let Some(mut stdin) = child.stdin.take() {
+            if let Err(e) = stdin.write_all(data) {
+                last_err = format!("{tool}: {e}");
+                let _ = child.kill();
+                continue;
+            }
+        }
+        // These tools hand the selection to a background copy of themselves and
+        // exit. One that stays in the foreground is serving the selection: done.
+        for _ in 0..20 {
+            match child.try_wait() {
+                Ok(Some(status)) if !status.success() => {
+                    last_err = format!("{tool} failed ({status})");
+                    break;
+                }
+                Ok(Some(_)) => return Ok(()),
+                Ok(None) => std::thread::sleep(std::time::Duration::from_millis(50)),
+                Err(e) => {
+                    last_err = format!("{tool}: {e}");
+                    break;
+                }
+            }
+        }
+        if matches!(child.try_wait(), Ok(None)) {
+            return Ok(());
+        }
+    }
+    if last_err.is_empty() {
+        Err("no clipboard tool found: install wl-clipboard (Wayland) or xclip (X11)".into())
+    } else {
+        Err(last_err)
+    }
+}
+
+/// `file:///path` URI for the clipboard (percent-encoded as the spec requires).
+#[cfg(target_os = "linux")]
+fn file_uri(path: &Path) -> String {
+    use std::os::unix::ffi::OsStrExt;
+    let mut out = String::from("file://");
+    for &b in path.as_os_str().as_bytes() {
+        match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' | b'/' => out.push(b as char),
+            _ => out.push_str(&format!("%{b:02X}")),
+        }
+    }
+    out
 }
 
 /// Put a single file on the Windows clipboard as a real file (CF_HDROP), so it
@@ -3227,47 +3333,10 @@ pub fn user_rl_logs_dir() -> Option<PathBuf> {
     }
     #[cfg(target_os = "linux")]
     {
-        let homes = crate::psynet::candidate_user_homes();
-        for home_path in &homes {
-            let mut prefixes = vec![
-                home_path.join(".local/share/Steam/steamapps/compatdata/252950/pfx/drive_c"),
-                home_path.join(".steam/steam/steamapps/compatdata/252950/pfx/drive_c"),
-                home_path.join(".steam/root/steamapps/compatdata/252950/pfx/drive_c"),
-                home_path.join(".var/app/com.valvesoftware.Steam/data/Steam/steamapps/compatdata/252950/pfx/drive_c"),
-                home_path.join("snap/steam/common/.local/share/Steam/steamapps/compatdata/252950/pfx/drive_c"),
-                home_path.join("Games/Heroic/Prefixes/Rocket League/drive_c"),
-                home_path.join("Games/Heroic/Prefixes/default/Rocket League/drive_c"),
-                home_path.join("Games/Heroic/Prefixes/rocketleague/drive_c"),
-                home_path.join("Games/Heroic/Prefixes/rocketleague/pfx/drive_c"),
-                home_path.join(".var/app/com.heroicgameslauncher.hgl/Prefixes/Rocket League/drive_c"),
-                home_path.join("Games/rocketleague/drive_c"),
-                home_path.join("Games/rocket-league/drive_c"),
-                home_path.join("Games/epic-games-store/drive_c"),
-                home_path.join(".wine/drive_c"),
-            ];
-
-            // Add Bottles prefixes
-            for b_dir in &[
-                home_path.join(".local/share/bottles/bottles"),
-                home_path.join(".var/app/com.usebottles.bottles/data/bottles/bottles"),
-            ] {
-                if let Ok(entries) = std::fs::read_dir(b_dir) {
-                    for entry in entries.flatten() {
-                        prefixes.push(entry.path().join("drive_c"));
-                    }
-                }
-            }
-
-            for pfx in &prefixes {
-                let users_dir = pfx.join("users");
-                if let Ok(entries) = std::fs::read_dir(&users_dir) {
-                    for u in entries.flatten() {
-                        let log_cand = u.path().join("Documents/My Games/Rocket League/TAGame/Logs");
-                        if log_cand.exists() {
-                            return Some(log_cand);
-                        }
-                    }
-                }
+        for docs in crate::linux_env::all_documents_dirs() {
+            let logs = docs.join("My Games/Rocket League/TAGame/Logs");
+            if logs.exists() {
+                return Some(logs);
             }
         }
     }
@@ -3492,6 +3561,16 @@ async fn export_diagnostics(app: tauri::AppHandle) -> Result<String, String> {
                 .unwrap_or(false);
         }
         if !copied {
+            applog::event("diagnostics: could not copy the zip to the clipboard");
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    {
+        // The file itself (what a file manager's "copy" does), so it can be
+        // pasted into a chat; the path is also what the UI shows.
+        let uri = format!("{}\r\n", file_uri(&zip_path));
+        if linux_clipboard_set("text/uri-list", uri.as_bytes()).is_err() {
             applog::event("diagnostics: could not copy the zip to the clipboard");
         }
     }
@@ -3736,6 +3815,14 @@ async fn detect_game_dir() -> Result<Vec<DetectedInstall>, String> {
                 let cooked = sa.join("common/rocketleague/TAGame/CookedPCConsole");
                 if cooked.join("TAGame.upk").exists() {
                     add_unique(&mut results, "Steam", cooked.to_string_lossy().into_owned());
+                }
+            }
+
+            // Epic Games Launcher for Linux: it records every install folder.
+            for dir in crate::linux_env::epic_rocket_league_dirs(home_path) {
+                let cand = dir.join("TAGame/CookedPCConsole");
+                if cand.join("TAGame.upk").exists() {
+                    add_unique(&mut results, "Epic Games Launcher", cand.to_string_lossy().into_owned());
                 }
             }
 

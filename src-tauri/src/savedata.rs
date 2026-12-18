@@ -172,6 +172,14 @@ pub fn locate_latest_save() -> Result<PathBuf, String> {
         doc_dirs.push(p.join(".wine/drive_c/users/steamuser/Documents"));
     }
 
+    // Linux: every Wine/Proton prefix (Steam, Heroic, Lutris, Bottles).
+    #[cfg(target_os = "linux")]
+    for d in crate::linux_env::all_documents_dirs() {
+        if !doc_dirs.contains(&d) {
+            doc_dirs.push(d);
+        }
+    }
+
     for doc in doc_dirs {
         for sub in &["SaveDataEpic", "SaveData"] {
             let folder = doc.join("My Games").join("Rocket League").join("TAGame").join(sub).join("DBE_Production");
@@ -597,6 +605,20 @@ pub fn ensure_or_create_savedata() -> Result<PathBuf, String> {
         if let Ok(userprofile) = std::env::var("USERPROFILE") {
             let p = PathBuf::from(&userprofile).join("Documents").join("My Games").join("Rocket League").join("TAGame").join("SaveDataEpic").join("DBE_Production");
             target_dir = Some(p);
+        }
+    }
+
+    // Linux: next to where the game keeps its documents, i.e. in its prefix.
+    #[cfg(target_os = "linux")]
+    {
+        let docs = crate::linux_env::all_documents_dirs();
+        let in_prefix = |d: &PathBuf| d.components().any(|c| c.as_os_str() == "drive_c");
+        let pick = docs
+            .iter()
+            .find(|d| in_prefix(d) && d.join("My Games/Rocket League").is_dir())
+            .or_else(|| docs.iter().find(|d| in_prefix(d)));
+        if let Some(d) = pick {
+            target_dir = Some(d.join("My Games/Rocket League/TAGame/SaveDataEpic/DBE_Production"));
         }
     }
 

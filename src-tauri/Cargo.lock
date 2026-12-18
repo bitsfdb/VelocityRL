@@ -5699,7 +5699,7 @@ checksum = "7ba6f5989077681266825251a52748b8c1d8a4ad098cc37e440103d0ea717fc0"
 
 [[package]]
 name = "velocity-rl"
-version = "2.4.0"
+version = "2.5.0"
 dependencies = [
  "ab_glyph",
  "aes",
@@ -5710,6 +5710,7 @@ dependencies = [
  "ctrlc",
  "flate2",
  "futures-util",
+ "gtk",
  "hmac",
  "http-body-util",
  "hyper",
@@ -5742,6 +5743,7 @@ dependencies = [
  "windows 0.61.3",
  "windows-sys 0.59.0",
  "winreg 0.52.0",
+ "zbus",
  "zip 0.6.6",
 ]
 

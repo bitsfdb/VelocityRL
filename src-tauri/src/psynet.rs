@@ -482,6 +482,21 @@ pub(crate) fn find_proxy_dir() -> Result<PathBuf, String> {
         }
     }
 
+    // Linux: ~/.config/VelocityRL/proxy (the counterpart of %APPDATA%\VelocityRL\proxy).
+    // Without this the app would fall through to a directory in /tmp and lose
+    // every setting at the next reboot.
+    #[cfg(target_os = "linux")]
+    if let Some(p) = crate::linux_env::app_state_dir() {
+        // Root (setup/recover/helper) only reads state; creating it would leave
+        // root-owned directories inside the user's home.
+        if !crate::winprobe::is_elevated() {
+            let _ = fs::create_dir_all(&p);
+            static MIGRATE_ONCE: std::sync::Once = std::sync::Once::new();
+            MIGRATE_ONCE.call_once(|| crate::linux_env::migrate_legacy_tmp_state(&p));
+        }
+        return Ok(p);
+    }
+
     if let Some(appdata) = std::env::var_os("APPDATA") {
         let p = PathBuf::from(appdata).join("VelocityRL").join("proxy");
         let _ = fs::create_dir_all(&p);
@@ -794,7 +809,11 @@ pub fn canonical_swaps_paths() -> Vec<PathBuf> {
     if let Some(appdata) = std::env::var_os("APPDATA") {
         paths.push(PathBuf::from(appdata).join("com.velocityrl.app").join("swaps.json"));
     }
-    #[cfg(not(windows))]
+    #[cfg(target_os = "linux")]
+    if let Some(cfg) = crate::linux_env::config_home() {
+        paths.push(cfg.join("com.velocityrl.app").join("swaps.json"));
+    }
+    #[cfg(not(any(windows, target_os = "linux")))]
     if let Some(home) = std::env::var_os("HOME") {
         paths.push(PathBuf::from(home).join(".config").join("com.velocityrl.app").join("swaps.json"));
     }
@@ -1237,7 +1256,7 @@ pub fn active_config_host_pairs() -> Vec<(&'static str, &'static str)> {
     pairs
 }
 
-const HOSTS_MANAGED_MARKERS: &[&str] = &[
+pub(crate) const HOSTS_MANAGED_MARKERS: &[&str] = &[
     "config.psynet.gg",
     "api.rlpp.psynet.gg",
     "ws.rlpp.psynet.gg",
@@ -1245,10 +1264,12 @@ const HOSTS_MANAGED_MARKERS: &[&str] = &[
     "connect.epicgames.dev",
 ];
 
+#[cfg_attr(not(windows), allow(dead_code))]
 fn hosts_line_is_managed(line: &str) -> bool {
     HOSTS_MANAGED_MARKERS.iter().any(|m| line.contains(m))
 }
 
+#[cfg_attr(not(windows), allow(dead_code))]
 fn append_missing_host_pairs(text: &mut String, newline: &str) {
     let pairs = active_config_host_pairs();
     let name_spoof_on = pairs.iter().any(|(_, host)| *host == "api.epicgames.dev");
@@ -1290,7 +1311,7 @@ fn hosts_has_pair(text: &str, ip: &str, host: &str) -> bool {
 /// are often ANSI (non-ASCII comments) or UTF-16 (saved as "Unicode" in
 /// Notepad), and treating them as UTF-8 used to stop the proxy with a false
 /// anti-virus error. The file is always written back as plain UTF-8.
-fn decode_hosts_bytes(bytes: &[u8]) -> String {
+pub(crate) fn decode_hosts_bytes(bytes: &[u8]) -> String {
     if let Some(rest) = bytes.strip_prefix(&[0xEF, 0xBB, 0xBF]) {
         return String::from_utf8_lossy(rest).into_owned();
     }
@@ -1465,262 +1486,130 @@ pub fn clean_system_proxy() {}
 
 #[cfg(target_os = "linux")]
 fn update_linux_wine_proxies(enabled: bool) {
-    let regs = find_candidate_wine_user_regs();
-    if regs.is_empty() {
-        return;
-    }
-    for reg_path in regs {
-        if let Err(e) = sync_wine_user_reg(&reg_path, enabled) {
-            crate::applog::event(&format!(
-                "psynet: failed to sync Wine user.reg proxy ({}): {e}",
-                reg_path.display()
-            ));
-        } else {
-            crate::applog::event(&format!(
+    for reg_path in find_candidate_wine_user_regs() {
+        match sync_wine_user_reg(&reg_path, enabled) {
+            Ok(true) => crate::applog::event(&format!(
                 "psynet: synced Wine user.reg proxy (enabled={enabled}) -> {}",
                 reg_path.display()
-            ));
+            )),
+            Ok(false) => {}
+            Err(e) => crate::applog::event(&format!(
+                "psynet: failed to sync Wine user.reg proxy ({}): {e}",
+                reg_path.display()
+            )),
         }
     }
 }
 
-#[cfg(target_os = "linux")]
-fn collect_wine_prefix_user_regs<F>(v: &serde_json::Value, cands: &mut Vec<PathBuf>, add_if_exists: &F)
-where
-    F: Fn(&mut Vec<PathBuf>, PathBuf),
-{
-    if let Some(p) = v.get("winePrefix").and_then(|p| p.as_str()) {
-        add_if_exists(cands, PathBuf::from(p).join("user.reg"));
-        add_if_exists(cands, PathBuf::from(p).join("pfx/user.reg"));
-    }
-    if let Some(obj) = v.as_object() {
-        for val in obj.values() {
-            if let Some(p) = val.get("winePrefix").and_then(|p| p.as_str()) {
-                add_if_exists(cands, PathBuf::from(p).join("user.reg"));
-                add_if_exists(cands, PathBuf::from(p).join("pfx/user.reg"));
-            }
-        }
-    }
-}
-
+/// Home directories whose Wine/Proton prefixes may be touched: only the
+/// current user's own, unless running as root for recovery.
 #[cfg(target_os = "linux")]
 pub fn candidate_user_homes() -> Vec<PathBuf> {
-    let mut homes: Vec<PathBuf> = Vec::new();
-    let mut add_home = |p: PathBuf| {
-        if p.exists() && !homes.contains(&p) {
-            homes.push(p);
-        }
-    };
-
-    if let Ok(home) = std::env::var("HOME") {
-        add_home(PathBuf::from(home));
-    }
-
-    if let Ok(sudo_user) = std::env::var("SUDO_USER") {
-        let u = sudo_user.trim();
-        if !u.is_empty() && u != "root" {
-            add_home(PathBuf::from("/home").join(u));
-        }
-    }
-
-    if let Ok(doas_user) = std::env::var("DOAS_USER") {
-        let u = doas_user.trim();
-        if !u.is_empty() && u != "root" {
-            add_home(PathBuf::from("/home").join(u));
-        }
-    }
-
-    if let Ok(pkexec_uid) = std::env::var("PKEXEC_UID") {
-        if let Ok(uid) = pkexec_uid.trim().parse::<libc::uid_t>() {
-            if uid != 0 {
-                unsafe {
-                    let pwd = libc::getpwuid(uid);
-                    if !pwd.is_null() && !(*pwd).pw_dir.is_null() {
-                        let dir_str = std::ffi::CStr::from_ptr((*pwd).pw_dir).to_string_lossy();
-                        add_home(PathBuf::from(dir_str.into_owned()));
-                    }
-                }
-            }
-        }
-    }
-
-    if let Ok(entries) = std::fs::read_dir("/home") {
-        for entry in entries.flatten() {
-            let p = entry.path();
-            if p.is_dir() {
-                add_home(p);
-            }
-        }
-    }
-
-    homes
+    crate::linux_env::prefix_search_homes()
 }
 
+/// `user.reg` of every Wine/Proton prefix that could run Rocket League.
 #[cfg(target_os = "linux")]
 fn find_candidate_wine_user_regs() -> Vec<PathBuf> {
-    let mut cands = Vec::new();
-    let add_if_exists = |list: &mut Vec<PathBuf>, p: PathBuf| {
-        if p.is_file() && !list.contains(&p) {
-            list.push(p);
-        }
-    };
-
-    if let Ok(wp) = std::env::var("WINEPREFIX") {
-        let wp_path = Path::new(&wp);
-        add_if_exists(&mut cands, wp_path.join("user.reg"));
-        add_if_exists(&mut cands, wp_path.join("pfx/user.reg"));
-    }
-
-    let homes = candidate_user_homes();
-
-    for h in &homes {
-        // Heroic Launcher prefixes
-        add_if_exists(&mut cands, h.join("Games/Heroic/Prefixes/Rocket League/user.reg"));
-        add_if_exists(&mut cands, h.join("Games/Heroic/Prefixes/default/Rocket League/user.reg"));
-        add_if_exists(&mut cands, h.join("Games/Heroic/Prefixes/rocketleague/user.reg"));
-        add_if_exists(&mut cands, h.join("Games/Heroic/Prefixes/rocketleague/pfx/user.reg"));
-        add_if_exists(&mut cands, h.join(".var/app/com.heroicgameslauncher.hgl/config/heroic/Prefixes/Rocket League/user.reg"));
-        add_if_exists(&mut cands, h.join(".var/app/com.heroicgameslauncher.hgl/Prefixes/Rocket League/user.reg"));
-
-        // Heroic GamesConfig winePrefix (any install path)
-        for cfg_dir in &[
-            h.join(".config/heroic/GamesConfig"),
-            h.join(".var/app/com.heroicgameslauncher.hgl/config/heroic/GamesConfig"),
-        ] {
-            if let Ok(entries) = std::fs::read_dir(cfg_dir) {
-                for entry in entries.flatten() {
-                    let path = entry.path();
-                    if path.extension().and_then(|e| e.to_str()) != Some("json") {
-                        continue;
-                    }
-                    let Ok(raw) = fs::read_to_string(&path) else {
-                        continue;
-                    };
-                    let Ok(v) = serde_json::from_str::<serde_json::Value>(&raw) else {
-                        continue;
-                    };
-                    collect_wine_prefix_user_regs(&v, &mut cands, &add_if_exists);
-                }
-            }
-        }
-
-        // Lutris prefixes
-        add_if_exists(&mut cands, h.join("Games/rocket-league/user.reg"));
-        add_if_exists(&mut cands, h.join("Games/rocketleague/user.reg"));
-        add_if_exists(&mut cands, h.join("Games/epic-games-store/user.reg"));
-
-        // Default Wine
-        add_if_exists(&mut cands, h.join(".wine/user.reg"));
-
-        // Steam Proton prefixes (app 252950)
-        let steam_roots = [
-            h.join(".local/share/Steam"),
-            h.join(".steam/steam"),
-            h.join(".steam/root"),
-            h.join(".var/app/com.valvesoftware.Steam/data/Steam"),
-            h.join("snap/steam/common/.local/share/Steam"),
-        ];
-        for sr in &steam_roots {
-            add_if_exists(&mut cands, sr.join("steamapps/compatdata/252950/pfx/user.reg"));
-            let vdf = sr.join("steamapps/libraryfolders.vdf");
-            if let Ok(content) = std::fs::read_to_string(&vdf) {
-                for line in content.lines() {
-                    let trimmed = line.trim();
-                    if trimmed.starts_with("\"path\"") {
-                        if let Some(p) = trimmed.split('"').nth(3) {
-                            add_if_exists(&mut cands, PathBuf::from(p).join("steamapps/compatdata/252950/pfx/user.reg"));
-                        }
-                    }
-                }
-            }
-        }
-
-        // Bottles
-        for bottles_dir in &[
-            h.join(".local/share/bottles/bottles"),
-            h.join(".var/app/com.usebottles.bottles/data/bottles/bottles"),
-        ] {
-            if let Ok(entries) = std::fs::read_dir(bottles_dir) {
-                for entry in entries.flatten() {
-                    add_if_exists(&mut cands, entry.path().join("user.reg"));
-                    add_if_exists(&mut cands, entry.path().join("pfx/user.reg"));
-                }
-            }
-        }
-    }
-
-    cands
+    crate::linux_env::wine_prefixes()
+        .into_iter()
+        .map(|p| p.join("user.reg"))
+        .filter(|p| p.is_file())
+        .collect()
 }
 
 #[cfg(target_os = "linux")]
-fn sync_wine_user_reg(path: &Path, enabled: bool) -> Result<(), std::io::Error> {
-    let content = fs::read_to_string(path)?;
-    let target_header = "[Software\\\\Microsoft\\\\Windows\\\\CurrentVersion\\\\Internet Settings]";
-    let proxy_port = crate::proxy::SYSTEM_PROXY_PORT;
+const WINE_INET_SECTION: &str = "[Software\\\\Microsoft\\\\Windows\\\\CurrentVersion\\\\Internet Settings]";
 
-    let mut lines: Vec<String> = content.lines().map(|s| s.to_string()).collect();
-    let mut header_idx = None;
-
-    for (i, line) in lines.iter().enumerate() {
-        if line.starts_with(target_header) {
-            header_idx = Some(i);
-            break;
-        }
-    }
-
-    let proxy_lines = if enabled {
+/// The prefix's `user.reg` text with the WinINet proxy switched on or off, or
+/// `None` when it already says what is wanted (so nothing needs rewriting).
+///
+/// Wine has no PAC support, so on Linux the proxy is a plain `ProxyServer`
+/// with the Epic domains excluded through `ProxyOverride`.
+#[cfg(target_os = "linux")]
+pub(crate) fn render_wine_proxy_reg(content: &str, enabled: bool, port: u16, now_unix: u64) -> Option<String> {
+    let proxy_lines: Vec<String> = if enabled {
         vec![
             "\"ProxyEnable\"=dword:00000001".to_string(),
-            format!("\"ProxyServer\"=\"127.0.0.1:{proxy_port}\""),
-            "\"ProxyOverride\"=\"<local>;*epicgames.com;*.epicgames.com;*ol.epicgames.com;*.ol.epicgames.com;*unrealengine.com;*.unrealengine.com;*hcaptcha.com;*arkoselabs.com;*epicgames.org\"".to_string(),
+            format!("\"ProxyServer\"=\"127.0.0.1:{port}\""),
+            "\"ProxyOverride\"=\"<local>;localhost;127.*;*epicgames.com;*.epicgames.com;*ol.epicgames.com;*.ol.epicgames.com;*unrealengine.com;*.unrealengine.com;*hcaptcha.com;*arkoselabs.com;*epicgames.org\"".to_string(),
         ]
     } else {
         vec!["\"ProxyEnable\"=dword:00000000".to_string()]
     };
+    let ours = |l: &str| {
+        l.starts_with("\"ProxyEnable\"=")
+            || l.starts_with("\"ProxyServer\"=")
+            || l.starts_with("\"ProxyOverride\"=")
+            || l.starts_with("\"AutoConfigURL\"=")
+    };
+    let lines: Vec<&str> = content.lines().collect();
+    let header_idx = lines.iter().position(|l| l.starts_with(WINE_INET_SECTION));
 
-    if let Some(h_idx) = header_idx {
-        let mut section_end = lines.len();
-        for i in (h_idx + 1)..lines.len() {
-            if lines[i].starts_with('[') {
-                section_end = i;
-                break;
+    let out: Vec<String> = match header_idx {
+        Some(h) => {
+            let end = lines[h + 1..]
+                .iter()
+                .position(|l| l.starts_with('['))
+                .map(|i| h + 1 + i)
+                .unwrap_or(lines.len());
+            // Already saying what is wanted (whatever the order): leave the file alone.
+            let mut have: Vec<&str> = lines[h + 1..end].iter().copied().filter(|l| ours(l)).collect();
+            let mut want: Vec<&str> = proxy_lines.iter().map(String::as_str).collect();
+            have.sort_unstable();
+            want.sort_unstable();
+            if have == want {
+                return None;
             }
-        }
-
-        let mut new_section = Vec::new();
-        for i in (h_idx + 1)..section_end {
-            let l = &lines[i];
-            if !l.starts_with("\"ProxyEnable\"=")
-                && !l.starts_with("\"ProxyServer\"=")
-                && !l.starts_with("\"ProxyOverride\"=")
-                && !l.starts_with("\"AutoConfigURL\"=")
-            {
-                new_section.push(l.clone());
+            let mut section: Vec<String> =
+                lines[h + 1..end].iter().filter(|l| !ours(l)).map(|l| l.to_string()).collect();
+            // Keep the section's own values together and put ours after them.
+            // A trailing blank line belongs to the gap before the next section.
+            let mut trailing_blank = 0;
+            while section.last().map(|l| l.is_empty()).unwrap_or(false) {
+                section.pop();
+                trailing_blank += 1;
             }
+            section.extend(proxy_lines);
+            section.extend(std::iter::repeat(String::new()).take(trailing_blank));
+            lines[..=h]
+                .iter()
+                .map(|l| l.to_string())
+                .chain(section)
+                .chain(lines[end..].iter().map(|l| l.to_string()))
+                .collect()
         }
-        for pl in proxy_lines {
-            new_section.push(pl);
+        None if !enabled => return None, // nothing set, nothing to switch off
+        None => {
+            let mut v: Vec<String> = lines.iter().map(|l| l.to_string()).collect();
+            v.push(String::new());
+            v.push(format!("{WINE_INET_SECTION} {now_unix}"));
+            v.extend(proxy_lines);
+            v
         }
-
-        let mut updated = Vec::with_capacity(lines.len() + 4);
-        updated.extend_from_slice(&lines[..=h_idx]);
-        updated.extend(new_section);
-        updated.extend_from_slice(&lines[section_end..]);
-        lines = updated;
-    } else {
-        lines.push(String::new());
-        lines.push(target_header.to_string());
-        lines.extend(proxy_lines);
+    };
+    let mut text = out.join("\n");
+    text.push('\n');
+    let mut original = content.to_string();
+    if !original.ends_with('\n') {
+        original.push('\n');
     }
+    if text == original { None } else { Some(text) }
+}
 
-    let mut output = lines.join("\n");
-    output.push('\n');
-
-    let tmp_path = path.with_extension("reg.tmp");
-    fs::write(&tmp_path, output)?;
-    fs::rename(&tmp_path, path)?;
-
-    Ok(())
+/// Returns whether the file had to change.
+#[cfg(target_os = "linux")]
+fn sync_wine_user_reg(path: &Path, enabled: bool) -> Result<bool, std::io::Error> {
+    let content = fs::read_to_string(path)?;
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    match render_wine_proxy_reg(&content, enabled, crate::proxy::SYSTEM_PROXY_PORT, now) {
+        None => Ok(false),
+        // Same owner and mode as before, even when this runs as root.
+        Some(new_text) => crate::linux_env::write_preserving_owner(path, new_text.as_bytes()).map(|_| true),
+    }
 }
 
 pub fn kill_proxy_on_exit() {
@@ -1731,6 +1620,10 @@ pub fn kill_proxy_on_exit() {
     let _ = revert_config_hosts();
     crate::applog::event("psynet: exit cleanup — hosts reverted");
     crate::proxy::stop_native_proxy(true);
+    // Lets the privileged helper undo the rest (it also does so by itself if
+    // this process is killed before reaching this line).
+    #[cfg(target_os = "linux")]
+    crate::linux_sys::shutdown_helper();
 }
 
 #[cfg(windows)]
@@ -1886,29 +1779,8 @@ pub fn is_ca_installed() -> bool {
 
 #[cfg(target_os = "linux")]
 pub fn is_ca_installed() -> bool {
-    for p in &[
-        "/etc/ca-certificates/trust-source/anchors/velocityrl_ca.crt",
-        "/usr/local/share/ca-certificates/velocityrl_ca.crt",
-        "/etc/pki/ca-trust/source/anchors/velocityrl_ca.crt",
-        "/etc/pki/trust/anchors/velocityrl_ca.crt",
-    ] {
-        if std::path::Path::new(p).exists() {
-            return true;
-        }
-    }
-    for bundle in &[
-        "/etc/ssl/certs/ca-certificates.crt",
-        "/etc/ca-certificates/extracted/tls-ca-bundle.pem",
-        "/etc/pki/tls/certs/ca-bundle.crt",
-        "/etc/ssl/ca-bundle.pem",
-    ] {
-        if let Ok(c) = fs::read_to_string(bundle) {
-            if c.contains("VelocityRL") {
-                return true;
-            }
-        }
-    }
-    false
+    // By content, so a certificate left by an older build does not count.
+    crate::linux_sys::ca_trusted(crate::proxy::ca_cert_bytes())
 }
 
 #[cfg(not(any(windows, target_os = "linux")))]
@@ -1919,57 +1791,6 @@ pub fn is_ca_installed() -> bool {
 /// Public wrapper so lib.rs startup check can log hosts state without re-exporting internals.
 pub fn config_hosts_complete_pub() -> bool {
     config_hosts_complete()
-}
-
-#[cfg(target_os = "linux")]
-#[allow(dead_code)]
-pub fn install_ca_linux() -> Result<(), String> {
-    let ca_bytes = crate::proxy::ca_cert_bytes();
-    let pid = std::process::id();
-    let tmp = std::env::temp_dir().join(format!("velocityrl_ca_{pid}.crt"));
-    if let Err(e) = fs::write(&tmp, ca_bytes) {
-        return Err(format!("Failed to write temp CA: {e}"));
-    }
-
-    let arch_dir = std::path::Path::new("/etc/ca-certificates/trust-source/anchors");
-    let debian_dir = std::path::Path::new("/usr/local/share/ca-certificates");
-    let fedora_dir = std::path::Path::new("/etc/pki/ca-trust/source/anchors");
-
-    let script = if arch_dir.exists() {
-        format!(
-            "cp '{}' /etc/ca-certificates/trust-source/anchors/velocityrl_ca.crt && update-ca-trust",
-            tmp.display()
-        )
-    } else if debian_dir.exists() {
-        format!(
-            "cp '{}' /usr/local/share/ca-certificates/velocityrl_ca.crt && update-ca-certificates",
-            tmp.display()
-        )
-    } else if fedora_dir.exists() {
-        format!(
-            "cp '{}' /etc/pki/ca-trust/source/anchors/velocityrl_ca.crt && update-ca-trust",
-            tmp.display()
-        )
-    } else {
-        format!("trust anchor '{}'", tmp.display())
-    };
-    let full_script = format!(
-        "{script}; sysctl -w net.ipv4.ip_unprivileged_port_start=80 2>/dev/null; echo 'net.ipv4.ip_unprivileged_port_start = 80' > /etc/sysctl.d/50-velocityrl.conf 2>/dev/null"
-    );
-
-    let ok = if crate::winprobe::is_elevated() {
-        std::process::Command::new("sh").args(["-c", &full_script]).status().map(|s| s.success()).unwrap_or(false)
-    } else {
-        std::process::Command::new("pkexec").args(["sh", "-c", &full_script]).status().map(|s| s.success()).unwrap_or(false)
-    };
-
-    let _ = fs::remove_file(&tmp);
-    if ok {
-        crate::applog::event("psynet: CA certificate installed to Linux system trust store");
-        Ok(())
-    } else {
-        Err("Failed to install VelocityRL CA certificate to system store.".into())
-    }
 }
 
 /// Install the CA cert + CRL + config leaf to LocalMachine and CurrentUser stores via an
@@ -2018,7 +1839,9 @@ try {{
 #[allow(dead_code)]
 pub fn install_ca_and_crl_elevated() {
     if !is_ca_installed() {
-        let _ = install_ca_linux();
+        if let Err(e) = crate::linux_sys::request_ca() {
+            crate::applog::event(&format!("startup: CA install failed: {e}"));
+        }
     }
 }
 
@@ -2200,60 +2023,6 @@ pub fn install_ca_direct(target_thumb: &str) -> Result<(), String> {
     }
 }
 
-#[cfg(target_os = "linux")]
-#[allow(dead_code)]
-pub fn write_config_hosts_direct() -> Result<(), String> {
-    let p = hosts_path();
-    let content = match fs::read_to_string(&p) {
-        Ok(c) => c,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
-        Err(e) => {
-            return Err(format!("Failed to read /etc/hosts: {e}"));
-        }
-    };
-
-    let lines: Vec<&str> = content
-        .lines()
-        .filter(|line| !hosts_line_is_managed(line) && !line.contains("::1"))
-        .collect();
-
-    let mut new_text = lines.join("\n");
-    if !new_text.is_empty() && !new_text.ends_with('\n') {
-        new_text.push('\n');
-    }
-    append_missing_host_pairs(&mut new_text, "\n");
-
-    if fs::write(&p, new_text.as_bytes()).is_ok() {
-        crate::applog::event("psynet: /etc/hosts updated directly");
-        let _ = crate::winprobe::flush_dns_cache();
-        return Ok(());
-    }
-
-    let pid = std::process::id();
-    let tmp = std::env::temp_dir().join(format!("vrl_hosts_{pid}"));
-    let _ = fs::write(&tmp, new_text.as_bytes());
-    let cmd = format!(
-        "cp '{}' /etc/hosts && rm -f '{}'; sysctl -w net.ipv4.ip_unprivileged_port_start=80 2>/dev/null; echo 'net.ipv4.ip_unprivileged_port_start = 80' > /etc/sysctl.d/50-velocityrl.conf 2>/dev/null",
-        tmp.display(),
-        tmp.display()
-    );
-
-    let ok = if crate::winprobe::is_elevated() {
-        std::process::Command::new("sh").args(["-c", &cmd]).status().map(|s| s.success()).unwrap_or(false)
-    } else {
-        std::process::Command::new("pkexec").args(["sh", "-c", &cmd]).status().map(|s| s.success()).unwrap_or(false)
-    };
-    let _ = fs::remove_file(&tmp);
-
-    if ok {
-        crate::applog::event("psynet: /etc/hosts updated via pkexec/root");
-        let _ = crate::winprobe::flush_dns_cache();
-        return Ok(());
-    }
-
-    Err("Could not update /etc/hosts. Run: echo -e '127.0.0.1 config.psynet.gg\\n127.0.0.1 api.epicgames.dev' | sudo tee -a /etc/hosts".into())
-}
-
 #[cfg(windows)]
 pub fn write_config_hosts_direct() -> Result<(), String> {
     use std::os::windows::process::CommandExt;
@@ -2413,48 +2182,36 @@ pub fn install_user_ca_direct() {
 #[cfg(not(windows))]
 pub fn install_user_ca_direct() {}
 
+#[cfg(target_os = "linux")]
+fn revert_config_hosts_linux() -> Result<(), String> {
+    if !psynet_hosts_redirected() {
+        return Ok(());
+    }
+    let result = if crate::linux_sys::helper_running() {
+        crate::linux_sys::request_hosts(&[])
+    } else if crate::winprobe::is_elevated() {
+        crate::linux_sys::revert_hosts_as_root()
+    } else {
+        Err("no privileged helper is running".to_string())
+    };
+    match result {
+        Ok(()) => {
+            crate::applog::event("psynet: /etc/hosts reverted");
+            Ok(())
+        }
+        Err(e) => {
+            crate::applog::event(&format!(
+                "psynet: could not revert /etc/hosts ({e}); run 'velocity-rl --recover' as root to reset"
+            ));
+            Ok(())
+        }
+    }
+}
+
 pub fn revert_config_hosts() -> Result<(), String> {
     #[cfg(target_os = "linux")]
     {
-        let p = hosts_path();
-        let Ok(content) = fs::read_to_string(&p) else {
-            return Ok(());
-        };
-        if !content.contains("config.psynet.gg")
-            && !content.contains("rlpp.psynet.gg")
-            && !content.contains("api.epicgames.dev")
-        {
-            return Ok(());
-        }
-        let cleaned: Vec<&str> = content
-            .lines()
-            .filter(|line| !hosts_line_is_managed(line))
-            .collect();
-        let mut new_text = cleaned.join("\n");
-        new_text.push('\n');
-
-        if fs::write(&p, new_text.as_bytes()).is_ok() {
-            crate::applog::event("psynet: /etc/hosts reverted directly");
-            let _ = crate::winprobe::flush_dns_cache();
-            return Ok(());
-        }
-
-        if crate::winprobe::is_elevated() {
-            let pid = std::process::id();
-            let tmp = std::env::temp_dir().join(format!("vrl_hosts_revert_{pid}"));
-            let _ = fs::write(&tmp, new_text.as_bytes());
-            let cmd = format!("cp '{}' /etc/hosts && rm -f '{}'", tmp.display(), tmp.display());
-            let ok = std::process::Command::new("sh").args(["-c", &cmd]).status().map(|s| s.success()).unwrap_or(false);
-            let _ = fs::remove_file(&tmp);
-            if ok {
-                crate::applog::event("psynet: /etc/hosts reverted via root");
-                let _ = crate::winprobe::flush_dns_cache();
-                return Ok(());
-            }
-        }
-
-        crate::applog::event("psynet: /etc/hosts requires root to revert; run 'sudo ./velocity-rl --recover' to reset");
-        Ok(())
+        return revert_config_hosts_linux();
     }
     #[cfg(not(any(windows, target_os = "linux")))]
     {
@@ -2526,100 +2283,28 @@ pub fn ensure_config_hosts() -> Result<bool, String> {
 }
 
 #[cfg(target_os = "linux")]
-static LINUX_ELEVATION_ATTEMPTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-
-#[cfg(target_os = "linux")]
-pub fn setup_linux_system(need_ca: bool, need_hosts: bool) -> Result<(), String> {
-    if !need_ca && !need_hosts {
-        return Ok(());
+fn ensure_config_hosts_linux() -> Result<bool, String> {
+    let hosts_ok = config_hosts_complete();
+    let ca_ok = is_ca_installed();
+    if hosts_ok && ca_ok {
+        crate::applog::event("psynet: config hosts & CA already present on Linux");
+        return Ok(true);
     }
-
-    if LINUX_ELEVATION_ATTEMPTED.swap(true, std::sync::atomic::Ordering::SeqCst) {
-        crate::applog::event("psynet: skipping repeated elevation prompt on Linux. If hosts/CA are missing, run: sudo ./velocity-rl");
-        return Ok(());
+    crate::applog::event(&format!("psynet: Linux hosts_ok={hosts_ok} ca_ok={ca_ok}"));
+    if !ca_ok {
+        crate::linux_sys::request_ca()?;
     }
-
-    let mut parts: Vec<String> = Vec::new();
-
-    // 1. Unprivileged port start
-    parts.push("sysctl -w net.ipv4.ip_unprivileged_port_start=80 2>/dev/null; if [ -d /etc/sysctl.d ]; then echo 'net.ipv4.ip_unprivileged_port_start = 80' > /etc/sysctl.d/50-velocityrl.conf; elif [ -f /etc/sysctl.conf ] && ! grep -q 'ip_unprivileged_port_start' /etc/sysctl.conf; then echo 'net.ipv4.ip_unprivileged_port_start = 80' >> /etc/sysctl.conf; fi 2>/dev/null".into());
-
-    // 2. CA certificate
-    let pid = std::process::id();
-    let tmp_ca = std::env::temp_dir().join(format!("velocityrl_ca_{pid}.crt"));
-    if need_ca {
-        let ca_bytes = crate::proxy::ca_cert_bytes();
-        if let Ok(()) = fs::write(&tmp_ca, ca_bytes) {
-            let arch_dir = std::path::Path::new("/etc/ca-certificates/trust-source/anchors");
-            let debian_dir = std::path::Path::new("/usr/local/share/ca-certificates");
-            let fedora_dir = std::path::Path::new("/etc/pki/ca-trust/source/anchors");
-            let suse_dir = std::path::Path::new("/etc/pki/trust/anchors");
-
-            if arch_dir.exists() {
-                parts.push(format!("cp '{}' /etc/ca-certificates/trust-source/anchors/velocityrl_ca.crt && update-ca-trust", tmp_ca.display()));
-            } else if debian_dir.exists() {
-                parts.push(format!("cp '{}' /usr/local/share/ca-certificates/velocityrl_ca.crt && update-ca-certificates", tmp_ca.display()));
-            } else if fedora_dir.exists() {
-                parts.push(format!("cp '{}' /etc/pki/ca-trust/source/anchors/velocityrl_ca.crt && update-ca-trust", tmp_ca.display()));
-            } else if suse_dir.exists() {
-                parts.push(format!("cp '{}' /etc/pki/trust/anchors/velocityrl_ca.crt && update-ca-certificates", tmp_ca.display()));
-            } else {
-                parts.push(format!("trust anchor '{}'", tmp_ca.display()));
-            }
-            parts.push("which xbps-reconfigure >/dev/null 2>&1 && xbps-reconfigure -f ca-certificates 2>/dev/null || true".into());
-        }
+    if !hosts_ok {
+        let names: Vec<&str> = active_config_host_pairs().into_iter().map(|(_, host)| host).collect();
+        crate::linux_sys::request_hosts(&names)?;
     }
-
-    // 3. /etc/hosts
-    let tmp_hosts = std::env::temp_dir().join(format!("vrl_hosts_{pid}"));
-    if need_hosts {
-        let p = hosts_path();
-        let content = fs::read_to_string(&p).unwrap_or_default();
-        let lines: Vec<&str> = content.lines().filter(|line| !hosts_line_is_managed(line)).collect();
-        let mut new_text = lines.join("\n");
-        if !new_text.is_empty() && !new_text.ends_with('\n') {
-            new_text.push('\n');
-        }
-        append_missing_host_pairs(&mut new_text, "\n");
-        if let Ok(()) = fs::write(&tmp_hosts, new_text.as_bytes()) {
-            parts.push(format!("cp '{}' /etc/hosts", tmp_hosts.display()));
-        }
-    }
-
-    let unified_script = parts.join(" && ");
-    crate::applog::event("psynet: running unified Linux setup via pkexec/root");
-
-    let ok = if crate::winprobe::is_elevated() {
-        std::process::Command::new("sh").args(["-c", &unified_script]).status().map(|s| s.success()).unwrap_or(false)
-    } else {
-        std::process::Command::new("pkexec").args(["sh", "-c", &unified_script]).status().map(|s| s.success()).unwrap_or(false)
-    };
-
-    let _ = fs::remove_file(&tmp_ca);
-    let _ = fs::remove_file(&tmp_hosts);
-
-    if ok {
-        crate::applog::event("psynet: Linux system setup completed successfully");
-        let _ = crate::winprobe::flush_dns_cache();
-        Ok(())
-    } else {
-        crate::applog::event("psynet: elevation was cancelled or failed. You can run 'sudo ./velocity-rl' manually.");
-        Ok(())
-    }
+    Ok(config_hosts_complete())
 }
 
 fn ensure_config_hosts_inner() -> Result<bool, String> {
     #[cfg(target_os = "linux")]
     {
-        let hosts_ok = config_hosts_complete();
-        let ca_ok = is_ca_installed();
-        if hosts_ok && ca_ok {
-            crate::applog::event("psynet: config hosts & CA already present on Linux");
-            return Ok(true);
-        }
-        crate::applog::event(&format!("psynet: Linux hosts_ok={hosts_ok} ca_ok={ca_ok} — attempting one-time setup"));
-        let _ = setup_linux_system(!ca_ok, !hosts_ok);
-        Ok(config_hosts_complete())
+        return ensure_config_hosts_linux();
     }
     #[cfg(not(any(windows, target_os = "linux")))]
     {
@@ -2991,6 +2676,20 @@ pub async fn get_psynet_status(state: State<'_, PsyNetState>) -> Result<PsyNetSt
     Ok(status)
 }
 
+/// Linux: everything that needs root before the proxy can listen — port 443 and
+/// trust in our certificate. One authorization covers it, and later the
+/// /etc/hosts change. Does nothing when it is all in place already.
+#[cfg(target_os = "linux")]
+pub fn prepare_listen_environment() -> Result<(), String> {
+    if !crate::linux_sys::can_bind_loopback(443) {
+        crate::linux_sys::request_ports()?;
+    }
+    if !is_ca_installed() {
+        crate::linux_sys::request_ca()?;
+    }
+    Ok(())
+}
+
 pub async fn prepare_startup_environment() {
     static READY: tokio::sync::OnceCell<()> = tokio::sync::OnceCell::const_new();
     READY.get_or_init(|| async {
@@ -3147,53 +2846,10 @@ pub fn clear_rocket_league_cache() -> Result<usize, String> {
     }
     #[cfg(target_os = "linux")]
     {
-        let homes = candidate_user_homes();
-        for home_path in &homes {
-            let mut prefixes = vec![
-                home_path.join(".local/share/Steam/steamapps/compatdata/252950/pfx/drive_c"),
-                home_path.join(".steam/steam/steamapps/compatdata/252950/pfx/drive_c"),
-                home_path.join(".steam/root/steamapps/compatdata/252950/pfx/drive_c"),
-                home_path.join(".var/app/com.valvesoftware.Steam/data/Steam/steamapps/compatdata/252950/pfx/drive_c"),
-                home_path.join("snap/steam/common/.local/share/Steam/steamapps/compatdata/252950/pfx/drive_c"),
-                home_path.join("Games/Heroic/Prefixes/Rocket League/drive_c"),
-                home_path.join("Games/Heroic/Prefixes/default/Rocket League/drive_c"),
-                home_path.join("Games/Heroic/Prefixes/rocketleague/drive_c"),
-                home_path.join("Games/Heroic/Prefixes/rocketleague/pfx/drive_c"),
-                home_path.join(".var/app/com.heroicgameslauncher.hgl/Prefixes/Rocket League/drive_c"),
-                home_path.join("Games/rocketleague/drive_c"),
-                home_path.join("Games/rocket-league/drive_c"),
-                home_path.join("Games/epic-games-store/drive_c"),
-                home_path.join(".wine/drive_c"),
-            ];
-
-            // Add Bottles prefixes
-            for b_dir in &[
-                home_path.join(".local/share/bottles/bottles"),
-                home_path.join(".var/app/com.usebottles.bottles/data/bottles/bottles"),
-            ] {
-                if let Ok(entries) = std::fs::read_dir(b_dir) {
-                    for entry in entries.flatten() {
-                        prefixes.push(entry.path().join("drive_c"));
-                    }
-                }
-            }
-
-            for pfx in &prefixes {
-                let users_dir = pfx.join("users");
-                if let Ok(entries) = std::fs::read_dir(&users_dir) {
-                    for u in entries.flatten() {
-                        let cand = u.path().join("Documents/My Games/Rocket League/TAGame/Cache");
-                        if cand.is_dir() {
-                            cache_dir_opt = Some(cand);
-                            break;
-                        }
-                    }
-                }
-                if cache_dir_opt.is_some() {
-                    break;
-                }
-            }
-            if cache_dir_opt.is_some() {
+        for docs in crate::linux_env::all_documents_dirs() {
+            let cand = docs.join("My Games/Rocket League/TAGame/Cache");
+            if cand.is_dir() {
+                cache_dir_opt = Some(cand);
                 break;
             }
         }
@@ -3512,3 +3168,64 @@ exit 0
 #[cfg(test)]
 #[path = "../local_tests/psynet/hosts_encoding_tests.rs"]
 mod hosts_encoding_tests;
+
+#[cfg(all(test, target_os = "linux"))]
+mod linux_wine_tests {
+    use super::*;
+
+    const HEAD: &str = "WINE REGISTRY Version 2\n;; All keys relative to \\\\User\\\\S-1-5-21-0-0-0-1000\n\n#arch=win64\n\n";
+    const SECTION: &str = "[Software\\\\Microsoft\\\\Windows\\\\CurrentVersion\\\\Internet Settings] 1700000000\n#time=1d9\n\"MigrateProxy\"=dword:00000001\n";
+
+    fn reg(section_tail: &str) -> String {
+        format!("{HEAD}{SECTION}{section_tail}\n[Software\\\\Other] 1700000001\n\"x\"=\"y\"\n")
+    }
+
+    #[test]
+    fn enabling_adds_the_proxy_and_keeps_everything_else() {
+        let before = reg("");
+        let after = render_wine_proxy_reg(&before, true, 15760, 1).expect("must change");
+        assert!(after.contains("\"ProxyEnable\"=dword:00000001\n"));
+        assert!(after.contains("\"ProxyServer\"=\"127.0.0.1:15760\"\n"));
+        assert!(after.contains("\"MigrateProxy\"=dword:00000001\n"));
+        assert!(after.contains("[Software\\\\Other] 1700000001\n\"x\"=\"y\"\n"));
+        // already as wanted -> nothing to write
+        assert_eq!(render_wine_proxy_reg(&after, true, 15760, 2), None);
+    }
+
+    #[test]
+    fn disabling_removes_everything_this_app_set() {
+        let on = render_wine_proxy_reg(&reg(""), true, 15760, 1).unwrap();
+        let off = render_wine_proxy_reg(&on, false, 15760, 2).expect("must change");
+        assert!(off.contains("\"ProxyEnable\"=dword:00000000\n"));
+        assert!(!off.contains("ProxyServer"));
+        assert!(!off.contains("ProxyOverride"));
+        assert!(off.contains("\"MigrateProxy\"=dword:00000001\n"));
+        assert_eq!(render_wine_proxy_reg(&off, false, 15760, 3), None);
+    }
+
+    #[test]
+    fn a_leftover_pac_setting_is_cleared() {
+        let before = reg("\"AutoConfigURL\"=\"http://127.0.0.1:15760/proxy.pac\"\n");
+        let off = render_wine_proxy_reg(&before, false, 15760, 1).expect("must change");
+        assert!(!off.contains("AutoConfigURL"));
+    }
+
+    #[test]
+    fn disabling_a_prefix_that_never_had_a_proxy_changes_nothing() {
+        assert_eq!(render_wine_proxy_reg(&format!("{HEAD}\n"), false, 15760, 1), None);
+    }
+
+    #[test]
+    fn a_missing_section_is_created_when_enabling() {
+        let after = render_wine_proxy_reg(HEAD, true, 15760, 1700000000).expect("must change");
+        assert!(after.contains("Internet Settings] 1700000000\n\"ProxyEnable\"=dword:00000001"));
+    }
+
+    #[test]
+    fn the_last_section_in_the_file_is_handled() {
+        let before = format!("{HEAD}{SECTION}");
+        let after = render_wine_proxy_reg(&before, true, 15760, 1).expect("must change");
+        assert!(after.ends_with('\n'));
+        assert!(after.contains("ProxyServer"));
+    }
+}
