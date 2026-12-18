@@ -229,6 +229,30 @@ fn default_aliases() -> Vec<String> {
         .iter().map(|s| s.to_string()).collect()
 }
 
+/// At least 16 different names: the user's first (repeats dropped), then default
+/// names they did not list, then numbered ones. Empty when the user listed none.
+pub fn alias_pool(list: &[String]) -> Vec<String> {
+    let mut seen = std::collections::HashSet::new();
+    let mut pool: Vec<String> = list
+        .iter()
+        .map(|a| a.chars().filter(|c| !c.is_control()).take(24).collect::<String>().trim().to_string())
+        .filter(|a| !a.is_empty() && seen.insert(a.to_lowercase()))
+        .collect();
+    if pool.is_empty() {
+        return pool;
+    }
+    let spares = default_aliases().into_iter().chain((1..).map(|n| format!("Player {n}")));
+    for name in spares {
+        if pool.len() >= 16 {
+            break;
+        }
+        if seen.insert(name.to_lowercase()) {
+            pool.push(name);
+        }
+    }
+    pool
+}
+
 impl Default for NameAnonymizerPayload {
     fn default() -> Self {
         Self { enabled: false, aliases: default_aliases(), per_alias: Default::default() }

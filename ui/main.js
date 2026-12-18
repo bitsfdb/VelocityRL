@@ -10726,6 +10726,7 @@ async function rlimWireAnonNames() {
                 payload: { enabled: box.checked, aliases: rlimAnonAliasList(), per_alias: perAlias },
             });
             showToast('Name anonymizer saved', 'success');
+            flashButtonLabel(document.getElementById('rlim-anon-names-save'), 'Saved!');
         } catch (e) {
             showToast(`Could not save names: ${e}`, 'error');
         }

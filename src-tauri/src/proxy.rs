@@ -5698,9 +5698,8 @@ fn inventory_product_array(root: &serde_json::Value) -> Option<&Vec<serde_json::
     result.and_then(|r| r.as_array()).or_else(|| root.as_array())
 }
 
-/// Saves the account's real inventory reply to `real_inventory.json`, byte for
-/// byte as PsyNet sent it. Call it on the upstream body BEFORE anything edits
-/// it; the file is a separate copy and is never changed or sent to the game.
+/// Adds the account's real inventory reply to `real_inventory.json`. Call it on
+/// the upstream body BEFORE anything edits it; the file is never sent to the game.
 fn spawn_save_real_inventory(service: &str, body: &[u8]) {
     let body = body.to_vec();
     // no query string: it can carry account IDs
@@ -5717,21 +5716,55 @@ fn count_products(body: &[u8]) -> usize {
 }
 
 fn save_real_inventory(service: &str, body: &[u8]) {
-    let count = count_products(body);
-    if count == 0 {
+    if count_products(body) == 0 {
         return;
     }
+    // Replies can arrive back to back; the merge reads the file, so one at a time.
+    static SAVING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _guard = SAVING.lock().unwrap_or_else(|e| e.into_inner());
     let path = crate::psynet::config_dir().join("real_inventory.json");
-    if std::fs::read(&path).is_ok_and(|old| old == body) {
+    let old = std::fs::read(&path).unwrap_or_default();
+    let Some((merged, total)) = merge_inventory(&old, body) else {
         return;
-    }
+    };
     // Write to a temp file first so a crash mid-write can't leave a torn file.
     let tmp = path.with_extension("json.tmp");
-    if std::fs::write(&tmp, body).is_err() || std::fs::rename(&tmp, &path).is_err() {
+    if std::fs::write(&tmp, &merged).is_err() || std::fs::rename(&tmp, &path).is_err() {
         let _ = std::fs::remove_file(&tmp);
         return;
     }
-    crate::applog::event(&format!("proxy: saved {count} real products from '{service}' to real_inventory.json (untouched)"));
+    crate::applog::event(&format!("proxy: {total} real products saved after a reply from '{service}'"));
+}
+
+/// Most replies only carry what changed since the last one, so they are merged
+/// into what was saved before. `None` when nothing changed.
+fn merge_inventory(old: &[u8], reply: &[u8]) -> Option<(Vec<u8>, usize)> {
+    let list = |body: &[u8]| {
+        serde_json::from_slice::<serde_json::Value>(body)
+            .ok()
+            .and_then(|root| inventory_product_array(&root).cloned())
+            .unwrap_or_default()
+    };
+    let key = |item: &serde_json::Value| match item.get("InstanceID").and_then(|v| v.as_str()) {
+        Some(id) if !id.is_empty() => id.to_string(),
+        _ => format!("product:{}", item.get("ProductID").map(|v| v.to_string()).unwrap_or_default()),
+    };
+    let saved: std::collections::BTreeMap<String, serde_json::Value> =
+        list(old).into_iter().map(|item| (key(&item), item)).collect();
+    let mut items = saved.clone();
+    for item in list(reply) {
+        if item.get("DeletedTimestamp").and_then(|v| v.as_i64()).is_some_and(|t| t > 0) {
+            items.remove(&key(&item));
+        } else {
+            items.insert(key(&item), item);
+        }
+    }
+    if items == saved {
+        return None;
+    }
+    let total = items.len();
+    let root = serde_json::json!({ "Result": { "ProductData": items.into_values().collect::<Vec<_>>() } });
+    Some((serde_json::to_vec(&root).ok()?, total))
 }
 
 #[cfg(test)]
@@ -5749,6 +5782,17 @@ mod real_inventory_tests {
         assert_eq!(count_products(b"not json"), 0);
         assert_eq!(count_products(br#"{"Result":{"Skills":[]}}"#), 0);
         assert_eq!(count_products(&body("[]")), 0);
+    }
+
+    #[test]
+    fn later_replies_add_to_the_saved_list() {
+        let first = body(r#"[{"ProductID":1,"InstanceID":"a"},{"ProductID":2,"InstanceID":"b"}]"#);
+        let (saved, total) = merge_inventory(b"", &first).unwrap();
+        assert_eq!(total, 2);
+        let delta = body(r#"[{"ProductID":3,"InstanceID":"c","DeletedTimestamp":0},{"ProductID":1,"InstanceID":"a","DeletedTimestamp":5}]"#);
+        let (saved, total) = merge_inventory(&saved, &delta).unwrap();
+        assert_eq!(total, 2);
+        assert!(merge_inventory(&saved, &delta).is_none());
     }
 
     #[test]
@@ -8765,23 +8809,30 @@ fn anon_alias_for(key: &str, cfg: &crate::psynet::NameAnonymizerPayload)
     -> Option<(String, crate::psynet::AliasLoadoutPayload)>
 {
     if !cfg.enabled || cfg.aliases.is_empty() { return None; }
+    let pool = crate::psynet::alias_pool(&cfg.aliases);
+    if pool.is_empty() { return None; }
     let mut map = ANON_ALIASES.lock().ok()?;
     let idx = if let Some(i) = map.get(key) { *i } else {
         // Random alias per player, unique within the session while possible,
         // so lobbies do not get the same few names in the same order every time.
         use rand::Rng;
+        // Every name is taken: start over rather than hand one out twice.
+        if map.len() >= pool.len() {
+            map.clear();
+        }
         let used: std::collections::HashSet<usize> = map.values().copied().collect();
-        let mut free: Vec<usize> = (0..cfg.aliases.len()).filter(|i| !used.contains(i)).collect();
         let mut rng = rand::thread_rng();
-        let i = if free.is_empty() {
-            rng.gen_range(0..cfg.aliases.len())
-        } else {
-            free.swap_remove(rng.gen_range(0..free.len()))
-        };
+        // The user's own names go first, then the spares.
+        let own = cfg.aliases.len().min(pool.len());
+        let mut free: Vec<usize> = (0..own).filter(|i| !used.contains(i)).collect();
+        if free.is_empty() {
+            free = (0..pool.len()).filter(|i| !used.contains(i)).collect();
+        }
+        let i = free.swap_remove(rng.gen_range(0..free.len()));
         map.insert(key.to_string(), i);
         i
     };
-    let alias = cfg.aliases[idx % cfg.aliases.len()].clone();
+    let alias = pool[idx % pool.len()].clone();
     let entry = cfg.per_alias.get(&alias).cloned().unwrap_or_default();
     Some((alias, entry))
 }

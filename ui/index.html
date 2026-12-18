@@ -62,6 +62,10 @@
         </nav>
 
         <div class="sidebar-footer">
+            <div class="nav-item" data-tab="faq-tab">
+                <svg class="nav-icon" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"></circle><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"></path><line x1="12" y1="17" x2="12.01" y2="17"></line></svg>
+                <span>Q&amp;A</span>
+            </div>
             <div class="nav-item" id="website-btn" data-i18n="nav.website">
                 <svg class="nav-icon" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"></circle><line x1="2" y1="12" x2="22" y2="12"></line><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"></path></svg>
                 <span>Website</span>
@@ -1160,7 +1164,7 @@
                         <div class="rlim-choice-block">
                             <span class="rlim-cfg-label">Show MMR for</span>
                             <div id="rlim-mmr-who-grid" class="catalog-grid rlim-choice-grid" role="radiogroup" aria-label="Show MMR for"></div>
-                            <p class="rlim-cfg-note">Anonymized players show their MMR on their anonymized name, so their real name stays hidden.</p>
+                            <p class="rlim-cfg-note">MMR tags do not work with anonymized names. Turn off Anonymize names to see MMR tags, or leave it on to keep names hidden without tags.</p>
                         </div>
                         <div class="rlim-choice-block">
                             <span class="rlim-cfg-label">Your MMR</span>
@@ -1184,7 +1188,7 @@
                                 </span>
                                 <span class="switch-copy">
                                     <span class="switch-title">Anonymize names</span>
-                                    <span class="switch-desc">Each opponent and teammate gets a random name from your list. Works alongside MMR tags.</span>
+                                    <span class="switch-desc">Each opponent and teammate gets a random name from your list. Does not work with MMR tags — turn this off to see them.</span>
                                 </span>
                             </label>
                         </div>
@@ -1517,6 +1521,48 @@
                 </div>
             </div>
 
+
+            <div id="faq-tab" class="tab-content">
+                <h2 class="section-title">Q&amp;A</h2>
+                <div class="faq-list">
+                    <details class="faq-item" name="faq">
+                        <summary>I can't connect to Epic Online Services, or I'm stuck on the title screen</summary>
+                        <p>Close Rocket League and VelocityRL, including from the system tray. Open VelocityRL on its own, wait until the bottom of the window says <strong>bitsfdb</strong> instead of patching, then open Rocket League.</p>
+                    </details>
+                    <details class="faq-item" name="faq">
+                        <summary>Rocket League updated and nothing works</summary>
+                        <p>Close Rocket League and restart VelocityRL. Wait until it has finished patching, then open the game. Right after an update the new files may not be ready yet, so try again later.</p>
+                    </details>
+                    <details class="faq-item" name="faq">
+                        <summary>My titles, name or ranks disappeared</summary>
+                        <p>VelocityRL has to stay open while you play. Open it first, then restart Rocket League.</p>
+                    </details>
+                    <details class="faq-item" name="faq">
+                        <summary>My custom avatar isn't showing</summary>
+                        <p>Leave VelocityRL open and restart Rocket League.</p>
+                    </details>
+                    <details class="faq-item" name="faq">
+                        <summary>Can other players see my spawned items?</summary>
+                        <p>No. Spawned items only show on your screen.</p>
+                    </details>
+                    <details class="faq-item" name="faq">
+                        <summary>How do I play without any changes?</summary>
+                        <p>Close Rocket League and VelocityRL, then start Rocket League without opening VelocityRL. You get the vanilla game.</p>
+                    </details>
+                    <details class="faq-item" name="faq">
+                        <summary>Why do two items show a tick in the garage?</summary>
+                        <p>It can happen after switching presets or between the Client and Server tabs. It's only visual and doesn't change what you have equipped.</p>
+                    </details>
+                    <details class="faq-item" name="faq">
+                        <summary>Can I get banned?</summary>
+                        <p>The chances are extremely slim. To lower them further, turn on <strong>Separate server loadout</strong> in the Spawner tab and set your Server tab in the garage, so only items you own are sent to the server.</p>
+                    </details>
+                    <details class="faq-item" name="faq">
+                        <summary>VelocityRL or the game freezes or crashes</summary>
+                        <p>Open Settings, press <strong>Export Diagnostics</strong> under Troubleshooting, and send us that file with a short note on what you were doing.</p>
+                    </details>
+                </div>
+            </div>
 
             <div id="bot-detector-tab" class="tab-content">
                 <h2 class="section-title">Bot Detector</h2>

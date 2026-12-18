@@ -4739,3 +4739,13 @@ input[type="file"]::file-selector-button {
 .cpp-pop .cp-trigger { width: 26px; height: 26px; min-width: 0; padding: 2px; border-radius: 50%; border: 1px solid rgba(255, 255, 255, 0.25); background: none; }
 .cpp-pop .cp-trigger::after { border-radius: 50%; }
 .cpp-anim-add { width: 24px; height: 24px; padding: 0; border-radius: 50%; border: 1px dashed rgba(255, 255, 255, 0.35); background: none; color: var(--text); font-size: 14px; line-height: 1; cursor: pointer; }
+
+/* Q&A */
+.faq-list { max-width: 760px; width: 100%; }
+.faq-item { border-bottom: 1px solid rgba(255, 255, 255, 0.08); }
+.faq-item summary { display: flex; justify-content: space-between; align-items: center; gap: 16px; padding: 16px 2px; cursor: pointer; list-style: none; font-weight: 500; line-height: 1.45; }
+.faq-item summary::-webkit-details-marker { display: none; }
+.faq-item summary::after { content: ""; flex: none; width: 7px; height: 7px; border-right: 1.5px solid var(--muted); border-bottom: 1.5px solid var(--muted); transform: rotate(45deg); }
+.faq-item[open] summary::after { transform: rotate(225deg); }
+.faq-item p { margin: 0; padding: 0 2px 18px; max-width: 68ch; color: var(--muted); line-height: 1.65; }
+.faq-item strong { color: var(--text); font-weight: 600; }

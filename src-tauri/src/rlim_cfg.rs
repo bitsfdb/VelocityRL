@@ -70,14 +70,9 @@ pub fn push_remove(items: &[(i32, i32)]) {
 }
 
 /// Give the hooks the name-hiding switch and alias list from the Anonymize tab.
-/// Sixteen slots are filled by repeating the list; a player's ID picks one.
+/// Sixteen slots, all different; a player's ID picks one.
 pub fn sync_anon_names(cfg: &crate::psynet::NameAnonymizerPayload) {
-    let aliases: Vec<String> = cfg
-        .aliases
-        .iter()
-        .map(|a| a.chars().filter(|c| !c.is_control()).take(24).collect::<String>().trim().to_string())
-        .filter(|a| !a.is_empty())
-        .collect();
+    let aliases = crate::psynet::alias_pool(&cfg.aliases);
     let on = cfg.enabled && !aliases.is_empty();
     let mut changes = BTreeMap::from([("RLIM.AnonNames.v1".to_string(), if on { "1" } else { "0" }.to_string())]);
     for i in 0..16 {
@@ -141,7 +136,7 @@ fn next_message() -> Option<String> {
     None
 }
 
-pub const KEYS: [&str; 80] = [
+pub const KEYS: [&str; 81] = [
     // Ping shown to you only: "MINMAX" as two 3-digit numbers; empty = real ping.
     "RLIM.Ping.v1",
     // In-game clock: enable toggle and 12 h / 24 h format.
@@ -237,6 +232,8 @@ pub const KEYS: [&str; 80] = [
     "RLIM.ServerLoadout.v1",
     // The account's real items as ",ID:PAINT:INSTANCE" entries. Worked out on load, never saved.
     "RLIM.RealItems.v1",
+    // When this app run started: the game asks for the whole inventory once per value.
+    "RLIM.InvRun.v1",
     // Colour steps ("RRRGGGBBB" each) the custom paint cycles through; empty = still.
     "RLIM.AnimPaint.v1",
 ];
@@ -337,6 +334,7 @@ fn valid_value(key: &str, value: &str) -> bool {
         "RLIM.ServerLoadout.v1" => value == "0" || value == "1",
         "RLIM.AnimPaint.v1" => value.len() <= 720 && value.len() % 9 == 0 && value.bytes().all(|b| b.is_ascii_digit()),
         "RLIM.RealItems.v1" => value.len() <= REAL_ITEMS_MAX && value.bytes().all(|b| b.is_ascii_alphanumeric() || b == b',' || b == b':'),
+        "RLIM.InvRun.v1" => value.len() <= 12 && value.bytes().all(|b| b.is_ascii_digit()),
         "RLIM.Ping.v1" => value.is_empty() || (value.len() == 6 && value.bytes().all(|b| b.is_ascii_digit())),
         // Three "PPRRRGGGBBBIIIII" groups, or empty.
         "RLIM.ForcePaint.v1" => value.is_empty() || (value.len() == 48 && value.bytes().all(|b| b.is_ascii_digit())),
@@ -353,12 +351,13 @@ fn path() -> PathBuf {
 
 /// All settings, with defaults filled in for keys never saved.
 /// Longest list sent to the game, about 1300 items.
-const REAL_ITEMS_MAX: usize = 60_000;
+const REAL_ITEMS_MAX: usize = 300_000;
 
 /// `,ID:PAINT:INSTANCE` for every item in the server's untouched inventory
 /// reply, with a closing comma. The game matches a spawned item against it.
+/// One entry per product and paint: duplicates of an item add nothing.
 fn real_items(reply: &str) -> String {
-    fn walk(value: &serde_json::Value, out: &mut String) {
+    fn walk(value: &serde_json::Value, seen: &mut std::collections::HashSet<(i64, i64)>, out: &mut String) {
         match value {
             serde_json::Value::Object(map) => {
                 let id = map.get("ProductID").and_then(|v| v.as_i64());
@@ -369,19 +368,19 @@ fn real_items(reply: &str) -> String {
                         list.iter().find(|a| a.get("Key").and_then(|k| k.as_str()) == Some("Painted"))
                     }).and_then(|a| a.get("Value")).and_then(|v| v.as_i64().or_else(|| v.as_str()?.parse().ok())).unwrap_or(0);
                     let entry = format!(",{id}:{paint}:{instance}");
-                    if out.len() + entry.len() < REAL_ITEMS_MAX {
+                    if out.len() + entry.len() < REAL_ITEMS_MAX && seen.insert((id, paint)) {
                         out.push_str(&entry);
                     }
                 }
-                map.values().for_each(|v| walk(v, out));
+                map.values().for_each(|v| walk(v, seen, out));
             }
-            serde_json::Value::Array(list) => list.iter().for_each(|v| walk(v, out)),
+            serde_json::Value::Array(list) => list.iter().for_each(|v| walk(v, seen, out)),
             _ => {}
         }
     }
     let mut out = String::new();
     if let Ok(value) = serde_json::from_str(reply) {
-        walk(&value, &mut out);
+        walk(&value, &mut Default::default(), &mut out);
     }
     if !out.is_empty() {
         out.push(',');
@@ -408,6 +407,10 @@ pub fn load() -> BTreeMap<String, String> {
         .map(|raw| real_items(&raw))
         .unwrap_or_default();
     settings.insert("RLIM.RealItems.v1".to_string(), real);
+    static RUN: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
+        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0).to_string()
+    });
+    settings.insert("RLIM.InvRun.v1".to_string(), RUN.clone());
     settings
 }
 
