@@ -6457,7 +6457,7 @@ function initCustomizationTab() {
 let avatarTabWired = false;
 let currentAvatarSource = '';
 
-const DEFAULT_AVATAR_SVG = `<svg class="avatar-default-svg" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 15C3 17.8284 3 19.2426 3.87868 20.1213C4.75736 21 6.17157 21 9 21H15C17.8284 21 19.2426 21 20.1213 20.1213C21 19.2426 21 17.8284 21 15"/><path d="M12 16V3M12 3L16 7.375M12 3L8 7.375"/></svg>`;
+const DEFAULT_AVATAR_SVG = `<svg class="avatar-default-svg" width="52" height="52" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 15C3 17.8284 3 19.2426 3.87868 20.1213C4.75736 21 6.17157 21 9 21H15C17.8284 21 19.2426 21 20.1213 20.1213C21 19.2426 21 17.8284 21 15"/><path d="M12 16V3M12 3L16 7.375M12 3L8 7.375"/></svg>`;
 
 function initAvatarTab() {
     const urlInput = document.getElementById('avatar-url-input');
@@ -6506,7 +6506,6 @@ function initAvatarTab() {
     }
 
     if (avatarTabWired) return;
-    avatarTabWired = true;
 
     const loadOtherPfpsToggle = document.getElementById('load-other-pfps-toggle');
 
@@ -6629,13 +6628,15 @@ function initAvatarTab() {
         if (e.target === steamInfoModal) steamInfoModal.style.display = 'none';
     });
 
-    // Dropzone click -> file input
-    dropzone?.addEventListener('click', (e) => {
-        if (e.target !== browseBtn && e.target !== urlInput) {
-            if (fileInput) fileInput.value = '';
-            fileInput?.click();
-        }
-    });
+    // Dropzone click -> file input (any child, including the label and preview)
+    const pickFile = (e) => {
+        if (e && (e.target === browseBtn || e.target === urlInput)) return;
+        if (fileInput) fileInput.value = '';
+        fileInput?.click();
+    };
+    dropzone?.addEventListener('click', pickFile);
+    uploadLabel?.addEventListener('click', pickFile);
+    previewDisplay?.addEventListener('click', pickFile);
 
     // Drag & drop support
     if (dropzone) {
@@ -6754,6 +6755,8 @@ function initAvatarTab() {
         }
         if (restored) flashButtonLabel(restoreBtn, 'Restored');
     });
+
+    avatarTabWired = true;
 }
 
 let titleScreenPaneWired = false;
