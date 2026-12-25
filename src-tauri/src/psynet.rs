@@ -924,10 +924,31 @@ pub fn clean_title_ids(ids: &[String]) -> Vec<String> {
     out
 }
 
+type SpoofStamp = (std::path::PathBuf, std::time::SystemTime, u64);
+static SPOOF_CACHE: Mutex<Option<(SpoofStamp, Option<SpoofPayload>)>> = Mutex::new(None);
+
+/// Re-parses the spoof file only when it changes; the title reconciler
+/// polls this every 2.5 s.
 fn load_spoof_file() -> Option<SpoofPayload> {
     let path = config_path(&config_dir());
+    let stamp = fs::metadata(&path)
+        .ok()
+        .and_then(|m| m.modified().ok().map(|t| (path.clone(), t, m.len())));
+    if let Some(s) = &stamp {
+        if let Ok(g) = SPOOF_CACHE.lock() {
+            if let Some((cs, v)) = g.as_ref() {
+                if cs == s {
+                    return v.clone();
+                }
+            }
+        }
+    }
     let raw = fs::read_to_string(&path).ok()?;
-    serde_json::from_str(raw.trim_start_matches('\u{feff}')).ok()
+    let parsed: Option<SpoofPayload> = serde_json::from_str(raw.trim_start_matches('\u{feff}')).ok();
+    if let (Some(s), Ok(mut g)) = (stamp, SPOOF_CACHE.lock()) {
+        *g = Some((s, parsed.clone()));
+    }
+    parsed
 }
 
 pub fn load_spawned_titles() -> Vec<String> {

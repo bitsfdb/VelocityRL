@@ -14,7 +14,6 @@
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
 
 pub struct Arena {
     pub id: &'static str,
@@ -44,11 +43,6 @@ pub const ARENAS: &[Arena] = &[
 ];
 
 const BACKUP_EXT: &str = "vrl_bak";
-/// 2: copies are re-encrypted with the target package's key.
-const INSTALL_VERSION: u32 = 2;
-
-/// Serializes every apply/restore so two can't interleave on the same files.
-static LOCK: Mutex<()> = Mutex::new(());
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 struct Settings {
@@ -57,12 +51,10 @@ struct Settings {
     overrides: BTreeMap<String, String>,
 }
 
+/// Whole-level swaps made by versions up to 2.5.0 (replaced file stem -> the
+/// variant copied over it). Only read now, to put the originals back.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 struct Installed {
-    /// Layout of the copies; older ones are redone.
-    #[serde(default)]
-    version: u32,
-    /// replaced file stem -> variant stem copied over it
     #[serde(default)]
     files: BTreeMap<String, String>,
 }
@@ -88,66 +80,6 @@ fn backup(cooked: &Path, stem: &str) -> PathBuf {
     cooked.join(format!("{stem}.upk.{BACKUP_EXT}"))
 }
 
-fn locked_error(stem: &str, e: &std::io::Error) -> String {
-    if e.raw_os_error() == Some(32) {
-        format!("Rocket League has {stem} loaded. Go back to the main menu and try again.")
-    } else {
-        format!("{stem}: {e}")
-    }
-}
-
-fn source_package_path(cooked: &Path, stem: &str) -> PathBuf {
-    if backup(cooked, stem).exists() { backup(cooked, stem) } else { upk(cooked, stem) }
-}
-
-/// The source level, re-encrypted with the target package's own key and
-/// carrying its GUID: the game decrypts each package with the key for its
-/// file name.
-fn retarget(original: &Path, source: &Path, target: &str, source_stem: &str) -> Result<Vec<u8>, String> {
-    let keys = crate::upk::crypto::load_keys(include_str!("../resources/keys.txt"));
-    let orig = std::fs::read(original).map_err(|e| format!("{}: {e}", original.display()))?;
-    let orig = crate::upk::package::Package::open(&orig, &keys).map_err(|e| format!("{target}: {e}"))?;
-    let src = std::fs::read(source).map_err(|e| format!("{}: {e}", source.display()))?;
-    let mut pkg = crate::upk::package::Package::open(&src, &keys).map_err(|e| format!("{source_stem}: {e}"))?;
-    pkg.set_key(orig.key());
-    pkg.set_guid(orig.guid());
-    pkg.write().map_err(|e| format!("{target}: {e}"))
-}
-
-fn install_one(app: &tauri::AppHandle, cooked: &Path, target: &str, source: &str) -> Result<(), String> {
-    let target_path = upk(cooked, target);
-    let bak = backup(cooked, target);
-    if !bak.exists() {
-        if !target_path.exists() {
-            return Ok(());
-        }
-        std::fs::rename(&target_path, &bak).map_err(|e| locked_error(target, &e))?;
-    }
-    let bytes = retarget(&bak, &source_package_path(cooked, source), target, source)?;
-    std::fs::write(&target_path, &bytes).map_err(|e| locked_error(target, &e))?;
-    let file = format!("{target}.upk");
-    let fp = crate::integrity::upk_fingerprint(&target_path);
-    let mut state = crate::load_integrity(app);
-    crate::integrity::mark_swap_package(&mut state, &file, fp.as_deref());
-    let _ = crate::save_integrity(app, &state);
-    Ok(())
-}
-
-fn restore_one(app: &tauri::AppHandle, cooked: &Path, target: &str) -> Result<(), String> {
-    let bak = backup(cooked, target);
-    if bak.exists() {
-        let target_path = upk(cooked, target);
-        if target_path.exists() {
-            std::fs::remove_file(&target_path).map_err(|e| locked_error(target, &e))?;
-        }
-        std::fs::rename(&bak, &target_path).map_err(|e| locked_error(target, &e))?;
-    }
-    let mut state = crate::load_integrity(app);
-    crate::integrity::clear_swap_package(&mut state, &format!("{target}.upk"));
-    let _ = crate::save_integrity(app, &state);
-    Ok(())
-}
-
 /// target stem -> source stem for the saved choices, limited to files present.
 fn wanted(cooked: &Path, settings: &Settings) -> BTreeMap<String, String> {
     let mut out = BTreeMap::new();
@@ -169,55 +101,54 @@ fn wanted(cooked: &Path, settings: &Settings) -> BTreeMap<String, String> {
     out
 }
 
-/// Bring the game files in line with `active` (true: saved choices, false: none).
-/// Returns the files that could not be changed (e.g. the arena is loaded).
-fn sync(app: &tauri::AppHandle, cooked: &Path, active: bool) -> Vec<String> {
-    let _guard = LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let want = if active { wanted(cooked, &read_json(&settings_path())) } else { BTreeMap::new() };
+/// The merges that give each arena its chosen weather. Every other variant of
+/// the arena keeps its own level, with its field, boost pads, networked
+/// objects and sounds, and takes the chosen variant's scenery. (Copying the
+/// chosen variant's whole level over it changed the networked objects the
+/// match refers to, which broke boosts, actors, replays and sounds.)
+pub fn merges(cooked: &Path) -> Vec<crate::merge::Merge> {
+    let ok = crate::merge::mergeable_arenas(cooked);
+    let can = |s: &str| ok.iter().any(|a| a.eq_ignore_ascii_case(s));
+    wanted(cooked, &read_json(&settings_path()))
+        .into_iter()
+        .filter(|(core, scenery)| can(core) && can(scenery))
+        .map(|(core, scenery)| crate::merge::Merge { core, scenery })
+        .collect()
+}
+
+/// Put back the arenas that versions up to 2.5.0 replaced with a copy of
+/// another variant. Returns what could not be put back.
+pub fn migrate_legacy(cooked: &Path) -> Vec<String> {
     let mut installed: Installed = read_json(&installed_path());
+    if installed.files.is_empty() {
+        return Vec::new();
+    }
     let mut errors = Vec::new();
-    if installed.version != INSTALL_VERSION {
-        let old: Vec<String> = installed.files.keys().cloned().collect();
-        for target in old {
-            match restore_one(app, cooked, &target) {
-                Ok(()) => {
-                    installed.files.remove(&target);
+    for target in installed.files.keys().cloned().collect::<Vec<_>>() {
+        let bak = backup(cooked, &target);
+        let done = if bak.exists() {
+            match std::fs::rename(&bak, upk(cooked, &target)) {
+                Ok(()) => true,
+                Err(e) if e.raw_os_error() == Some(32) => {
+                    errors.push(format!("Rocket League has {target} loaded. Close it and try again."));
+                    false
                 }
-                Err(e) => errors.push(e),
+                Err(e) => {
+                    errors.push(format!("{target}: {e}"));
+                    false
+                }
             }
-        }
-        if installed.files.is_empty() {
-            installed.version = INSTALL_VERSION;
-        }
-    }
-    let stale: Vec<String> = installed
-        .files
-        .iter()
-        .filter(|(t, s)| want.get(*t) != Some(*s))
-        .map(|(t, _)| t.clone())
-        .collect();
-    for target in stale {
-        match restore_one(app, cooked, &target) {
-            Ok(()) => {
-                installed.files.remove(&target);
-            }
-            Err(e) => errors.push(e),
-        }
-    }
-    for (target, source) in &want {
-        if installed.files.get(target) == Some(source) {
-            continue;
-        }
-        match install_one(app, cooked, target, source) {
-            Ok(()) => {
-                installed.files.insert(target.clone(), source.clone());
-            }
-            Err(e) => errors.push(e),
+        } else {
+            true
+        };
+        if done {
+            installed.files.remove(&target);
+            mark_swap(&format!("{target}.upk"), None, false);
         }
     }
     let _ = write_json(&installed_path(), &installed);
-    if !errors.is_empty() {
-        crate::applog::event(&format!("weather: {}", errors.join("; ")));
+    if installed.files.is_empty() {
+        crate::applog::event("weather: put back the arenas an older version had replaced");
     }
     errors
 }
@@ -230,32 +161,28 @@ fn cooked_dir(game_dir: &str) -> Option<PathBuf> {
 }
 
 static APP: std::sync::OnceLock<tauri::AppHandle> = std::sync::OnceLock::new();
-static GAME_DIR: Mutex<Option<PathBuf>> = Mutex::new(None);
+
+/// Tell the integrity check which arena packages VelocityRL replaced (or no
+/// longer replaces).
+pub fn mark_swap(file: &str, fingerprint: Option<&str>, on: bool) {
+    let Some(app) = APP.get() else { return };
+    let mut state = crate::load_integrity(app);
+    if on {
+        crate::integrity::mark_swap_package(&mut state, file, fingerprint);
+    } else {
+        crate::integrity::clear_swap_package(&mut state, file);
+    }
+    let _ = crate::save_integrity(app, &state);
+}
 
 pub fn init(app: &tauri::AppHandle) {
     let _ = APP.set(app.clone());
 }
 
-pub fn set_game_dir(game_dir: &Path) {
-    if let Ok(mut d) = GAME_DIR.lock() {
-        *d = cooked_dir(&game_dir.to_string_lossy());
-    }
-}
-
-/// Follow the vanilla switch: overrides on while VelocityRL runs, originals
-/// back otherwise. Restoring is a rename and runs inline (also at app exit);
-/// installing copies whole levels and runs on its own thread.
-pub fn follow(active: bool) {
-    let Some(app) = APP.get().cloned() else { return };
-    let Some(cooked) = GAME_DIR.lock().ok().and_then(|d| d.clone()) else { return };
-    if active {
-        std::thread::spawn(move || {
-            sync(&app, &cooked, true);
-        });
-    } else {
-        sync(&app, &cooked, false);
-    }
-}
+/// The arenas follow the vanilla switch through `merge`, which installs and
+/// removes the weather merges. Kept for the callers in `vanilla`.
+pub fn set_game_dir(_game_dir: &Path) {}
+pub fn follow(_active: bool) {}
 
 /// Is this arena file part of a saved weather override?
 pub fn overrides_arena(stem: &str) -> bool {
@@ -270,6 +197,8 @@ pub struct WeatherArena {
     id: String,
     name: String,
     chosen: Option<String>,
+    /// False when this arena can't take another scenery (see `merge`).
+    supported: bool,
     variants: Vec<WeatherVariant>,
 }
 
@@ -280,17 +209,26 @@ pub struct WeatherVariant {
     installed: bool,
 }
 
+fn arena_supported(a: &Arena, cooked: &Path, ok: &[String]) -> bool {
+    a.variants
+        .iter()
+        .filter(|(s, _)| upk(cooked, s).exists() || backup(cooked, s).exists())
+        .all(|(s, _)| ok.iter().any(|x| x.eq_ignore_ascii_case(s)))
+}
+
 #[tauri::command]
 pub async fn weather_list(app: tauri::AppHandle) -> Result<Vec<WeatherArena>, String> {
     let config = crate::get_config(app).await?;
     let cooked = cooked_dir(&config.game_dir).ok_or("Set your Rocket League folder in Settings first.")?;
     let settings: Settings = read_json(&settings_path());
+    let ok = crate::merge::mergeable_arenas(&cooked);
     Ok(ARENAS
         .iter()
         .map(|a| WeatherArena {
             id: a.id.into(),
             name: a.name.into(),
             chosen: settings.overrides.get(a.id).cloned(),
+            supported: arena_supported(a, &cooked, &ok),
             variants: a
                 .variants
                 .iter()
@@ -305,13 +243,22 @@ pub async fn weather_list(app: tauri::AppHandle) -> Result<Vec<WeatherArena>, St
 }
 
 /// Save the weather for one arena (`variant` None = the game's own choice) and
-/// apply it now if the proxy is running.
+/// apply it now if the proxy is running and the game is closed.
 #[tauri::command]
 pub async fn weather_set(app: tauri::AppHandle, arena: String, variant: Option<String>) -> Result<Vec<String>, String> {
     let def = ARENAS.iter().find(|a| a.id == arena).ok_or("Unknown arena")?;
+    let config = crate::get_config(app).await?;
+    let cooked = cooked_dir(&config.game_dir).ok_or("Set your Rocket League folder in Settings first.")?;
     let mut settings: Settings = read_json(&settings_path());
     match variant {
         Some(v) if def.variants.iter().any(|(s, _)| *s == v) => {
+            let ok = crate::merge::mergeable_arenas(&cooked);
+            if !arena_supported(def, &cooked, &ok) {
+                return Err(format!("Weather for {} is not supported yet.", def.name));
+            }
+            if settings.overrides.get(&arena) != Some(&v) && crate::merge::has_core(&cooked, def.variants.iter().map(|(s, _)| *s)) {
+                return Err(format!("{} is part of a merged arena. Remove that merge first.", def.name));
+            }
             settings.overrides.insert(arena, v);
         }
         Some(_) => return Err("Unknown weather for this arena".into()),
@@ -320,12 +267,10 @@ pub async fn weather_set(app: tauri::AppHandle, arena: String, variant: Option<S
         }
     }
     write_json(&settings_path(), &settings)?;
-    let config = crate::get_config(app.clone()).await?;
-    let cooked = cooked_dir(&config.game_dir).ok_or("Set your Rocket League folder in Settings first.")?;
     let active = crate::proxy::is_proxy_running();
-    Ok(tauri::async_runtime::spawn_blocking(move || sync(&app, &cooked, active))
+    tauri::async_runtime::spawn_blocking(move || crate::merge::apply_now(active))
         .await
-        .map_err(|e| e.to_string())?)
+        .map_err(|e| e.to_string())?
 }
 
 #[cfg(test)]

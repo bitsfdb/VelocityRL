@@ -388,7 +388,37 @@ fn real_items(reply: &str) -> String {
     out
 }
 
+/// (modified time, length) of a file, or None when it is missing.
+fn stamp(p: &std::path::Path) -> Option<(std::time::SystemTime, u64)> {
+    let m = std::fs::metadata(p).ok()?;
+    Some((m.modified().ok()?, m.len()))
+}
+
+type Stamp = Option<(std::time::SystemTime, u64)>;
+/// `load()` result with the file stamps it was built from. The game polls every
+/// ~3 s with several requests; re-reading and re-parsing the 600 KB+ inventory
+/// each time cost real time on the proxy, so reload only when a file changed.
+static LOAD_CACHE: Mutex<Option<(Stamp, Stamp, BTreeMap<String, String>)>> = Mutex::new(None);
+static SKILL_CACHE: Mutex<Option<(Stamp, Vec<(String, String)>)>> = Mutex::new(None);
+
 pub fn load() -> BTreeMap<String, String> {
+    let inv_path = crate::psynet::config_dir().join("real_inventory.json");
+    let (a, b) = (stamp(&path()), stamp(&inv_path));
+    if let Ok(g) = LOAD_CACHE.lock() {
+        if let Some((ca, cb, v)) = g.as_ref() {
+            if *ca == a && *cb == b {
+                return v.clone();
+            }
+        }
+    }
+    let v = load_uncached();
+    if let Ok(mut g) = LOAD_CACHE.lock() {
+        *g = Some((a, b, v.clone()));
+    }
+    v
+}
+
+fn load_uncached() -> BTreeMap<String, String> {
     let saved: BTreeMap<String, String> = std::fs::read_to_string(path())
         .ok()
         .and_then(|s| serde_json::from_str(&s).ok())
@@ -447,6 +477,23 @@ pub fn save(changes: &BTreeMap<String, String>) -> Result<BTreeMap<String, Strin
 /// `RLIM.RealMu.<playlist>` and `RLIM.RealPrevMu.<playlist>`. The hooks use them
 /// when the MMR source is "Real" and Fake Ranks change the game's own values.
 fn real_skill_lines() -> Vec<(String, String)> {
+    let p = crate::psynet::config_dir().join("real_skill.json");
+    let st = stamp(&p);
+    if let Ok(g) = SKILL_CACHE.lock() {
+        if let Some((cs, v)) = g.as_ref() {
+            if *cs == st {
+                return v.clone();
+            }
+        }
+    }
+    let v = real_skill_lines_uncached();
+    if let Ok(mut g) = SKILL_CACHE.lock() {
+        *g = Some((st, v.clone()));
+    }
+    v
+}
+
+fn real_skill_lines_uncached() -> Vec<(String, String)> {
     let Ok(text) = std::fs::read_to_string(crate::psynet::config_dir().join("real_skill.json")) else {
         return Vec::new();
     };

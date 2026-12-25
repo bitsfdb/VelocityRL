@@ -1,6 +1,6 @@
 [package]
 name = "velocity-rl"
-version = "2.5.0"
+version = "2.5.1"
 description = "A Tauri App"
 authors = ["bitsfdb"]
 license = "GNU license v3.0"

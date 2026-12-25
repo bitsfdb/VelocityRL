@@ -17,6 +17,7 @@
 
 use crate::upk::mapmerge;
 use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
@@ -41,6 +42,10 @@ struct Settings {
 struct Installed {
     #[serde(default)]
     merges: Vec<Merge>,
+    /// core file stem -> size and modified time of the core we wrote. A different
+    /// stamp means the game (an update or a file check) replaced it.
+    #[serde(default)]
+    stamps: BTreeMap<String, String>,
 }
 
 fn settings_path() -> PathBuf {
@@ -85,19 +90,75 @@ fn locked(stem: &str, e: &std::io::Error) -> String {
     }
 }
 
-fn install(cooked: &Path, m: &Merge) -> Result<(), String> {
-    let keys = crate::upk::crypto::load_keys(include_str!("../resources/keys.txt"));
-    let a = std::fs::read(original(cooked, &m.scenery)).map_err(|e| format!("{}: {e}", m.scenery))?;
+fn stamp(p: &Path) -> Option<String> {
+    let m = std::fs::metadata(p).ok()?;
+    let t = m.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok()?;
+    Some(format!("{}:{}", m.len(), t.as_nanos()))
+}
+
+/// Written under a temporary name and renamed into place, so the game never
+/// finds half a file.
+fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    let tmp = path.with_extension("upk.vrl_tmp");
+    if let Err(e) = std::fs::write(&tmp, bytes) {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(e);
+    }
+    std::fs::rename(&tmp, path).inspect_err(|_| {
+        let _ = std::fs::remove_file(&tmp);
+    })
+}
+
+/// Scenery packages built during one sync: arenas that share a scenery (all
+/// the weathers of one arena) build and write it once.
+#[derive(Default)]
+struct Scenes {
+    built: HashMap<String, Result<(mapmerge::SceneInfo, bool), String>>,
+    written: HashSet<String>,
+}
+
+/// Everything that can fail (reading, building, writing) happens before the
+/// game's own file is touched, and the new core goes in with a rename, so a
+/// failure never leaves an arena missing or half written.
+fn install(cooked: &Path, m: &Merge, keys: &[[u8; 32]], scenes: &mut Scenes) -> Result<(), String> {
+    let id = m.scenery.to_ascii_lowercase();
+    if !scenes.built.contains_key(&id) {
+        let built = std::fs::read(original(cooked, &m.scenery))
+            .map_err(|e| format!("{}: {e}", m.scenery))
+            .and_then(|a| mapmerge::build_scene(&a, keys).map(|s| (s, mapmerge::has_ground(&a, keys))));
+        scenes.built.insert(id.clone(), built);
+    }
+    let (scene, ground) = scenes.built[&id].as_ref().map_err(|e| e.clone())?;
     let b = std::fs::read(original(cooked, &m.core)).map_err(|e| format!("{}: {e}", m.core))?;
-    let scene = mapmerge::build_scene(&a, &keys)?;
-    let core = mapmerge::build_core(&b, &keys, &scene, &scene_name(&m.scenery), mapmerge::has_ground(&a, &keys))?;
-    std::fs::write(scene_path(cooked, &m.scenery), &scene.bytes).map_err(|e| locked(&m.scenery, &e))?;
+    let core = mapmerge::build_core(&b, keys, scene, &scene_name(&m.scenery), *ground)?;
+    if !scenes.written.contains(&id) {
+        write_atomic(&scene_path(cooked, &m.scenery), &scene.bytes).map_err(|e| locked(&m.scenery, &e))?;
+        scenes.written.insert(id);
+    }
     let _ = std::fs::remove_file(old_scene_path(cooked, &m.scenery));
     let target = upk(cooked, &m.core);
-    if !backup(cooked, &m.core).exists() {
-        std::fs::rename(&target, backup(cooked, &m.core)).map_err(|e| locked(&m.core, &e))?;
+    let bak = backup(cooked, &m.core);
+    let tmp = target.with_extension("upk.vrl_tmp");
+    if let Err(e) = std::fs::write(&tmp, &core.bytes) {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(locked(&m.core, &e));
     }
-    std::fs::write(&target, &core.bytes).map_err(|e| locked(&m.core, &e))?;
+    let made_backup = !bak.exists();
+    if made_backup {
+        if let Err(e) = std::fs::rename(&target, &bak) {
+            let _ = std::fs::remove_file(&tmp);
+            return Err(locked(&m.core, &e));
+        }
+    }
+    if let Err(e) = std::fs::rename(&tmp, &target) {
+        let _ = std::fs::remove_file(&tmp);
+        if made_backup {
+            let _ = std::fs::rename(&bak, &target);
+        }
+        return Err(locked(&m.core, &e));
+    }
+    let fp = crate::integrity::upk_fingerprint(&target);
+    crate::weather::mark_swap(&format!("{}.upk", m.core), fp.as_deref(), true);
     crate::applog::event(&format!("merge: {} scenery around {} installed", m.scenery, m.core));
     Ok(())
 }
@@ -105,12 +166,10 @@ fn install(cooked: &Path, m: &Merge) -> Result<(), String> {
 fn remove(cooked: &Path, m: &Merge, still_used: bool) -> Result<(), String> {
     let bak = backup(cooked, &m.core);
     if bak.exists() {
-        let target = upk(cooked, &m.core);
-        if target.exists() {
-            std::fs::remove_file(&target).map_err(|e| locked(&m.core, &e))?;
-        }
-        std::fs::rename(&bak, &target).map_err(|e| locked(&m.core, &e))?;
+        // replaces our core in one step; the arena file is never missing
+        std::fs::rename(&bak, upk(cooked, &m.core)).map_err(|e| locked(&m.core, &e))?;
     }
+    crate::weather::mark_swap(&format!("{}.upk", m.core), None, false);
     if !still_used {
         let _ = std::fs::remove_file(scene_path(cooked, &m.scenery));
         let _ = std::fs::remove_file(old_scene_path(cooked, &m.scenery));
@@ -136,18 +195,38 @@ fn apply_after_game_closes(cooked: PathBuf, active: bool) {
     });
 }
 
+/// The merges the user set plus the ones that give each arena its chosen
+/// weather (a core arena set by the user is left alone).
+fn desired(cooked: &Path, active: bool) -> Vec<Merge> {
+    if !active {
+        return Vec::new();
+    }
+    let mut want = read_json::<Settings>(&settings_path()).merges;
+    for w in crate::weather::merges(cooked) {
+        if !want.iter().any(|m| m.core.eq_ignore_ascii_case(&w.core)) {
+            want.push(w);
+        }
+    }
+    want
+}
+
+fn same(a: &[Merge], b: &[Merge]) -> bool {
+    a.len() == b.len() && a.iter().all(|m| b.contains(m))
+}
+
 fn sync_with(cooked: &Path, active: bool) -> Vec<String> {
     if crate::psynet::rocket_league_running() {
-        let want: Vec<Merge> = if active { read_json::<Settings>(&settings_path()).merges } else { Vec::new() };
+        let want = desired(cooked, active);
         let installed: Installed = read_json(&installed_path());
-        if want == installed.merges {
+        if same(&want, &installed.merges) {
             return Vec::new();
         }
         apply_after_game_closes(cooked.to_path_buf(), active);
-        return vec!["Rocket League is open: the merge applies as soon as you close it.".into()];
+        return vec!["Rocket League is open: the weather and merges apply as soon as you close it.".into()];
     }
     let _guard = LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let want: Vec<Merge> = if active { read_json::<Settings>(&settings_path()).merges } else { Vec::new() };
+    let mut errors = crate::weather::migrate_legacy(cooked);
+    let want = desired(cooked, active);
     let mut installed: Installed = read_json(&installed_path());
     for m in &installed.merges {
         let (new, old) = (scene_path(cooked, &m.scenery), old_scene_path(cooked, &m.scenery));
@@ -155,21 +234,65 @@ fn sync_with(cooked: &Path, active: bool) -> Vec<String> {
             let _ = std::fs::rename(&old, &new);
         }
     }
-    let mut errors = Vec::new();
+    // A game update or file check may have replaced a core we installed. The new
+    // file is then the real original and our backup is out of date: drop the
+    // backup and build again from the new file. Restoring the old backup would
+    // put last version's arena back into the game.
+    for core in installed.merges.iter().map(|m| m.core.clone()).collect::<Vec<_>>() {
+        let now = stamp(&upk(cooked, &core));
+        match installed.stamps.get(&core) {
+            None => {
+                // installed by an older version of the app: adopt what is there
+                if let Some(n) = now {
+                    installed.stamps.insert(core, n);
+                }
+            }
+            Some(rec) if now.as_ref() == Some(rec) => {}
+            Some(_) => {
+                if now.is_some() {
+                    let _ = std::fs::remove_file(backup(cooked, &core));
+                    crate::applog::event(&format!("merge: {core} was replaced by the game; building it again"));
+                }
+                installed.merges.retain(|m| m.core != core);
+                installed.stamps.remove(&core);
+            }
+        }
+    }
     let stale: Vec<Merge> = installed.merges.iter().filter(|m| !want.contains(m)).cloned().collect();
     for m in stale {
         let used = want.iter().any(|w| w.scenery == m.scenery);
         match remove(cooked, &m, used) {
-            Ok(()) => installed.merges.retain(|x| *x != m),
+            Ok(()) => {
+                installed.merges.retain(|x| *x != m);
+                installed.stamps.remove(&m.core);
+            }
             Err(e) => errors.push(e),
         }
     }
+    let keys = crate::upk::crypto::load_keys(include_str!("../resources/keys.txt"));
+    let mut scenes = Scenes::default();
     for m in &want {
         if installed.merges.contains(m) {
             continue;
         }
-        match install(cooked, m) {
-            Ok(()) => installed.merges.push(m.clone()),
+        // a core that is still merged with another scenery goes back first
+        if let Some(old) = installed.merges.iter().find(|x| x.core == m.core).cloned() {
+            let used = want.iter().any(|w| w.scenery == old.scenery);
+            if let Err(e) = remove(cooked, &old, used) {
+                errors.push(e);
+                continue;
+            }
+            installed.merges.retain(|x| x.core != m.core);
+            installed.stamps.remove(&m.core);
+        }
+        match install(cooked, m, &keys, &mut scenes) {
+            Ok(()) => {
+                installed.merges.push(m.clone());
+                if let Some(n) = stamp(&upk(cooked, &m.core)) {
+                    installed.stamps.insert(m.core.clone(), n);
+                }
+                let _ = write_json(&installed_path(), &installed);
+            }
             Err(e) => errors.push(format!("{} + {}: {e}", m.core, m.scenery)),
         }
     }
@@ -178,6 +301,23 @@ fn sync_with(cooked: &Path, active: bool) -> Vec<String> {
         crate::applog::event(&format!("merge: {}", errors.join("; ")));
     }
     errors
+}
+
+/// Apply the saved merges and weather now (they wait for the game to close).
+pub fn apply_now(active: bool) -> Result<Vec<String>, String> {
+    let cooked = cooked()?;
+    Ok(sync_with(&cooked, active))
+}
+
+/// Arenas that can take part in a merge or a weather change.
+pub fn mergeable_arenas(cooked: &Path) -> Vec<String> {
+    arenas(cooked)
+}
+
+/// Is any of these arena files the field of a merge the user set?
+pub fn has_core<'a>(_cooked: &Path, stems: impl Iterator<Item = &'a str>) -> bool {
+    let merges = read_json::<Settings>(&settings_path()).merges;
+    stems.into_iter().any(|s| merges.iter().any(|m| m.core.eq_ignore_ascii_case(s)))
 }
 
 pub fn set_game_dir(game_dir: &Path) {

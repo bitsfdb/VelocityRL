@@ -9,7 +9,7 @@
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::io::Cursor;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use tauri::Manager;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -789,6 +789,66 @@ fn get_game_dir(app: &tauri::AppHandle) -> Option<PathBuf> {
     None
 }
 
+/// A typed file location: a plain path or a `file:///` address, with or
+/// without quotes. `%20`-style codes are decoded unless the name really has them.
+fn local_file_path(source: &str) -> PathBuf {
+    let src = source.trim().trim_matches(['"', '\'']).trim();
+    let is_url = src.get(..5).is_some_and(|p| p.eq_ignore_ascii_case("file:"));
+    if !is_url {
+        return PathBuf::from(src);
+    }
+    let rest = &src[5..];
+    let plain = match rest.strip_prefix("//") {
+        Some(r) if r.starts_with('/') => r,
+        Some(r) if r.get(..10).is_some_and(|h| h.eq_ignore_ascii_case("localhost/")) => &r[9..],
+        // `file://C:/x`, or a network share as `file://server/x`.
+        Some(r) if r.as_bytes().get(1) == Some(&b':') => r,
+        _ => rest,
+    };
+    let b = plain.as_bytes();
+    let plain = if b.len() > 2 && b[0] == b'/' && b[2] == b':' { &plain[1..] } else { plain };
+    let path = PathBuf::from(plain);
+    if path.is_file() {
+        return path;
+    }
+    let bytes = plain.as_bytes();
+    let hex = |b: Option<&u8>| b.and_then(|b| (*b as char).to_digit(16)).map(|d| d as u8);
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        match (bytes[i], hex(bytes.get(i + 1)), hex(bytes.get(i + 2))) {
+            (b'%', Some(h), Some(l)) => {
+                out.push(h * 16 + l);
+                i += 3;
+            }
+            (c, ..) => {
+                out.push(c);
+                i += 1;
+            }
+        }
+    }
+    PathBuf::from(String::from_utf8_lossy(&out).into_owned())
+}
+
+fn read_avatar_file(source: &str) -> Result<Vec<u8>, String> {
+    let path = local_file_path(source);
+    if !path.is_file() {
+        return Err(format!("Avatar file not found: {}", path.display()));
+    }
+    fs::read(&path).map_err(|e| format!("Failed to read avatar file: {e}"))
+}
+
+/// A picked image file, scaled for the game, as a data URL for the preview.
+#[tauri::command]
+pub async fn load_avatar_file(path: String) -> Result<String, String> {
+    let bytes = read_avatar_file(&path)?;
+    let (_, png) = process_avatar_image(&bytes)?;
+    Ok(format!(
+        "data:image/png;base64,{}",
+        base64::Engine::encode(&base64::engine::general_purpose::STANDARD, png)
+    ))
+}
+
 #[tauri::command]
 pub async fn apply_custom_avatar_upk(app: tauri::AppHandle, avatar_source: String) -> Result<String, String> {
     let clean_src = avatar_source.trim().trim_matches('"').trim_matches('\'').trim();
@@ -816,11 +876,7 @@ pub async fn apply_custom_avatar_upk(app: tauri::AppHandle, avatar_source: Strin
             .map_err(|e| format!("Failed to read avatar bytes: {e}"))?
             .to_vec()
     } else {
-        let path = Path::new(clean_src);
-        if !path.is_file() {
-            return Err(format!("Avatar file not found: {}", path.display()));
-        }
-        fs::read(path).map_err(|e| format!("Failed to read avatar file: {e}"))?
+        read_avatar_file(clean_src)?
     };
 
     let (raw_bgra, processed_png) = process_avatar_image(&image_bytes)?;

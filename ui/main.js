@@ -6489,7 +6489,6 @@ const DEFAULT_AVATAR_SVG = `<svg class="avatar-default-svg" width="52" height="5
 function initAvatarTab() {
     const urlInput = document.getElementById('avatar-url-input');
     const browseBtn = document.getElementById('avatar-file-browse-btn');
-    const fileInput = document.getElementById('avatar-file-hidden');
     const applyBtn = document.getElementById('avatar-apply-btn');
     const restoreBtn = document.getElementById('avatar-restore-btn');
     const previewDisplay = document.getElementById('avatar-preview-display');
@@ -6655,15 +6654,26 @@ function initAvatarTab() {
         if (e.target === steamInfoModal) steamInfoModal.style.display = 'none';
     });
 
-    // Dropzone click -> file input (any child, including the label and preview)
-    const pickFile = (e) => {
-        if (e && (e.target === browseBtn || e.target === urlInput)) return;
-        if (fileInput) fileInput.value = '';
-        fileInput?.click();
+    // Clicks on the icon and label bubble up to the dropzone.
+    let picking = false;
+    const pickFile = async () => {
+        if (picking) return;
+        picking = true;
+        try {
+            const path = await openDialog({ multiple: false, title: 'Choose a profile picture', filters: [{ name: 'Image', extensions: ['png', 'jpg', 'jpeg', 'webp'] }] });
+            if (!path) return;
+            const dataUrl = await invoke('load_avatar_file', { path });
+            currentAvatarSource = dataUrl;
+            const name = String(path).split(/[\\/]/).pop();
+            if (urlInput) urlInput.value = name;
+            renderAvatar(dataUrl, 'Avatar ready to apply', name);
+        } catch (err) {
+            showToast(formatError(err), 'error');
+        } finally {
+            picking = false;
+        }
     };
     dropzone?.addEventListener('click', pickFile);
-    uploadLabel?.addEventListener('click', pickFile);
-    previewDisplay?.addEventListener('click', pickFile);
 
     // Drag & drop support
     if (dropzone) {
@@ -6699,40 +6709,33 @@ function initAvatarTab() {
         });
     }
 
-    urlInput?.addEventListener('input', () => {
-        const val = urlInput.value.trim();
+    let pathCheck = 0;
+    urlInput?.addEventListener('input', async () => {
+        const check = ++pathCheck;
+        // "Copy as path" in Explorer puts quotes around the path.
+        const val = urlInput.value.trim().replace(/^["']+|["']+$/g, '');
         if (val.startsWith('http://') || val.startsWith('https://') || val.startsWith('data:image/')) {
             currentAvatarSource = val;
             renderAvatar(val, 'Avatar URL ready', 'Click Apply to inject into game');
-        } else if (val.startsWith('/') || val.includes(':\\') || val.includes(':/')) {
+        } else if (/^(file:|[a-z]:[\\/]|[\\/])/i.test(val)) {
             currentAvatarSource = val;
-            renderAvatar(val, 'Local path ready', 'Click Apply to inject into game');
+            try {
+                const dataUrl = await invoke('load_avatar_file', { path: val });
+                if (check !== pathCheck || currentAvatarSource !== val) return;
+                currentAvatarSource = dataUrl;
+                renderAvatar(dataUrl, 'Avatar ready to apply', val.split(/[\\/]/).pop());
+            } catch (err) {
+                if (check !== pathCheck || currentAvatarSource !== val) return;
+                renderEmpty();
+                if (statusText) statusText.textContent = formatError(err);
+            }
         } else if (!val) {
             currentAvatarSource = '';
-            if (fileInput) fileInput.value = '';
             renderEmpty();
         }
     });
 
-    browseBtn?.addEventListener('click', (e) => {
-        e.stopPropagation();
-        if (fileInput) fileInput.value = '';
-        fileInput?.click();
-    });
-
-    fileInput?.addEventListener('change', (e) => {
-        const file = e.target.files && e.target.files[0];
-        if (!file) return;
-
-        const reader = new FileReader();
-        reader.onload = (event) => {
-            const dataUrl = event.target.result;
-            currentAvatarSource = dataUrl;
-            if (urlInput) urlInput.value = file.name;
-            renderAvatar(dataUrl, 'Avatar ready to apply', `${file.name} (${Math.round(file.size / 1024)} KB)`);
-        };
-        reader.readAsDataURL(file);
-    });
+    browseBtn?.addEventListener('click', pickFile);
 
     applyBtn.addEventListener('click', async () => {
         const source = currentAvatarSource || urlInput?.value.trim();
@@ -6770,7 +6773,6 @@ function initAvatarTab() {
             localStorage.removeItem('velocityrl_avatar_preview');
             currentAvatarSource = '';
             if (urlInput) urlInput.value = '';
-            if (fileInput) fileInput.value = '';
             renderEmpty();
             showToast('Vanilla profile picture restored.', 'success');
             restored = true;
@@ -9070,7 +9072,7 @@ async function renderWeather() {
     const thumb = (stem) => `https://api.velocityrl.tech/thumbnails/maps/${stem.toLowerCase()}.png`;
     const card = (a, stem, label, installed) => {
         const on = (a.chosen || '') === stem;
-        return `<button type="button" class="weather-card${on ? ' active' : ''}" data-variant="${escHtml(stem)}" ${installed ? '' : 'disabled title="Not in your game files"'}
+        return `<button type="button" class="weather-card${on ? ' active' : ''}" data-variant="${escHtml(stem)}" ${!installed ? 'disabled title="Not in your game files"' : (stem && a.supported === false) ? 'disabled title="Weather is not supported for this arena yet"' : ''}
             style="position:relative;width:168px;height:96px;border-radius:10px;overflow:hidden;padding:0;border:2px solid ${on ? 'var(--accent-blue, #4f8cff)' : 'transparent'};background:#15171c;cursor:${installed ? 'pointer' : 'not-allowed'};opacity:${installed ? 1 : 0.4};">
             ${stem ? `<img src="${thumb(stem)}" alt="" loading="lazy" onerror="this.remove()" style="position:absolute;inset:0;width:100%;height:100%;object-fit:cover;">` : ''}
             <span style="position:absolute;left:0;right:0;bottom:0;padding:6px 8px;font-size:12px;font-weight:600;color:#fff;text-align:left;background:linear-gradient(transparent,rgba(0,0,0,0.85));">${escHtml(label)}</span>

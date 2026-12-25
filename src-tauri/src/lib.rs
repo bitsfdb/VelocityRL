@@ -4870,6 +4870,7 @@ pub fn run() {
             avatar::save_profile_card_config,
             avatar::get_profile_catalog,
             avatar::fetch_image_from_url,
+            avatar::load_avatar_file,
             avatar::apply_custom_avatar_upk,
             avatar::restore_custom_avatar_upk,
             avatar::get_steam_login_url,
