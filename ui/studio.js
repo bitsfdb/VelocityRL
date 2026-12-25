@@ -510,11 +510,15 @@
         });
     };
 
+    // A window in the tray still reports document.hidden = false, so the app says when it is hidden.
+    let windowHidden = false;
+    const isHidden = () => windowHidden || document.hidden;
+
     const syncFieldPlayback = ({ wake = false } = {}) => {
         cancelAnimationFrame(frame);
         frame = 0;
-        document.body.classList.toggle('motion-suspended', document.hidden);
-        if (!document.hidden && document.hasFocus()) {
+        document.body.classList.toggle('motion-suspended', isHidden());
+        if (!isHidden() && document.hasFocus()) {
             previous = 0;
             frame = requestAnimationFrame(drawField);
             if (wake) kickCompositor();
@@ -527,4 +531,18 @@
     document.addEventListener('visibilitychange', () => syncFieldPlayback({ wake: !document.hidden }));
     window.addEventListener('focus', () => syncFieldPlayback({ wake: true }));
     window.addEventListener('blur', () => syncFieldPlayback());
+
+    const setWindowHidden = (hidden) => {
+        if (hidden === windowHidden) return;
+        windowHidden = hidden;
+        syncFieldPlayback({ wake: !hidden });
+    };
+    const tauri = window.__TAURI__;
+    tauri?.event?.listen('window-hidden', (e) => setWindowHidden(e.payload === true))
+        .then(async () => {
+            const win = tauri.window.getCurrentWindow();
+            const [visible, minimized] = await Promise.all([win.isVisible(), win.isMinimized()]);
+            setWindowHidden(visible === false || minimized === true);
+        })
+        .catch(() => {});
 })();

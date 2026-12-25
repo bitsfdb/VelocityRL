@@ -4294,6 +4294,25 @@ pub(crate) fn webview2_browser_args() -> String {
     args
 }
 
+/// Tell the page when its window goes to the tray or is minimized, so it can
+/// stop its animations. The webview does not notice a hidden window itself.
+fn watch_window_hidden(app: tauri::AppHandle) {
+    std::thread::spawn(move || {
+        use tauri::{Emitter, Manager};
+        let mut last = None;
+        loop {
+            std::thread::sleep(std::time::Duration::from_millis(500));
+            let Some(win) = app.get_webview_window("main") else { continue };
+            let (Ok(visible), Ok(minimized)) = (win.is_visible(), win.is_minimized()) else { continue };
+            let hidden = !visible || minimized;
+            if last != Some(hidden) {
+                last = Some(hidden);
+                let _ = app.emit_to("main", "window-hidden", hidden);
+            }
+        }
+    });
+}
+
 fn exit_app() -> ! {
     psynet::kill_proxy_on_exit();
     applog::mark_clean_exit();
@@ -4691,6 +4710,7 @@ pub fn run() {
                 }
             }
 
+            watch_window_hidden(app.handle().clone());
             Ok(())
         })
         .on_window_event(|window, event| {

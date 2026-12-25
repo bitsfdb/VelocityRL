@@ -2,6 +2,7 @@
 
 ```diff
 + Smoother gameplay: VelocityRL no longer re-reads its settings and inventory files every few seconds while you play. This cuts down the microstutters that started in 2.4.0
++ Lighter in the background: the app stops its animations while it is minimized or in the tray, so it uses far less CPU while you play
 + In-app updates work again: VelocityRL checks for a new version when it starts and can install it for you, with a progress bar
 + Custom avatar: paste a file path from your PC, like C:\Pictures\me.png, file:///C:/Pictures/me.png or /home/me/me.png. Quotes, spaces and both kinds of slashes work
 + Custom avatar: the preview now shows exactly what gets applied, cropped to a square
