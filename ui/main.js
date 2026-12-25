@@ -1221,6 +1221,7 @@ async function init() {
         triggerExportDiagnostics(document.getElementById('dev-action-msg'));
     });
 
+    setTimeout(checkForUpdates, 4000);
     await loadData();
 }
 
@@ -3692,7 +3693,23 @@ async function handleBrowse() {
     }
 }
 
+function showUpdateToast(version, action, onAction) {
+    const toast = document.createElement('div');
+    toast.className = 'toast warning';
+    toast.innerHTML = `<div class="toast-content">Update v${escHtml(version)} available - <a href="#" class="toast-link" id="install-update-link">${action}</a> · <a href="#" class="toast-link" id="skip-update-link">Later</a></div>`;
+    document.getElementById('toast-container')?.appendChild(toast);
+    const wire = (id, run) => toast.querySelector(id)?.addEventListener('click', (e) => {
+        e.preventDefault();
+        toast.remove();
+        run?.();
+    });
+    wire('#skip-update-link');
+    wire('#install-update-link', onAction);
+}
+
 async function checkForUpdates() {
+    const feat = await invoke('get_features').catch(() => null);
+    if (feat?.build_outdated || feat?.flags?.auto_updater === false || feat?.auto_updater === false) return;
 
     try {
         const version = await invoke('check_for_updates');
@@ -3704,23 +3721,14 @@ async function checkForUpdates() {
                 if (!res.ok) return;
                 const data = await res.json();
                 const latest = (data.tag_name || '').replace(/^v/, '');
-                if (!latest || latest === current) return;
+                if (!latest || semverGte(current, latest)) return;
                 invoke('append_launch_log', { message: `updater: github fallback sees v${latest}` }).catch(() => {});
-                const url = escHtml(data.html_url || 'https://github.com/bitsfdb/VelocityRL/releases/latest');
-                showToast(
-                    `Update v${escHtml(latest)} available - <a href="#" class="toast-link" onclick="event.preventDefault(); window.__TAURI__.core.invoke('plugin:shell|open', { path: '${url}' })">Download</a>`,
-                    'warning'
-                );
+                const url = data.html_url || 'https://github.com/bitsfdb/VelocityRL/releases/latest';
+                showUpdateToast(latest, 'Download', () => invoke('open_external_url', { url }).catch(() => {}));
             } catch (_) {}
             return;
         }
-        const toast = document.createElement('div');
-        toast.className = 'toast warning';
-        toast.innerHTML = `<div class="toast-content">Update v${escHtml(version)} available - <a href="#" class="toast-link" id="install-update-link">Install Now</a></div>`;
-        document.getElementById('toast-container')?.appendChild(toast);
-        document.getElementById('install-update-link')?.addEventListener('click', async (e) => {
-            e.preventDefault();
-            toast.remove();
+        showUpdateToast(version, 'Install Now', async () => {
             const progToast = document.createElement('div');
             progToast.className = 'toast warning';
             progToast.innerHTML = `<div class="toast-content">Downloading update v${escHtml(version)}... <span id="update-progress-pct">0%</span></div>

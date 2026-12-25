@@ -3991,13 +3991,33 @@ async fn check_for_updates(app: tauri::AppHandle) -> Result<Option<String>, Stri
 #[tauri::command]
 async fn install_update(app: tauri::AppHandle) -> Result<(), String> {
     use tauri_plugin_updater::UpdaterExt;
-    let updater = app.updater_builder().build().map_err(|e| e.to_string())?;
+    use tauri::Emitter;
+    // On Windows the installer replaces the running app, which exits here.
+    let handle = app.clone();
+    let updater = app
+        .updater_builder()
+        .on_before_exit(move || {
+            psynet::kill_proxy_on_exit();
+            applog::mark_clean_exit();
+            handle.cleanup_before_exit();
+        })
+        .build()
+        .map_err(|e| e.to_string())?;
     match updater.check().await {
         Ok(Some(update)) => {
             applog::event(&format!("updater: downloading v{}", update.version));
+            let progress = app.clone();
+            let (mut done, mut shown) = (0u64, 0u64);
             update
                 .download_and_install(
-                    |_chunk, _total| {},
+                    move |chunk, total| {
+                        done += chunk as u64;
+                        let percent = total.filter(|t| *t > 0).map_or(0, |t| (done * 100 / t).min(100));
+                        if percent != shown {
+                            shown = percent;
+                            let _ = progress.emit("updater://progress", serde_json::json!({ "percent": percent }));
+                        }
+                    },
                     || {},
                 )
                 .await

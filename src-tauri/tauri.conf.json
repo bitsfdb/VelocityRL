@@ -85,6 +85,7 @@
     },
     "updater": {
       "endpoints": [
+        "https://github.com/bitsfdb/VelocityRL/releases/latest/download/latest.json",
         "https://api.velocityrl.tech/latest.json"
       ],
       "dialog": false,
