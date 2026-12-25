@@ -4,7 +4,7 @@
     "titles": "Titel",
     "customization": "Anpassung",
     "avatar": "Profilbild",
-    "ranks": "Fake Ranks",
+    "ranks": "Fake Ränge",
     "camera": "Kamera",
     "maps": "Karten",
     "tracker": "Tracker Overlay",
@@ -12,9 +12,9 @@
     "website": "Webseite",
     "settings": "Einstellungen",
     "spawner": "Spawner",
-    "avatars": "Custom Avatars",
-    "decals": "Custom Decals",
-    "boost": "Boost Meters"
+    "avatars": "Eigene Profilbilder",
+    "decals": "Eigene Aufkleber",
+    "boost": "Boost-Anzeige"
   },
   "banner": {
     "keep_open_title": "VelocityRL geöffnet lassen",
@@ -51,12 +51,12 @@
     "no_item_selected": "Kein Gegenstand ausgewählt",
     "paint": "Farbe",
     "coming_soon": "Demnächst verfügbar",
-    "paint_hint": "Nicht verfügbar — Farb-Swaps führen im Spiel zur Unsichtbarkeit. Folgt in einem späteren Update.",
+    "paint_hint": "Nicht verfügbar | Farb-Swaps führen im Spiel zur Unsichtbarkeit. Folgt in einem späteren Update.",
     "swap_btn": "Gegenstände tauschen",
-    "rl_running_hint": "Rocket League läuft — bitte vor dem Tauschen oder Wiederherstellen schließen.",
+    "rl_running_hint": "Rocket League läuft | bitte vor dem Tauschen oder Wiederherstellen schließen.",
     "spawn_selected": "Auswahl spawnen",
     "any_rarity": "Jede Seltenheit",
-    "ctrl_hint": "Klicke auf Gegenstände, um sie auszuwählen. Direkt ins Inventar spawnen.",
+    "ctrl_hint": "Klicke auf Gegenstände, um sie auszuwählen und direkt ins Inventar zu spawnen.",
     "select_page": "Seite auswählen",
     "select_category": "Kategorie auswählen",
     "clear_selection": "Auswahl aufheben",
@@ -64,7 +64,7 @@
     "all_paints": "Lackierung: Alle Varianten",
     "all_categories": "allen Kategorien",
     "category_selected": "{count} Gegenstände aus {category} ausgewählt.",
-    "category_empty": "In dieser Kategorie gibt es keine Gegenstände zum Auswählen."
+    "category_empty": "In dieser Kategorie gibt es keinen Gegenstand zum Auswählen."
   },
   "restore": {
     "title": "Wiederherstellen / Zurücksetzen",
@@ -76,14 +76,14 @@
   },
   "presets": {
     "title": "Voreinstellungen",
-    "desc": "Speichere aktive Swaps als Preset, teile sie per Code oder generiere ein Zufallsauto.",
-    "save_current": "Aktuelles als Preset speichern",
-    "import_code": "Code importieren",
+    "desc": "Speichere aktive Swaps als Voreinstellung, teile sie per Code oder generiere ein Zufallsauto.",
+    "save_current": "Aktuelles als Voreinstellung speichern",
+    "import_code": "Code einfügen",
     "randomize": "Zufälliges Auto",
     "loading": "Lade Voreinstellungen...",
-    "no_presets": "Noch keine Presets gespeichert.",
+    "no_presets": "Noch keine Voreinstellungen gespeichert.",
     "history_title": "Swap-Verlauf",
-    "history_desc": "Lokales Protokoll über Swaps, Wiederherstellungen und Presets",
+    "history_desc": "Lokales Protokoll über Swaps, Wiederherstellungen und Voreinstellungen",
     "clear_history": "Verlauf leeren"
   },
   "titles": {
@@ -102,9 +102,9 @@
     "variables_dropdown": "Verfügbare Variablen & Tags",
     "variables_hint": "Folgende Variablen können im benutzerdefinierten Text verwendet werden:",
     "var_legend": "Legend-Symbol / Suffix",
-    "var_gc": "Grand Champion Symbol",
-    "var_champ": "Champion Symbol",
-    "var_diamond": "Diamond Symbol",
+    "var_gc": "Grand Champion-Symbol",
+    "var_champ": "Champion-Symbol",
+    "var_diamond": "Diamond-Symbol",
     "var_flag_us": "USA-Flagge",
     "var_flag_nl": "Niederlande-Flagge",
     "var_flag_de": "Deutschland-Flagge",
@@ -149,12 +149,12 @@
     "leaderboard_desc": "Passe deine Platzierung und Wertung auf den globalen In-Game-Bestenlisten an.",
     "leaderboard_spoof_title": "Bestenlisten-Spoofing",
     "leaderboard_spoof_desc": "Fügt deine Position in In-Game-Bestenlistenabfragen ein",
-    "leaderboard_sync_title": "Mit Fake Ranks & MMR synchronisieren",
-    "leaderboard_sync_desc": "Berechnet deine Platzierung automatisch aus deinem aktiven Fake-Ranks-Setup",
+    "leaderboard_sync_title": "Mit Fake-Rängen & MMR synchronisieren",
+    "leaderboard_sync_desc": "Berechnet deine Platzierung automatisch aus deinem aktiven Fake-Ränge-Setup",
     "leaderboard_rank": "Eigener Rang / Platzierung",
     "leaderboard_mmr": "Eigene Bestenlisten-MMR",
     "save_leaderboard": "Bestenliste speichern",
-    "subtab_avatar": "Custom Profile Pictures (PFP)",
+    "subtab_avatar": "Eigene Profilbilder (PFP)",
     "steam_auth_label": "Steam-Konto-Authentifizierung",
     "steam_auth_desc": "Melde dich über Steam OpenID an, um deinen verifizierten Steam-Avatar und Namen zu verknüpfen.",
     "steam_signin_btn": "Mit Steam anmelden",
@@ -178,16 +178,16 @@
     "restore_avatar": "Standard wiederherstellen"
   },
   "ranks": {
-    "title": "Fake Ranks",
-    "enable_ranks": "Fake Ranks aktivieren",
+    "title": "Fake-Ränge",
+    "enable_ranks": "Fake-Ränge aktivieren",
     "season_reward_level": "Saison-Belohnungsstufe",
     "keep_real": "Echte beibehalten",
     "wins_this_level": "Siege auf dieser Stufe",
-    "add_playlist_override": "Playlist-Override hinzufügen",
+    "add_playlist_override": "Playlist-Überschreibung hinzufügen",
     "add_playlist_btn": "Playlist hinzufügen",
-    "no_overrides": "Noch keine Playlist-Overrides. Wähle oben eine Playlist und einen Rang aus.",
+    "no_overrides": "Noch keine Playlist-Überschreibungen. Wähle oben eine Playlist und einen Rang aus.",
     "remove_all": "Alle entfernen",
-    "save_ranks": "Fake Ranks speichern"
+    "save_ranks": "Fake-Ränge speichern"
   },
   "camera": {
     "title": "Kamera",
@@ -196,8 +196,8 @@
     "fov_limits": "Sichtfeldgrenzen (FOV)",
     "height_limits": "Höhengrenzen",
     "distance_limits": "Distanzgrenzen",
-    "min": "Min",
-    "max": "Max",
+    "min": "Min.",
+    "max": "Max.",
     "interval": "Intervall",
     "reset_defaults": "Auf Standard zurücksetzen",
     "save_camera": "Kamera speichern"
@@ -205,29 +205,29 @@
   "maps": {
     "subtab_maps": "Karten",
     "subtab_library": "Bibliothek",
-    "subtab_presets": "Presets",
+    "subtab_presets": "Voreinstellungen",
     "downloading_map": "Karte wird heruntergeladen…",
-    "search_placeholder": "BakkesPlugins Karten suchen (z. B. Rings, Dribble)...",
+    "search_placeholder": "BakkesPlugins-Karten suchen (z. B. Rings, Dribble)...",
     "search_btn": "Suchen",
     "prev_btn": "← Zurück",
     "next_btn": "Weiter →",
     "page_info": "Seite {page}",
-    "loading_catalog": "Lade BakkesPlugins Karten-Katalog…",
+    "loading_catalog": "Lade BakkesPlugins-Kartenkatalog…",
     "install_title": "Karte per URL oder Datei installieren",
     "install_desc": "Füge einen direkten .upk- oder .zip-Link ein oder wähle eine heruntergeladene Datei.",
-    "url_placeholder": "Direkten .upk oder .zip Karten-Link hier einfügen...",
+    "url_placeholder": "Direkten .upk- oder .zip-Kartenlink hier einfügen...",
     "install_url_btn": "Von URL installieren",
     "add_file_btn": "Kartendatei hinzufügen (.upk)",
     "restore_orig_btn": "Originalkarte wiederherstellen",
     "your_maps": "Deine benutzerdefinierten Karten",
-    "presets_title": "Karten-Presets",
-    "save_preset_btn": "Geladene Karte als Preset speichern",
+    "presets_title": "Karten-Voreinstellungen",
+    "save_preset_btn": "Geladene Karte als Voreinstellung speichern",
     "presets_desc": "Speichere geladene Karten unter einem Namen, um mit einem Klick zu wechseln."
   },
   "misc": {
     "title": "Verschiedenes",
     "season_logo": "Saison-Logo",
-    "season_logo_desc": "Muss PNG sein, 1024×1024",
+    "season_logo_desc": "Muss eine PNG-Datei sein (1024×1024)",
     "logo_url": "Logo-URL",
     "reset_default": "Auf Standard zurücksetzen",
     "save_logo": "Saison-Logo speichern",
@@ -236,16 +236,16 @@
     "save_text": "Speichern"
   },
   "tracker": {
-    "title": "Tracker Overlay",
+    "title": "Tracker-Overlay",
     "desc": "Verfolge Siegesserien, Siege und Niederlagen automatisch auf dem Bildschirm.",
-    "borderless_notice": "Hinweis: Du musst die Rocket League Videoeinstellungen auf Randlos (oder Fenstermodus) stellen, damit das Overlay im Spiel sichtbar ist!",
-    "theme_title": "Overlay Design & Stil",
+    "borderless_notice": "Hinweis: Du musst die Rocket League-Videoeinstellungen auf Randlos (oder Fenstermodus) stellen, damit das Overlay im Spiel sichtbar ist!",
+    "theme_title": "Overlay-Design & Stil",
     "theme_boost_hugger": "Boost Hugger",
-    "theme_boost_hugger_desc": "Gebogene 4 Karten",
+    "theme_boost_hugger_desc": "4 geschwungene Karten",
     "theme_minimal": "Minimale Karte",
     "theme_minimal_desc": "Ultrakompakte Leiste",
     "theme_floating": "Schwebende Karte",
-    "theme_floating_desc": "2x2 Rasterkachel",
+    "theme_floating_desc": "2×2-Rasterkachel",
     "enable_title": "Tracker-Overlay aktivieren",
     "enable_desc": "Berechnet automatisch MMR-Gewinn/-Verlust und Siegesserien",
     "placement_title": "Overlay-Anpassung & Platzierung",
@@ -259,7 +259,7 @@
     "lock_desc": "Entsperren zum Ziehen; Sperren für Klickdurchlässigkeit im Spiel.",
     "unlock_btn": "Position zum Verschieben entsperren",
     "lock_btn": "Position sperren",
-    "borderless_tip": "Tipp: Für Overlays im Spiel: Videoeinstellungen auf Randloses Fenster setzen.",
+    "borderless_tip": "Tipp: Für Overlays im Spiel die Videoeinstellungen auf Randloses Fenster setzen.",
     "behavior_title": "Overlay-Verhalten im Spiel",
     "behavior_desc": "Wenn aktiviert, schwebt das Tracker-HUD automatisch über Rocket League, wenn das Spiel läuft. Statistiken aktualisieren sich nach jedem Match.",
     "test_btn": "Overlay testen (Auf Bildschirm öffnen)",
@@ -272,7 +272,7 @@
     "desc": "Schaltet benutzerdefinierte Teamfarben und erweiterte Farbpaletten in Rocket League frei.",
     "apply": "Anwenden",
     "restore": "Wiederherstellen",
-    "reset": "Reset / Fix UPK"
+    "reset": "Zurücksetzen / UPK reparieren"
   },
   "settings": {
     "title": "Einstellungen",
@@ -290,16 +290,16 @@
     "export_diagnostics": "Diagnose exportieren",
     "privacy_policy": "Datenschutzerklärung",
     "save": "Speichern",
-    "revert_game_patches": "Revert game patches"
+    "revert_game_patches": "Spiel-Patches zurücksetzen"
   },
   "preset_modal": {
-    "title": "Preset-Details",
+    "title": "Voreinstellungs-Details",
     "maps_download_status": "Karten-Downloadstatus",
     "items_tab": "Zu tauschende Gegenstände",
     "maps_tab": "Workshop-Karten",
     "downloading_maps": "Lade Karten herunter…",
     "cancel": "Abbrechen",
-    "apply": "Preset anwenden"
+    "apply": "Voreinstellung anwenden"
   },
   "outdated": {
     "title": "Version veraltet",
@@ -308,7 +308,7 @@
     "status": "Status:",
     "blacklisted": "Gesperrte Version",
     "check_updates": "Nach Updates suchen",
-    "download_website": "Von Website herunterladen",
+    "download_website": "Von Webseite herunterladen",
     "exit": "Beenden"
   },
   "changelog": {
@@ -328,8 +328,8 @@
     "rl_detected": "Rocket League erkannt: {label}",
     "swap_success": "Swap erfolgreich angewendet",
     "restore_success": "Wiederherstellung abgeschlossen",
-    "preset_saved": "Preset gespeichert",
-    "preset_applied": "Preset angewendet"
+    "preset_saved": "Voreinstellung gespeichert",
+    "preset_applied": "Voreinstellung angewendet"
   },
   "spawn_warning": {
     "title": "Warnung: Großer Spawn",
