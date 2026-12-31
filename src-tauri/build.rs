@@ -39,7 +39,26 @@ fn compute_build(root: &Path) -> (String, String) {
     (number, hash)
 }
 
+/// The small program `velocityrl://` links run (see link/opener.rs).
+fn build_opener() {
+    println!("cargo:rerun-if-changed=link/opener.rs");
+    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("windows") {
+        return;
+    }
+    let var = |name: &str| std::env::var(name).expect(name);
+    let done = Command::new(var("RUSTC"))
+        .args(["--edition", "2021", "--crate-name", "velocityrl_link", "--target", &var("TARGET")])
+        .args(["-C", "opt-level=z", "-C", "strip=symbols", "-C", "panic=abort", "-C", "target-feature=+crt-static"])
+        .arg("link/opener.rs")
+        .arg("-o")
+        .arg(Path::new(&var("OUT_DIR")).join("velocityrl-link.exe"))
+        .status()
+        .expect("failed to run rustc for the link opener");
+    assert!(done.success(), "the link opener did not compile");
+}
+
 fn main() {
+    build_opener();
     println!("cargo:rerun-if-changed=windows/app.manifest");
     println!("cargo:rerun-if-changed=../ui");
     println!("cargo:rerun-if-changed=tauri.conf.json");

@@ -179,6 +179,9 @@ async function setAppLanguage(lang) {
     });
 
     const langSelect = document.getElementById('app-language');
+    // Rows already on screen were written in the old language.
+    if (document.querySelector('.plugin-row')) renderInstalledPlugins();
+    if (document.getElementById('compile-lock')?.open) lockWhileCompiling(true);
     if (langSelect && langSelect.value !== lang) {
         langSelect.value = lang;
     }
@@ -848,7 +851,6 @@ async function init() {
             inventoryUpdateDebounceTimer = setTimeout(async () => {
                 try {
                     await refreshBackups();
-                    if (typeof refreshDropPresets === 'function') refreshDropPresets();
                 } catch (e) {
                     console.error('Failed to auto-refresh inventory on update:', e);
                 }
@@ -909,6 +911,7 @@ async function init() {
             if (btn.dataset.tab === 'maps-tab') initWorkshopTab();
             if (btn.dataset.tab === 'misc-tab') initMiscTab();
             if (btn.dataset.tab === 'bot-detector-tab') initBotDetectorTab();
+            if (btn.dataset.tab === 'docs-tab') initPluginsTab();
         };
     });
 
@@ -1927,6 +1930,508 @@ async function applyPreset(p) {
     await applyPresetDirect(p);
 }
 
+let installedPlugins = [];
+const pluginSource = id => window.__TAURI__.core.invoke('plugins_script', { id });
+// Setups marked live are asked for by the game, so an edit needs no compile.
+function sendLiveSetups() {
+    const on = PluginHost.enabled(), setups = {};
+    for (const p of installedPlugins) {
+        const option = on.has(p.id) && p.options?.find(o => o.live && o.type === 'setups');
+        if (!option) continue;
+        setups[p.id] = String(PluginHost.values(p)[option.id] ?? '');
+        if (p.declared) setups[p.declared] ??= setups[p.id]; // its code may ask by the name it gives itself
+    }
+    window.__TAURI__?.core?.invoke('plugins_live', { setups })?.catch?.(() => {});
+}
+
+// What a compile would see: a live setup only matters for how many rows it has.
+const compiledShape = (plugin, values) => JSON.stringify(Object.entries(values).map(([id, v]) =>
+    [id, plugin.options.some(o => o.id === id && o.live) ? splitSetups(v).length : v]));
+
+const syncPlugins = () => { sendLiveSetups(); return PluginHost.sync(installedPlugins, pluginSource, text => showToast(escHtml(text), 'success')); };
+
+// Game files can't change under a running game, so plugins are locked while it is open.
+let pluginsLocked = false;
+let pluginsPending = false; // ticked, but not in the game files yet
+let pluginsQueue = Promise.resolve();
+let pluginsCompiling = false;
+const COMPILING = "Compiling, please don't start Rocket League!";
+async function checkPluginsLock() {
+    let running = false;
+    try { running = await window.__TAURI__.core.invoke('is_rocket_league_running'); } catch (e) { console.warn(e); }
+    if (running !== pluginsLocked) {
+        pluginsLocked = running;
+        renderInstalledPlugins();
+        if (!running) await compileGamePlugins();
+    }
+    return running;
+}
+// Also keeps watching while a compile is waiting for the game to close.
+setInterval(() => {
+    if (pluginsPending || document.getElementById('plugins-installed-list')?.offsetParent) checkPluginsLock();
+}, 3000);
+
+// A Plugins screen string, with {name} style blanks filled in.
+// The patching screen can open before the language file has loaded.
+const PLUGIN_ENGLISH = {"installed": "Installed", "browse": "Browse", "yours": "Your plugins", "yours_desc": "Switch on what you want in your game.", "open_folder": "Open folder", "browse_desc": "Plugins we have read and published.", "website": "Open on the website", "compiling": "Compiling", "dont_start": "Don't start Rocket League.", "not_yet": "Not in your game yet", "not_yet_desc": "Close Rocket League and keep VelocityRL open.", "running": "Rocket League is open", "running_desc": "Close it to switch plugins on or off.", "up_to_date": "Your game is up to date", "nothing_on": "Nothing switched on", "count_on": "{on} of {all} switched on", "none": "No plugins yet. Open the folder and add one.", "no_description": "No description.", "needs": "Needs {name}", "turn_on": "Turn on {name}", "about": "About", "settings": "Settings", "checking": "Checking…", "version": "Version", "not_set": "Not set", "changes": "Changes", "requires": "Needs", "nothing": "Nothing", "folder": "Folder", "close": "Close", "cancel": "Cancel", "save": "Save", "saved_live": "Saved. It works on your next key press.", "verified": "Verified", "verified_desc": "This is the reviewed code from the marketplace.", "not_verified": "Not verified", "not_verified_desc": "It has not been reviewed, or was changed since.", "not_checked": "Not checked", "no_market": "Could not reach the marketplace.", "paste": "Press Ctrl+V to paste a copied setup", "add": "Add", "setup_n": "Impulse setup {n}", "no_location": "That has no \"player location\" line", "max_setups": "30 setups is the most", "clash_title": "These two can't both be on", "clash": "{a} isn't compatible with {b}: they change the same part of the game. Turn one of them off.", "turn_off": "Turn off {name}", "close_first": "Close Rocket League first", "none_published": "Nothing published yet.", "lock_title": "PATCHING ROCKET LEAGUE", "lock_text": "PLEASE DON'T START ROCKET LEAGUE", "player": "Car", "ball": "Ball", "location": "Position", "velocity": "Speed", "rotation": "Rotation", "angularvelocity": "Spin", "name": "Name", "remove": "Remove setup", "install": "Install", "update": "Update", "is_installed": "Installed", "installed_one": "{name} installed. Turn it on under Installed.", "by_id": "Plugin ID"};
+const tp = (key, values = {}) => t(`plugins.${key}`, PLUGIN_ENGLISH[key] ?? key).replace(/\{(\w+)\}/g, (m, k) => values[k] ?? m);
+
+// Says whether what is switched on is really in the game.
+function renderPluginState() {
+    const box = document.getElementById('plugins-state');
+    if (!box) return;
+    const on = PluginHost.enabled();
+    const active = installedPlugins.filter(p => !p.error && on.has(p.id)).length;
+    const [kind, title, detail] = pluginsCompiling ? ['busy', tp('compiling'), tp('dont_start')]
+        : pluginsPending ? ['waiting', tp('not_yet'), tp('not_yet_desc')]
+        : pluginsLocked ? ['locked', tp('running'), tp('running_desc')]
+        : ['ready', tp(active ? 'up_to_date' : 'nothing_on'), tp('count_on', { on: active, all: installedPlugins.length })];
+    box.dataset.kind = kind;
+    box.hidden = !installedPlugins.length;
+    box.innerHTML = `<i aria-hidden="true"></i><div><strong>${title}</strong><span>${escHtml(detail)}</span></div>`;
+}
+
+const PLUGIN_ICONS = {
+    info: '<circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/>',
+};
+
+// The plugin picked in the Plugins sidebar; empty shows them all.
+let pluginSelected = '';
+
+// Two letters stand in for a plugin's picture.
+const pluginTile = name => `<b class="plugin-tile" aria-hidden="true">${escHtml(String(name).split(/\s+/).filter(Boolean).slice(0, 2).map(w => w[0]).join('').toUpperCase())}</b>`;
+
+function renderPluginSide() {
+    const list = document.getElementById('plugin-side-list');
+    if (!list) return;
+    const on = PluginHost.enabled();
+    list.innerHTML = installedPlugins.map(p => `<button type="button" data-pick="${escHtml(p.id)}" class="${p.id === pluginSelected ? 'is-picked' : ''}${on.has(p.id) && !p.error ? ' is-on' : ''}">${pluginTile(p.name)}<span>${escHtml(p.name)}</span></button>`).join('');
+    document.querySelector('.plugin-side')?.classList.toggle('has-pick', !!pluginSelected);
+}
+
+function pickPlugin(id) {
+    pluginSelected = id;
+    renderInstalledPlugins();
+}
+
+document.getElementById('plugin-side-list')?.addEventListener('click', event => {
+    const pick = event.target.closest('[data-pick]');
+    if (!pick) return;
+    document.querySelector('[data-subtab="plugins-installed-pane"]').click();
+    pickPlugin(pick.dataset.pick);
+});
+document.querySelector('[data-subtab="plugins-installed-pane"]')?.addEventListener('click', event => {
+    if (event.isTrusted) pickPlugin('');
+});
+document.querySelector('[data-subtab="plugins-browse-pane"]')?.addEventListener('click', () => pickPlugin(''));
+
+function setSidebar(collapsed) {
+    document.body.classList.toggle('sidebar-collapsed', collapsed);
+    document.getElementById('sidebar-toggle')?.setAttribute('aria-expanded', String(!collapsed));
+    // The icon rail has no labels, so each icon names itself on hover.
+    document.querySelectorAll('.sidebar .nav-item').forEach(item => {
+        item.title = collapsed ? item.querySelector('span')?.textContent || '' : '';
+    });
+    localStorage.setItem('vrl.sidebarCollapsed', collapsed ? '1' : '');
+}
+setSidebar(!!localStorage.getItem('vrl.sidebarCollapsed'));
+document.getElementById('sidebar-toggle')?.addEventListener('click', () => setSidebar(!document.body.classList.contains('sidebar-collapsed')));
+
+function renderInstalledPlugins(problem) {
+    const box = document.getElementById('plugins-installed-list');
+    const on = PluginHost.enabled();
+    const icon = (i, kind, label) => `<button type="button" class="plugin-icon" data-plugin="${i}" data-${kind} aria-label="${escHtml(label)}" title="${tp(kind === 'info' ? 'about' : 'settings')}"><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">${PLUGIN_ICONS[kind]}</svg></button>`;
+    if (!installedPlugins.some(p => p.id === pluginSelected)) pluginSelected = '';
+    renderPluginSide();
+    box.innerHTML = installedPlugins.length ? installedPlugins.map((p, i) => {
+        if (pluginSelected && p.id !== pluginSelected) return '';
+        const state = PluginHost.state(p.id);
+        const notes = [...(p.changes || []), ...p.needs.map(n => tp('needs', { name: n })), state?.status].filter(Boolean);
+        const buttons = (state?.buttons || []).map(b => `<button type="button" class="action-btn action-btn-secondary" data-plugin="${i}" data-button="${Number(b.id)}">${escHtml(b.label)}</button>`).join('');
+        return `<div class="plugin-row${on.has(p.id) && !p.error ? ' is-on' : ''}${p.error ? ' is-broken' : ''}">
+            ${pluginTile(p.name)}
+            <div class="plugin-text">
+                <h3>${escHtml(p.name)} <small>${escHtml(p.version)}</small></h3>
+                <p>${escHtml(p.error || p.description || tp('no_description'))}</p>
+                ${notes.length ? `<ul>${notes.map(n => `<li>${escHtml(n)}</li>`).join('')}</ul>` : ''}
+            </div>
+            <div class="plugin-actions">${buttons}${icon(i, 'info', `${tp('about')}: ${p.name}`)}
+                <input type="checkbox" role="switch" class="plugin-check" data-plugin="${i}" data-toggle aria-label="${escHtml(tp('turn_on', { name: p.name }))}" ${on.has(p.id) ? 'checked' : ''} ${p.error || pluginsLocked ? 'disabled' : ''}></div></div>`;
+    }).join('') : `<div class="backup-empty">${escHtml(problem || tp('none'))}</div>`;
+    renderPluginState();
+    renderPluginPage();
+}
+
+async function loadPlugins() {
+    let problem = '';
+    try { installedPlugins = await window.__TAURI__.core.invoke('plugins_installed') || []; }
+    catch (e) { installedPlugins = []; problem = formatError(e); }
+    renderInstalledPlugins(problem);
+    await checkPluginsLock();
+    await syncPlugins();
+    await compileGamePlugins();
+}
+
+// Plugins that change the game are compiled into its files on this PC.
+// Covers the whole window until the compile ends. Escape cannot close it.
+function lockWhileCompiling(on) {
+    let lock = document.getElementById('compile-lock');
+    if (!lock) {
+        lock = document.createElement('dialog');
+        lock.id = 'compile-lock';
+        lock.innerHTML = '<div tabindex="-1" autofocus><h1></h1><p></p></div>';
+        lock.addEventListener('cancel', event => event.preventDefault());
+        lock.addEventListener('keydown', event => event.preventDefault());
+        lock.addEventListener('close', () => { if (pluginsCompiling) lock.showModal(); });
+        document.body.appendChild(lock);
+    }
+    lock.querySelector('h1').textContent = tp('lock_title');
+    lock.querySelector('p').textContent = tp('lock_text');
+    if (on && !lock.open) lock.showModal();
+    if (!on && lock.open) lock.close();
+}
+
+// One block per setup: an optional name line, then its `player …` and `ball …` lines.
+function splitSetups(text) {
+    const blocks = [];
+    let block = [], located = false;
+    for (const line of String(text ?? '').replace(/;/g, ';\n').split('\n').map(l => l.trim()).filter(Boolean)) {
+        const field = /^(player|ball) /i.test(line), start = /^player location/i.test(line);
+        if (located && (!field || start)) { blocks.push(block); block = []; located = false; }
+        block.push(line);
+        located ||= start;
+    }
+    if (located) blocks.push(block);
+    return blocks.map(b => b.join('\n'));
+}
+
+const SETUP_FIELDS = ['location', 'velocity', 'rotation', 'angularvelocity'];
+
+// A pasted setup block as { name, values }: values[player|ball][field] = [x, y, z].
+function readSetup(block) {
+    const lines = block.split('\n');
+    const name = /^(player|ball) /i.test(lines[0]) ? '' : lines[0];
+    const values = [0, 1].map(() => SETUP_FIELDS.map(() => [0, 0, 0]));
+    for (const part of block.toLowerCase().split(/[;\n]/)) {
+        const [, who, field, rest] = /^\s*(player|ball)\s+(\w+)\s+(.*)$/.exec(part) || [];
+        const at = SETUP_FIELDS.indexOf(field);
+        if (at < 0) continue;
+        rest.split(/[\s,]+/).map(Number).filter(Number.isFinite).slice(0, 3).forEach((n, i) => { values[who === 'ball' ? 1 : 0][at][i] = n; });
+    }
+    return { name, values };
+}
+
+const writeSetup = ({ name, values }) => [name.replace(/[\n;]/g, ' ').trim(), ...['player', 'ball'].flatMap((who, w) =>
+    SETUP_FIELDS.map((field, f) => `${who} ${field} ${values[w][f].join(' ')};`))].filter(Boolean).join('\n');
+
+function setupCard(setup, i, open) {
+    const table = (who, w) => `<fieldset><legend>${tp(who)}</legend>
+        <span></span><span>X</span><span>Y</span><span>Z</span>
+        ${SETUP_FIELDS.map((field, f) => `<span>${tp(field)}</span>${setup.values[w][f].map((n, a) =>
+            `<input type="number" step="any" data-at="${w},${f},${a}" value="${Number(n)}" aria-label="${tp(who)} ${tp(field)} ${'XYZ'[a]}">`).join('')}`).join('')}
+    </fieldset>`;
+    return `<details class="setup-card" data-setup="${i}" ${open ? 'open' : ''}>
+        <summary><b>${i + 1}</b><span>${escHtml(setup.name || tp('setup_n', { n: i + 1 }))}</span></summary>
+        <div class="setup-body">
+            <label class="setup-name"><span>${tp('name')}</span><input type="text" maxlength="60" data-name value="${escHtml(setup.name)}"></label>
+            <div class="setup-tables">${table('player', 0)}${table('ball', 1)}</div>
+            <button type="button" class="setup-remove" data-remove="${i}">${tp('remove')}</button>
+        </div></details>`;
+}
+
+// Stores new values and brings the game up to date.
+function savePluginValues(plugin, next) {
+    const before = PluginHost.values(plugin);
+    if (JSON.stringify(next) === JSON.stringify(before)) return;
+    PluginHost.setOptions(plugin.id, next);
+    PluginHost.stop(plugin.id); // its script starts again with the new values
+    syncPlugins();
+    if (compiledShape(plugin, next) !== compiledShape(plugin, before)) compileGamePlugins();
+}
+
+// Set while a page with setups is open: pasting a copied setup anywhere on it adds it.
+let pasteSetups = null;
+document.addEventListener('paste', event => {
+    const text = event.clipboardData?.getData('text') || '';
+    if (!pasteSetups || !document.getElementById('plugin-page')?.offsetParent || !/^\s*player location/im.test(text)) return;
+    event.preventDefault();
+    pasteSetups(text);
+});
+
+// The picked plugin's own page: its options, then what it is.
+// Kept apart from the list so redraws there never close a card or steal typing.
+let pageShown = '';
+function renderPluginPage(force) {
+    const page = document.getElementById('plugin-page');
+    if (!page) return;
+    const plugin = installedPlugins.find(p => p.id === pluginSelected);
+    const key = plugin ? `${plugin.id}|${currentLanguage}` : '';
+    if (!force && key === pageShown) return;
+    const open = new Set([...page.querySelectorAll('.setup-card[open]')].map(d => d.dataset.setup));
+    pageShown = key;
+    page.innerHTML = '';
+    pasteSetups = null;
+    if (!plugin) return;
+    const values = PluginHost.values(plugin);
+    if (plugin.page) {
+        const box = document.createElement('section');
+        box.className = 'plugin-section';
+        page.append(box);
+        window.__TAURI__.core.invoke('plugins_html', { id: plugin.id, which: 'page' })
+            .then(html => { if (box.isConnected && html) PluginHost.mount(plugin, box, html); })
+            .catch(e => { box.textContent = formatError(e); });
+    }
+    for (const option of plugin.options || []) {
+        const value = values[option.id], label = escHtml(option.label || option.id);
+        const section = document.createElement('section');
+        section.className = 'plugin-section';
+        if (option.type === 'setups') {
+            const setups = splitSetups(value).map(readSetup);
+            const store = list => savePluginValues(plugin, { ...PluginHost.values(plugin), [option.id]: list.map(writeSetup).join('\n\n') });
+            section.innerHTML = `<header><h3>${label}</h3><small>${setups.length} / 30</small></header>
+                <div class="setup-cards">${setups.map((setup, i) => setupCard(setup, i, open.has(String(i)))).join('')}</div>
+                <div class="setup-add"><textarea rows="2" spellcheck="false" placeholder="${tp('paste')}"></textarea>
+                <button type="button" class="action-btn action-btn-secondary" data-add>${tp('add')}</button></div>`;
+            section.addEventListener('change', event => {
+                const card = event.target.closest('.setup-card');
+                if (!card) return;
+                const setup = setups[Number(card.dataset.setup)];
+                if (event.target.matches('[data-name]')) {
+                    setup.name = event.target.value;
+                    card.querySelector('summary span').textContent = setup.name || tp('setup_n', { n: Number(card.dataset.setup) + 1 });
+                } else {
+                    const [w, f, a] = event.target.dataset.at.split(',').map(Number);
+                    setup.values[w][f][a] = Number(event.target.value) || 0;
+                }
+                store(setups);
+                showToast(tp('saved_live'), 'success');
+            });
+            section.addEventListener('click', event => {
+                const remove = event.target.closest('[data-remove]');
+                if (remove) {
+                    store(setups.filter((_, i) => i !== Number(remove.dataset.remove)));
+                    return renderPluginPage(true);
+                }
+                if (event.target.closest('[data-add]')) add(section.querySelector('textarea').value);
+            });
+            const add = text => {
+                const added = splitSetups(text).map(readSetup);
+                if (!added.length) return showToast(tp('no_location'), 'error');
+                if (setups.length + added.length > 30) return showToast(tp('max_setups'), 'error');
+                store(setups.concat(added));
+                renderPluginPage(true);
+            };
+            pasteSetups = add;
+        } else {
+            // A few choices are shown side by side; a long list stays a dropdown.
+            const pills = option.type === 'select' && (option.choices || []).length <= 6;
+            const control = option.type === 'toggle' ? `<input type="checkbox" role="switch" class="plugin-check" ${value ? 'checked' : ''}>`
+                : pills ? `<span class="plugin-pills" role="radiogroup" aria-label="${label}">${(option.choices || []).map(choice => `<label><input type="radio" name="${escHtml(`${plugin.id}.${option.id}`)}" value="${escHtml(choice)}" ${choice === value ? 'checked' : ''}><span>${escHtml(choice)}</span></label>`).join('')}</span>`
+                : option.type === 'select' ? `<select>${(option.choices || []).map(choice => `<option ${choice === value ? 'selected' : ''}>${escHtml(choice)}</option>`).join('')}</select>`
+                : `<input type="${option.type === 'number' ? 'number' : 'text'}" step="any" maxlength="200" value="${escHtml(String(value ?? ''))}">`;
+            const row = pills ? 'div' : 'label';
+            section.innerHTML = `<${row} class="plugin-option"><span>${label}</span>${control}</${row}>`;
+            section.addEventListener('change', event => {
+                const el = event.target;
+                savePluginValues(plugin, { ...PluginHost.values(plugin), [option.id]: el.type === 'checkbox' ? el.checked : el.type === 'number' ? Number(el.value) : el.value });
+            });
+        }
+        page.appendChild(section);
+    }
+    page.insertAdjacentHTML('beforeend', `<section class="plugin-section"><header><h3>${tp('about')}</h3></header>${pluginFacts(plugin)}</section>`);
+    showVerified(plugin, page);
+}
+
+// Version, what it changes and needs, and whether it was reviewed.
+function pluginFacts(plugin) {
+    const row = (name, value) => `<dt>${name}</dt><dd>${escHtml(value)}</dd>`;
+    return `<div class="plugin-status">${tp('checking')}</div>
+        <dl>${row(tp('version'), plugin.version || tp('not_set'))}${row(tp('changes'), (plugin.changes || []).join(', ') || tp('nothing'))}${row(tp('requires'), plugin.needs.join(', ') || tp('nothing'))}${row(tp('folder'), plugin.id)}</dl>`;
+}
+
+function showVerified(plugin, box) {
+    const status = (title, why, yes) => {
+        const line = box.querySelector('.plugin-status');
+        if (!line) return;
+        line.innerHTML = `<b>${title}</b><span>${why}</span>`;
+        line.classList.toggle('is-verified', !!yes);
+    };
+    window.__TAURI__.core.invoke('plugins_verified', { id: plugin.id })
+        .then(yes => yes ? status(`✓ ${tp('verified')}`, tp('verified_desc'), true)
+            : status(tp('not_verified'), tp('not_verified_desc')))
+        .catch(() => status(tp('not_checked'), tp('no_market')));
+}
+
+// A window with a title bar, a scrolling body and a footer. Removed when closed.
+function pluginDialog(plugin, title, body, footer) {
+    document.getElementById('plugin-window')?.remove();
+    const box = document.createElement('dialog');
+    box.id = 'plugin-window';
+    box.innerHTML = `<form method="dialog">
+        <header><div><small>${title}</small><h2>${escHtml(plugin.name)}</h2></div><button value="close" class="plugin-x" aria-label="${tp('close')}">&times;</button></header>
+        <div class="plugin-body">${body}</div>
+        <footer>${footer}</footer></form>`;
+    box.addEventListener('close', () => box.remove());
+    document.body.appendChild(box);
+    return box;
+}
+
+function showPluginInfo(plugin) {
+    const box = pluginDialog(plugin, tp('about'),
+        `<p>${escHtml(plugin.description || tp('no_description'))}</p>${pluginFacts(plugin)}`,
+        `<button value="close" class="action-btn">${tp('close')}</button>`);
+    box.showModal();
+    showVerified(plugin, box);
+}
+
+function showPluginClash(first, second) {
+    const pair = [first, second].map(id => installedPlugins.find(p => p.id === id) || { id, name: id });
+    document.getElementById('plugin-window')?.remove();
+    const box = document.createElement('dialog');
+    box.id = 'plugin-window';
+    box.innerHTML = `<form method="dialog">
+        <header><h2>${tp('clash_title')}</h2><button value="" class="plugin-x" aria-label="${tp('close')}">&times;</button></header>
+        <div class="plugin-body"><p>${tp('clash', { a: `<b>${escHtml(pair[0].name)}</b>`, b: `<b>${escHtml(pair[1].name)}</b>` })}</p></div>
+        <footer>${pair.map(p => `<button value="${escHtml(p.id)}" class="action-btn action-btn-secondary">${tp('turn_off', { name: escHtml(p.name) })}</button>`).join('')}</footer></form>`;
+    box.addEventListener('close', () => {
+        box.remove();
+        if (!pair.some(p => p.id === box.returnValue)) return;
+        PluginHost.setEnabled(installedPlugins, box.returnValue, false);
+        syncPlugins();
+        renderInstalledPlugins();
+        compileGamePlugins();
+    });
+    document.body.appendChild(box);
+    box.showModal();
+}
+
+// One at a time: two compiles would share the same working folder.
+function compileGamePlugins() {
+    pluginsQueue = pluginsQueue.then(compileNow);
+    return pluginsQueue;
+}
+
+async function compileNow() {
+    const on = PluginHost.enabled();
+    const ids = installedPlugins.filter(p => p.code && !p.error && on.has(p.id)).map(p => p.id);
+    try {
+        const config = await window.__TAURI__.core.invoke('get_config');
+        if (!config?.game_dir) return;
+        if (ids.length) {
+            showToast(COMPILING, 'info');
+            pluginsCompiling = true;
+            lockWhileCompiling(true);
+            renderInstalledPlugins();
+        }
+        const options = Object.fromEntries(installedPlugins.filter(p => ids.includes(p.id)).map(p => [p.id, PluginHost.values(p)]));
+        const done = await window.__TAURI__.core.invoke('plugins_apply', { gameDir: config.game_dir, ids, options });
+        pluginsPending = false;
+        if (done) showToast(done, 'success');
+    } catch (e) {
+        pluginsPending = true;
+        // The compiler stops when two plugins change the same thing.
+        const clash = /^([\w-]+): .+ is already (?:changed|replaced) by ([\w-]+)$/.exec(String(e));
+        if (clash) showPluginClash(clash[2], clash[1]);
+        else showToast(formatError(e), 'error');
+    }
+    pluginsCompiling = false;
+    lockWhileCompiling(false);
+    renderInstalledPlugins();
+}
+
+document.getElementById('plugins-installed-list')?.addEventListener('click', async event => {
+    const button = event.target.closest('[data-plugin]');
+    const plugin = button && installedPlugins[Number(button.dataset.plugin)];
+    if (!plugin) return;
+    if (button.dataset.info !== undefined) return showPluginInfo(plugin);
+    if (button.dataset.button) return PluginHost.click(plugin.id, Number(button.dataset.button));
+    const turnOn = !PluginHost.enabled().has(plugin.id);
+    // Ask again: the game may have started since the list was drawn.
+    if (await checkPluginsLock()) {
+        renderInstalledPlugins();
+        return showToast(tp('close_first'), 'error');
+    }
+    PluginHost.setEnabled(installedPlugins, plugin.id, turnOn);
+    syncPlugins();
+    renderInstalledPlugins();
+    compileGamePlugins();
+});
+PluginHost.onChange(() => renderInstalledPlugins());
+
+let publishedPlugins = [];
+
+// What can be installed, with what this PC already has.
+function renderPublished() {
+    const box = document.getElementById('plugins-published-list');
+    if (!box) return;
+    box.innerHTML = publishedPlugins.length ? publishedPlugins.map(p => {
+        const mine = installedPlugins.find(i => i.id === p.id), version = p.versions?.[0]?.version || '';
+        const label = !mine ? tp('install') : mine.version === version ? tp('is_installed') : tp('update');
+        return `<div class="backup-item published-row"><div class="published-text"><strong>${escHtml(p.name)}</strong> <small>${escHtml(version)}</small>
+            <div class="section-desc">${escHtml(p.summary || '')}</div><code>${escHtml(p.id)}</code></div>
+            <button type="button" class="action-btn" data-install="${escHtml(p.id)}" ${mine && mine.version === version ? 'disabled' : ''}>${label}</button></div>`;
+    }).join('') : `<div class="backup-empty">${tp('none_published')}</div>`;
+}
+
+// After any install, from here or from the website.
+async function showInstalled(done) {
+    await loadPlugins();
+    renderPublished();
+    showToast(escHtml(tp('installed_one', { name: done.name })), 'success');
+}
+
+async function installPlugin(id, button) {
+    if (!id) return;
+    if (button) button.disabled = true;
+    try { await showInstalled(await window.__TAURI__.core.invoke('plugins_install', { id })); }
+    catch (e) { showToast(escHtml(formatError(e)), 'error'); if (button) button.disabled = false; }
+}
+
+document.getElementById('plugins-published-list')?.addEventListener('click', event => {
+    const button = event.target.closest('[data-install]');
+    if (button) installPlugin(button.dataset.install, button);
+});
+document.getElementById('plugin-install-form')?.addEventListener('submit', async event => {
+    event.preventDefault();
+    const input = document.getElementById('plugin-install-id');
+    await installPlugin(input.value.trim().toLowerCase(), event.submitter);
+    if (event.submitter) event.submitter.disabled = false;
+});
+window.__TAURI__?.event?.listen('plugin-installed', async event => {
+    document.querySelector('.nav-item[data-tab="docs-tab"]')?.click();
+    document.querySelector('[data-subtab="plugins-installed-pane"]')?.click();
+    await showInstalled(event.payload);
+});
+
+async function initPluginsTab() {
+    await loadPlugins();
+    const box = document.getElementById('plugins-published-list');
+    try {
+        publishedPlugins = (await window.__TAURI__.core.invoke('plugins_published')).plugins;
+        renderPublished();
+    } catch (e) { box.innerHTML = `<div class="backup-empty">${escHtml(formatError(e))}</div>`; }
+}
+
+// Plugins that are turned on start with the app.
+loadPlugins();
+document.getElementById('plugins-folder-btn')?.addEventListener('click', async () => {
+    try { await window.__TAURI__.core.invoke('plugins_open_folder'); } catch (e) { showToast(formatError(e), 'error'); }
+});
+document.querySelectorAll('[data-plugin-link]').forEach(b => b.addEventListener('click', () => window.__TAURI__.core.invoke('plugin:shell|open', { path: b.dataset.pluginLink })));
+
+async function importPresetsFile() {
+    const status = document.getElementById('presets-file-status');
+    const say = text => { status.textContent = text; status.hidden = false; };
+    try {
+        const path = await openDialog({ multiple: false, filters: [{ name: 'Presets', extensions: ['data', 'txt'] }] });
+        if (!path) return;
+        const count = await invoke('presets_file_pick', { path });
+        say(`Ready: ${count} preset${count === 1 ? '' : 's'}. In the game, open Garage, go to the presets tab, press Import preset and choose File.`);
+    } catch (e) {
+        say(String(e));
+    }
+}
+
 async function copyText(text) {
 
     try { await navigator.clipboard.writeText(text); return true; } catch {}
@@ -2137,23 +2642,24 @@ let currentCatalogPage = 1;
 const CATALOG_PAGE_SIZE = 48;
 let catalogInitialized = false;
 
+// The game's own colors (ProductQuality.getColorByQuality).
 const RARITY_COLORS = {
-    'Common': '#9ca3af',
-    'Uncommon': '#38bdf8',
-    'Rare': '#3b82f6',
-    'Very Rare': '#a855f7',
-    'Import': '#ef4444',
-    'Exotic': '#facc15',
-    'Black Market': '#e879f9',
-    'BlackMarket': '#e879f9',
-    'Limited': '#fb923c',
-    'Premium': '#34d399',
-    'Legacy': '#fcd34d',
+    'Common': '#999999',
+    'Uncommon': '#85ddff',
+    'Rare': '#779cff',
+    'Very Rare': '#9c78ff',
+    'Import': '#ff4040',
+    'Exotic': '#ffe757',
+    'Black Market': '#ff00bf',
+    'Limited': '#ff7e45',
+    'Premium': '#7fffbb',
+    'Legacy': '#999999',
+    'BlackMarket': '#ff00bf',
 };
 
 function getRarityColor(quality) {
-    if (!quality) return '#9ca3af';
-    return RARITY_COLORS[quality] || '#9ca3af';
+    if (!quality) return '#999999';
+    return RARITY_COLORS[quality] || '#999999';
 }
 
 function updateCatalogPaintPreview() {
@@ -2881,6 +3387,7 @@ function wirePresetsUI() {
 
         await openPresetPreviewModal(preview, { isImport: true, code: code.trim() });
     });
+    document.getElementById('presets-file-btn')?.addEventListener('click', importPresetsFile);
     document.getElementById('preset-history-clear')?.addEventListener('click', async () => {
         try {
             await invoke('clear_swap_history');
@@ -6860,52 +7367,6 @@ let dropsTabWired = false;
 let loadedDropsCatalog = [];
 let loadedContainerDropsMap = new Map();
 let currentModalCrateId = null;
-const selectedDropIds = new Set();
-
-async function refreshDropPresets() {
-    const list = document.getElementById('drop-presets-list');
-    if (!list) return;
-    try {
-        const presets = await invoke('get_drop_presets');
-        if (!presets.length) {
-            list.innerHTML = '<div class="backup-empty">No drop presets yet. Spawn drops/crates, then save them here.</div>';
-            return;
-        }
-        list.innerHTML = '';
-        presets.forEach(p => {
-            const row = document.createElement('div');
-            row.className = 'backup-item';
-            row.style.cssText = 'display:flex;align-items:center;gap:10px;';
-            const count = (p.swaps || []).length;
-            row.innerHTML = `<div style="flex:1;min-width:0;">
-                <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
-                    <strong>${escHtml(p.name)}</strong>
-                    <span class="preset-stat-badge" style="font-size:10px;padding:2px 6px;">${count} items</span>
-                </div>
-                <div style="font-size:12px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:2px;">${escHtml((p.swaps||[]).slice(0,4).map(s=>s.wanted_name||s.wanted_id).join(', '))}</div>
-            </div>`;
-            const mk = (label, cls, fn) => {
-                const b = document.createElement('button');
-                b.className = `action-btn ${cls}`;
-                b.textContent = label;
-                b.style.cssText = 'padding:6px 12px;font-size:12px;';
-                b.onclick = fn;
-                return b;
-            };
-            row.appendChild(mk('Restore', '', async () => {
-                try { const r = await invoke('apply_drop_preset', { id: p.id }); showToast(`Restored ${r.length} drop(s)`, 'success'); }
-                catch (e) { showToast(formatError(e), 'error'); }
-            }));
-            row.appendChild(mk('Delete', 'action-btn-secondary', async () => {
-                await invoke('delete_drop_preset', { id: p.id });
-                refreshDropPresets();
-            }));
-            list.appendChild(row);
-        });
-    } catch (e) {
-        list.innerHTML = `<div style="color:#ff5555;">${escHtml(formatError(e))}</div>`;
-    }
-}
 
 function getDropThumbnail(item) {
     if (item?.icon) {
@@ -6944,43 +7405,50 @@ function getDropThumbnail(item) {
     return 'assets/drops/itemcontainer.png';
 }
 
+// Same numbers as quality_weight() and roll_container_drop() in proxy.rs.
+const DROP_WEIGHTS = { Uncommon: 110, Rare: 55, VeryRare: 28, Import: 12, Exotic: 4, BlackMarket: 1 };
+const DROP_MAX = 100;
+const DROP_SPAWN_MAX = 500;
+const dropAmounts = new Map();
+
+function dropOddsHtml(crateId, entry, colors) {
+    const found = new Set((entry?.Drops || []).map(d => d.Quality));
+    if (crateId >= 5301 && crateId <= 5303) ['Import', 'Exotic', 'BlackMarket'].forEach(q => found.add(q));
+    const list = Object.keys(DROP_WEIGHTS).filter(q => found.has(q));
+    const total = list.reduce((sum, q) => sum + DROP_WEIGHTS[q], 0);
+    if (!total) return '';
+    return `<div class="drop-odds">${list.map(q => {
+        const share = 100 * DROP_WEIGHTS[q] / total;
+        return `<div style="--rarity:${colors[q].border}"><span>${colors[q].label}</span><strong>${share < 10 ? share.toFixed(1) : Math.round(share)}%</strong></div>`;
+    }).join('')}</div>`;
+}
+
 function initDropsTab() {
     if (dropsTabWired) return;
     dropsTabWired = true;
 
     const grid = document.getElementById('drops-grid-container');
     const searchInput = document.getElementById('drop-search-input');
-    const qtyInput = document.getElementById('drop-quantity-input');
     const spawnBtn = document.getElementById('spawn-selected-drops-btn');
-    const selectAllBtn = document.getElementById('select-all-drops-btn');
     const deselectAllBtn = document.getElementById('deselect-all-drops-btn');
 
     if (!grid || !spawnBtn) return;
+    let spawning = false;
 
-    document.getElementById('drop-save-preset-btn')?.addEventListener('click', async () => {
-        const nameInput = document.getElementById('drop-preset-name');
-        const name = (nameInput?.value || '').trim();
-        if (!name) { showToast('Enter a preset name first.', 'warning'); return; }
-        try {
-            await invoke('save_drop_preset', { name });
-            showToast('Drop preset saved', 'success');
-            if (nameInput) nameInput.value = '';
-            refreshDropPresets();
-        } catch (e) { showToast(formatError(e), 'error'); }
-    });
     document.getElementById('drop-clear-spawned-btn')?.addEventListener('click', async () => {
         try {
-            await invoke('clear_spawned_items');
+            await invoke('clear_spawned_drops');
             showToast('Cleared spawned drops', 'success');
-            refreshDropPresets();
         } catch (e) { showToast(formatError(e), 'error'); }
     });
-    refreshDropPresets();
 
     async function loadDropsData() {
         try {
             const res = await fetch('drops.json');
-            loadedDropsCatalog = await res.json();
+            // The normal drops first, from Sport to Black Market.
+            const first = [5302, 5301, 5303, 5300, 5299, 5298];
+            const rank = (d) => (first.indexOf(d.id) + 1) || first.length + 1;
+            loadedDropsCatalog = (await res.json()).sort((a, b) => rank(a) - rank(b));
             try {
                 const cRes = await fetch('container_drops.json');
                 if (cRes.ok) {
@@ -7008,85 +7476,52 @@ function initDropsTab() {
         });
 
         if (filtered.length === 0) {
-            grid.innerHTML = '<div style="color: #888; padding: 30px; text-align: center; grid-column: 1 / -1;">No drops or crates matched your search.</div>';
+            grid.innerHTML = '<div class="drops-empty">Nothing matches your search.</div>';
             return;
         }
 
-        const qty = parseInt(qtyInput?.value || '1', 10);
         grid.innerHTML = filtered.map(d => {
-            const isSel = selectedDropIds.has(d.id);
-            const thumbUrl = getDropThumbnail(d);
+            const name = escHtml(d.name);
             const isKey = String(d.name || '').trim().toLowerCase() === 'key';
-            const contentsButton = isKey ? '' : `
-                            <div style="margin-top: 8px;">
-                                <button type="button" class="drop-view-contents-btn" data-drop-id="${d.id}">
-                                    <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line></svg>
-                                    <span>Show Contents</span>
-                                </button>
-                            </div>`;
             return `
-                <div class="drop-item-card ${isSel ? 'selected' : ''}" data-drop-id="${d.id}" style="
-                    background: ${isSel ? 'rgba(75, 153, 247, 0.22)' : 'rgba(255, 255, 255, 0.04)'};
-                    border: 1px solid ${isSel ? 'var(--accent, #4b99f7)' : 'rgba(255, 255, 255, 0.1)'};
-                    box-shadow: ${isSel ? '0 0 16px rgba(75, 153, 247, 0.3)' : 'none'};
-                    border-radius: 10px;
-                    padding: 16px;
-                    cursor: pointer;
-                    display: flex;
-                    flex-direction: column;
-                    justify-content: space-between;
-                    transition: transform 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease, background 0.15s ease;
-                    user-select: none;
-                ">
-                    <div style="display: flex; gap: 14px; align-items: center;">
-                        <img src="${escHtml(thumbUrl)}" alt="${escHtml(d.name)}" style="
-                            width: 72px;
-                            height: 72px;
-                            object-fit: contain;
-                            flex-shrink: 0;
-                            border-radius: 8px;
-                            background: rgba(0, 0, 0, 0.35);
-                            padding: 4px;
-                            border: 1px solid rgba(255, 255, 255, 0.08);
-                        " onerror="this.src='assets/drops/itemcontainer.png';">
-                        <div style="flex: 1; min-width: 0;">
-                            <div style="display: flex; align-items: flex-start; justify-content: space-between; gap: 6px;">
-                                <span style="font-weight: 700; font-size: 15px; color: #fff; line-height: 1.35; overflow: hidden; text-overflow: ellipsis; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical;">${escHtml(d.name)}</span>
-                            </div>
-                            ${contentsButton}
-                        </div>
+                <div class="drop-card" data-drop-id="${d.id}">
+                    <img src="${escHtml(getDropThumbnail(d))}" alt="" loading="lazy">
+                    <div class="drop-card-main">
+                        <span class="drop-card-name" title="${name}">${name}</span>
+                        ${isKey ? '' : '<button type="button" class="drop-card-contents">Contents and odds</button>'}
                     </div>
-                    <div style="display: flex; align-items: center; justify-content: space-between; margin-top: 14px; font-size: 12px; color: #999;">
-                        <span>ID: ${d.id}</span>
-                        <div style="display: flex; align-items: center; gap: 8px;">
-                            <span class="drop-qty-badge" style="background: rgba(75, 153, 247, 0.22); color: #93c5fd; padding: 2px 8px; border-radius: 5px; font-weight: 600; font-size: 11px;">Qty: ${qty}x</span>
-                        </div>
+                    <div class="drop-stepper">
+                        <button type="button" data-step="-1" aria-label="One less ${name}">&minus;</button>
+                        <input type="text" inputmode="numeric" maxlength="3" aria-label="How many ${name}">
+                        <button type="button" data-step="1" aria-label="One more ${name}">+</button>
                     </div>
-                </div>
-            `;
+                </div>`;
         }).join('');
-
-        grid.querySelectorAll('.drop-item-card').forEach(card => {
-            card.addEventListener('click', (e) => {
-                if (e.target.closest('.drop-view-contents-btn')) return;
-                const id = parseInt(card.dataset.dropId, 10);
-                if (selectedDropIds.has(id)) {
-                    selectedDropIds.delete(id);
-                } else {
-                    selectedDropIds.add(id);
-                }
-                updateDropsUi();
-            });
+        grid.querySelectorAll('.drop-card img').forEach(img => {
+            img.addEventListener('error', () => { img.src = 'assets/drops/itemcontainer.png'; }, { once: true });
         });
-
-        grid.querySelectorAll('.drop-view-contents-btn').forEach(btn => {
-            btn.addEventListener('click', (e) => {
-                e.stopPropagation();
-                const id = parseInt(btn.dataset.dropId, 10);
-                openDropContentsModal(id);
-            });
-        });
+        updateDropsUi();
     }
+
+    function setDropAmount(id, value) {
+        const amount = Math.min(DROP_MAX, Math.max(0, parseInt(value, 10) || 0));
+        if (amount) dropAmounts.set(id, amount);
+        else dropAmounts.delete(id);
+        updateDropsUi();
+    }
+    const dropIdOf = (el) => parseInt(el.closest('.drop-card')?.dataset.dropId, 10);
+
+    grid.addEventListener('click', (e) => {
+        const id = dropIdOf(e.target);
+        if (!id) return;
+        const step = e.target.closest('[data-step]');
+        if (step) setDropAmount(id, (dropAmounts.get(id) || 0) + Number(step.dataset.step) * (e.shiftKey ? 10 : 1));
+        else if (e.target.closest('.drop-card-contents')) openDropContentsModal(id);
+    });
+    grid.addEventListener('focusin', (e) => { if (e.target.matches('.drop-stepper input')) e.target.select(); });
+    grid.addEventListener('change', (e) => {
+        if (e.target.matches('.drop-stepper input')) setDropAmount(dropIdOf(e.target), e.target.value);
+    });
 
     function openDropContentsModal(crateId) {
         const modal = document.getElementById('drop-contents-modal');
@@ -7104,23 +7539,21 @@ function initDropsTab() {
 
         if (iconEl) iconEl.src = getDropThumbnail(crateItem);
         if (titleEl) titleEl.textContent = crateItem.name || `Crate #${crateId}`;
-        const seriesText = containerEntry?.SeriesID ? `Series ID: ${containerEntry.SeriesID}` : `Product ID: ${crateId}`;
-        if (subEl) subEl.textContent = `${seriesText} • Authentic PsyNet Drop Table`;
-
         const isTierPlaceholder = (pid) => pid >= 5364 && pid <= 5369;
         const specificDrops = (containerEntry?.Drops || []).filter(d => !isTierPlaceholder(d.ProductID));
 
         const qualityColors = {
-            'BlackMarket': { label: 'Black Market', bg: 'rgba(234, 179, 8, 0.15)', border: '#eab308', text: '#fde047' },
-            'Exotic': { label: 'Exotic', bg: 'rgba(234, 88, 12, 0.15)', border: '#ea580c', text: '#fb923c' },
-            'Import': { label: 'Import', bg: 'rgba(239, 68, 68, 0.15)', border: '#ef4444', text: '#fca5a5' },
-            'VeryRare': { label: 'Very Rare', bg: 'rgba(168, 85, 247, 0.15)', border: '#a855f7', text: '#d8b4fe' },
-            'Rare': { label: 'Rare', bg: 'rgba(59, 130, 246, 0.15)', border: '#3b82f6', text: '#93c5fd' },
-            'Uncommon': { label: 'Uncommon', bg: 'rgba(34, 197, 94, 0.15)', border: '#22c55e', text: '#86efac' },
+            'BlackMarket': { label: 'Black Market', bg: 'rgba(255, 0, 191, 0.15)', border: '#ff00bf', text: '#ff00bf' },
+            'Exotic': { label: 'Exotic', bg: 'rgba(255, 231, 87, 0.15)', border: '#ffe757', text: '#ffe757' },
+            'Import': { label: 'Import', bg: 'rgba(255, 64, 64, 0.15)', border: '#ff4040', text: '#ff4040' },
+            'VeryRare': { label: 'Very Rare', bg: 'rgba(156, 120, 255, 0.15)', border: '#9c78ff', text: '#9c78ff' },
+            'Rare': { label: 'Rare', bg: 'rgba(119, 156, 255, 0.15)', border: '#779cff', text: '#779cff' },
+            'Uncommon': { label: 'Uncommon', bg: 'rgba(133, 221, 255, 0.15)', border: '#85ddff', text: '#85ddff' },
+            'Limited': { label: 'Limited', bg: 'rgba(255, 126, 69, 0.15)', border: '#ff7e45', text: '#ff7e45' },
         };
 
         if (specificDrops.length > 0) {
-            const order = ['BlackMarket', 'Exotic', 'Import', 'VeryRare', 'Rare', 'Uncommon'];
+            const order = ['BlackMarket', 'Exotic', 'Import', 'VeryRare', 'Rare', 'Uncommon', 'Limited'];
             const groups = {};
             for (const d of specificDrops) {
                 const q = d.Quality || 'Rare';
@@ -7128,11 +7561,7 @@ function initDropsTab() {
                 groups[q].push(d);
             }
 
-            let html = `
-                <div style="margin-bottom: 14px; padding: 10px 14px; background: rgba(75, 153, 247, 0.1); border-left: 3px solid var(--accent, #4b99f7); border-radius: 6px; font-size: 13px; color: #cbd5e1;">
-                    This crate contains <strong>${specificDrops.length} authentic cosmetics</strong>. Opening it in-game will strictly roll from the items shown below.
-                </div>
-            `;
+            let html = dropOddsHtml(crateId, containerEntry, qualityColors);
 
             const fallbackBoxSvg = `<div style="display: flex; width: 100%; height: 100%; align-items: center; justify-content: center; color: var(--muted);"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"></path></svg></div>`;
             for (const q of order) {
@@ -7192,38 +7621,9 @@ function initDropsTab() {
             });
             if (infoEl) infoEl.textContent = `Total Items: ${specificDrops.length}`;
         } else {
-            const minTier = crateItem.name?.toLowerCase().includes('uncommon') ? 'Uncommon' :
-                            crateItem.name?.toLowerCase().includes('very rare') ? 'Very Rare' :
-                            crateItem.name?.toLowerCase().includes('import') ? 'Import' :
-                            crateItem.name?.toLowerCase().includes('exotic') ? 'Exotic' :
-                            crateItem.name?.toLowerCase().includes('black market') ? 'Black Market' : 'Rare';
-
-            bodyEl.innerHTML = `
-                <div style="margin-bottom: 14px; padding: 12px 16px; background: rgba(168, 85, 247, 0.12); border-left: 3px solid #a855f7; border-radius: 6px; font-size: 13px; color: #e2e8f0; line-height: 1.5;">
-                    <div style="font-weight: 700; margin-bottom: 4px; color: #f1f5f9;">Global Drop Pool (Guaranteed ${minTier} or Higher)</div>
-                    This container is a reward drop that pulls from the entire non-crate cosmetic item pool. When unboxing, it guarantees at least <strong>${minTier}</strong> quality, with built-in chances to upgrade into higher rarity tiers!
-                </div>
-                <div style="display: flex; flex-direction: column; gap: 10px;">
-                    <div style="padding: 12px; background: rgba(255, 255, 255, 0.03); border: 1px solid rgba(255, 255, 255, 0.08); border-radius: 8px;">
-                        <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 6px;">
-                            <span style="font-weight: 600; font-size: 14px; color: #fff;">Possible Upgrade Tiers</span>
-                            <span style="font-size: 12px; color: #94a3b8;">Dynamic Tier Roll</span>
-                        </div>
-                        <div style="display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px;">
-                            <span style="background: rgba(34, 197, 94, 0.18); border: 1px solid #22c55e; color: #86efac; font-size: 11px; font-weight: 700; padding: 3px 8px; border-radius: 4px;">UNCOMMON</span>
-                            <span style="background: rgba(59, 130, 246, 0.18); border: 1px solid #3b82f6; color: #93c5fd; font-size: 11px; font-weight: 700; padding: 3px 8px; border-radius: 4px;">RARE</span>
-                            <span style="background: rgba(168, 85, 247, 0.18); border: 1px solid #a855f7; color: #d8b4fe; font-size: 11px; font-weight: 700; padding: 3px 8px; border-radius: 4px;">VERY RARE</span>
-                            <span style="background: rgba(239, 68, 68, 0.18); border: 1px solid #ef4444; color: #fca5a5; font-size: 11px; font-weight: 700; padding: 3px 8px; border-radius: 4px;">IMPORT</span>
-                            <span style="background: rgba(234, 88, 12, 0.18); border: 1px solid #ea580c; color: #fb923c; font-size: 11px; font-weight: 700; padding: 3px 8px; border-radius: 4px;">EXOTIC</span>
-                            <span style="background: rgba(234, 179, 8, 0.18); border: 1px solid #eab308; color: #fde047; font-size: 11px; font-weight: 700; padding: 3px 8px; border-radius: 4px;">BLACK MARKET</span>
-                        </div>
-                        <p style="margin: 10px 0 0 0; font-size: 12px; color: #94a3b8; line-height: 1.4;">
-                            Includes beloved non-crate drops like Titanium White Octanes, Fennecs, Standards, Sparkles, Black Diecis, Cristianos, and Black Market Goal Explosions.
-                        </p>
-                    </div>
-                </div>
-            `;
-            if (infoEl) infoEl.textContent = `Guaranteed: ${minTier}+`;
+            bodyEl.innerHTML = dropOddsHtml(crateId, containerEntry, qualityColors)
+                + '<p class="drop-odds-note">Gives any item of the rarity it rolls.</p>';
+            if (infoEl) infoEl.textContent = '';
         }
 
         modal.style.display = 'flex';
@@ -7250,99 +7650,49 @@ function initDropsTab() {
             e.target.classList.remove('active');
         }
     });
-    document.getElementById('drop-modal-spawn-btn')?.addEventListener('click', async () => {
+    document.getElementById('drop-modal-spawn-btn')?.addEventListener('click', () => {
         if (!currentModalCrateId) return;
-        const qty = parseInt(qtyInput?.value || '1', 10);
-        const modal = document.getElementById('drop-contents-modal');
-        if (modal) {
-            modal.style.display = 'none';
-            modal.classList.remove('active');
-        }
-        showProgress(true, 30);
-        updateStatus(`Spawning crate #${currentModalCrateId} (${qty}x)...`, false);
-        try {
-            const res = await invoke('spawn_drops', { crateIds: [currentModalCrateId], amount: qty });
-            showProgress(true, 100);
-            showToast(res, 'success');
-            updateStatus('Spawned!', false);
-        } catch (e) {
-            showToast(formatError(e), 'error');
-            updateStatus('Error', true);
-        } finally {
-            showProgress(false, 0);
-            setTimeout(() => updateStatus('bitsfdb', false), 2500);
-        }
+        setDropAmount(currentModalCrateId, (dropAmounts.get(currentModalCrateId) || 0) + 1);
+        document.getElementById('drop-modal-close-btn')?.click();
     });
 
     function updateDropsUi() {
-        const count = selectedDropIds.size;
-        spawnBtn.textContent = count > 0 ? `Spawn Selected (${count})` : 'Spawn Selected';
-        grid?.querySelectorAll('.drop-item-card').forEach(card => {
-            const id = parseInt(card.dataset.dropId, 10);
-            const isSel = selectedDropIds.has(id);
-            card.classList.toggle('selected', isSel);
-            card.style.background = isSel ? 'rgba(75, 153, 247, 0.22)' : 'rgba(255, 255, 255, 0.04)';
-            card.style.borderColor = isSel ? 'var(--accent, #4b99f7)' : 'rgba(255, 255, 255, 0.1)';
-            card.style.boxShadow = isSel ? '0 0 16px rgba(75, 153, 247, 0.3)' : 'none';
+        const total = [...dropAmounts.values()].reduce((a, b) => a + b, 0);
+        const tooMany = total > DROP_SPAWN_MAX;
+        spawnBtn.disabled = spawning || !total || tooMany;
+        spawnBtn.textContent = spawning ? 'Spawning...' : total ? `Spawn ${total}` : 'Spawn';
+        deselectAllBtn.disabled = spawning || !total;
+        const note = document.getElementById('drops-total');
+        if (note) note.textContent = tooMany ? `${DROP_SPAWN_MAX} at once is the most` : '';
+        grid.querySelectorAll('.drop-card').forEach(card => {
+            const amount = dropAmounts.get(dropIdOf(card)) || 0;
+            card.classList.toggle('is-picked', amount > 0);
+            card.querySelector('.drop-stepper input').value = amount;
+            card.querySelector('[data-step="-1"]').disabled = !amount;
+            card.querySelector('[data-step="1"]').disabled = amount >= DROP_MAX;
         });
     }
 
-    searchInput?.addEventListener('input', () => {
-        renderDropsGrid();
-    });
-
-    qtyInput?.addEventListener('input', () => {
-        renderDropsGrid();
-    });
-
-    qtyInput?.addEventListener('change', () => {
-        renderDropsGrid();
-    });
-
-    selectAllBtn?.addEventListener('click', () => {
-        const query = (searchInput?.value || '').trim().toLowerCase();
-        loadedDropsCatalog.forEach(d => {
-            if (!query || d.name.toLowerCase().includes(query) || String(d.id).includes(query)) {
-                selectedDropIds.add(d.id);
-            }
-        });
-        updateDropsUi();
-    });
+    searchInput?.addEventListener('input', renderDropsGrid);
 
     deselectAllBtn?.addEventListener('click', () => {
-        selectedDropIds.clear();
+        dropAmounts.clear();
         updateDropsUi();
     });
 
-    spawnBtn?.addEventListener('click', async () => {
-        if (selectedDropIds.size === 0) {
-            showToast('Please select at least one crate or drop to spawn.', 'warning');
-            return;
-        }
-
-        const qty = parseInt(qtyInput?.value || '1', 10);
-        const ids = Array.from(selectedDropIds);
-
-        spawnBtn.disabled = true;
-        showProgress(true, 30);
-        updateStatus(`Spawning ${ids.length} drop type(s) (${qty}x each)...`, false);
-
+    spawnBtn.addEventListener('click', async () => {
+        if (spawning || !dropAmounts.size) return;
+        spawning = true;
+        updateDropsUi();
         try {
-            const res = await invoke('spawn_drops', { crateIds: ids, amount: qty });
-            showProgress(true, 100);
-            showToast(res, 'success');
-            updateStatus('Spawned!', false);
-            selectedDropIds.clear();
-            updateDropsUi();
+            const drops = [...dropAmounts].map(([id, amount]) => ({ id, amount }));
+            showToast(await invoke('spawn_drops', { drops }), 'success');
+            dropAmounts.clear();
         } catch (e) {
             showToast(formatError(e), 'error');
-            updateStatus('Error', true);
         } finally {
-            spawnBtn.disabled = false;
-            showProgress(false, 0);
-            setTimeout(() => {
-                updateStatus('bitsfdb', false);
-            }, 3000);
+            spawning = false;
+            updateDropsUi();
         }
     });
 
@@ -9044,7 +9394,8 @@ async function refreshWorkshopInstalled() {
     window.print = () => {};
 })();
 
-document.addEventListener('contextmenu', (e) => e.preventDefault());
+// No page menu, but text boxes keep theirs for Cut, Copy and Paste.
+document.addEventListener('contextmenu', (e) => { if (!e.target.closest?.('input, textarea')) e.preventDefault(); });
 
 function installUiDiagnostics() {
     let lastTick = performance.now();
@@ -10330,71 +10681,6 @@ async function rlimSfxAction(event, act) {
     }
 }
 
-async function rlimRenderOwnBanner() {
-    const clear = document.getElementById('rlim-own-banner-clear');
-    if (clear) clear.disabled = !(await invoke('has_own_banner'));
-}
-
-async function rlimPickOwnBanner() {
-    try {
-        const path = await openDialog({ multiple: false, filters: [{ name: 'Picture', extensions: ['png', 'jpg', 'jpeg', 'webp'] }] });
-        if (!path) return;
-        await invoke('set_own_banner', { path });
-        await rlimRenderOwnBanner();
-        rlimCfg = await invoke('get_rlim_cfg');
-        showToast('Banner saved. The game picks it up within a few seconds.', 'success');
-    } catch (e) {
-        showToast(`Could not use that picture: ${e}`, 'error');
-    }
-}
-
-// Custom Banners: an on/off switch plus a choice of Bot banner (2) or your own
-// picture (1). The choice is kept while the switch is off.
-function rlimBannerChoice() {
-    const current = rlimCfg['RLIM.PlayerBanner.v1'];
-    if (current === '1' || current === '2') return current;
-    try { return localStorage.getItem('vrl_banner_choice') === '1' ? '1' : '2'; } catch (_) { return '2'; }
-}
-
-function rlimSyncBannerControls() {
-    const on = document.getElementById('rlim-banner-on');
-    const dd = document.getElementById('rlim-banner-dd');
-    if (!on || !dd) return;
-    const choice = rlimBannerChoice();
-    on.checked = (rlimCfg['RLIM.PlayerBanner.v1'] || '0') !== '0';
-    dd.dataset.value = choice;
-    dd.querySelector('.vd-label').textContent = dd.querySelector(`.vd-opt[data-value="${choice}"]`)?.textContent || '';
-    dd.querySelectorAll('.vd-opt').forEach(o => o.setAttribute('aria-selected', String(o.dataset.value === choice)));
-}
-
-function rlimBindBannerControls() {
-    const on = document.getElementById('rlim-banner-on');
-    const dd = document.getElementById('rlim-banner-dd');
-    if (!on || !dd) return;
-    const btn = dd.querySelector('.vd-btn');
-    const pop = dd.querySelector('.vd-pop');
-    const setOpen = (open) => {
-        pop.hidden = !open;
-        dd.classList.toggle('open', open);
-        btn.setAttribute('aria-expanded', String(open));
-    };
-    const save = async () => {
-        const choice = dd.dataset.value || '2';
-        try { localStorage.setItem('vrl_banner_choice', choice); } catch (_) {}
-        await rlimSave({ 'RLIM.PlayerBanner.v1': on.checked ? choice : '0' });
-    };
-    btn.addEventListener('click', () => setOpen(pop.hidden));
-    pop.querySelectorAll('.vd-opt').forEach(opt => opt.addEventListener('click', async () => {
-        dd.dataset.value = opt.dataset.value;
-        setOpen(false);
-        await save();
-        rlimSyncBannerControls();
-    }));
-    on.addEventListener('change', save);
-    document.addEventListener('click', (e) => { if (!dd.contains(e.target)) setOpen(false); });
-    document.addEventListener('keydown', (e) => { if (e.key === 'Escape') setOpen(false); });
-}
-
 // Custom colours (and paints on items the game can't paint) for body, wheels and
 // boost, applied by the game to the spawned item only. RLIM.ForcePaint.v1 is
 // three "PPRRRGGGBBBIIIII" groups: PP 00 = off, 01-29 = a game paint, 99 =
@@ -10605,8 +10891,6 @@ function rlimBindPing() {
 }
 
 function rlimSyncControls() {
-    rlimRenderOwnBanner();
-    rlimSyncBannerControls();
     rlimSyncPing();
     const menuBg = document.getElementById('rlim-menu-bg');
     if (menuBg) menuBg.value = rlimCfg['RLIM.MenuBG.v1'] || '';
@@ -10708,11 +10992,6 @@ async function rlimRefreshImages() {
 }
 
 function rlimWireImagePickers() {
-    (async () => {
-        const icon = await invoke('get_bot_banner_icon').catch(() => '');
-        const box = document.getElementById('rlim-banner-icon');
-        if (icon && box) box.innerHTML = `<img src="${icon}" alt="AI banner icon">`;
-    })();
     document.getElementById('rlim-pack-import')?.addEventListener('click', async () => {
         try {
             const path = await openDialog({ multiple: false, title: 'Choose a pack (.zip)', filters: [{ name: 'Pack', extensions: ['zip'] }] });
@@ -10829,15 +11108,8 @@ async function initRlimCfg() {
         if (t) t.textContent = sfxVol.value + '%';
     });
     sfxVol?.addEventListener('change', () => rlimSave({ 'RLIM.SfxVolume.v1': String(Math.round(Number(sfxVol.value))) }));
-    rlimBindBannerControls();
     rlimBindPing();
     document.getElementById('rlim-menu-bg')?.addEventListener('change', e => rlimSave({ 'RLIM.MenuBG.v1': e.target.value }));
-    document.getElementById('rlim-own-banner-pick')?.addEventListener('click', rlimPickOwnBanner);
-    document.getElementById('rlim-own-banner-clear')?.addEventListener('click', async () => {
-        await invoke('clear_own_banner');
-        rlimCfg = await invoke('get_rlim_cfg');
-        await rlimRenderOwnBanner();
-    });
     document.getElementById('rlim-flip-color')?.addEventListener('change', e => {
         const v = parseInt(e.target.value.slice(1), 16);
         rlimSave({ 'RLIM.FlipColor.v1': [v >> 16 & 255, v >> 8 & 255, v & 255].map(n => String(n).padStart(3, '0')).join('') });

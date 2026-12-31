@@ -54,6 +54,12 @@ pub mod bot_detector;
 pub mod udp_proxy;
 pub mod avatar;
 pub mod plugin_engine;
+mod plugin_build;
+pub mod plugins;
+pub mod marketplace;
+mod overlay;
+mod presets_file;
+pub mod proxy_plugins;
 
 
 #[allow(dead_code)]
@@ -2069,6 +2075,32 @@ async fn clear_spawned_items(app: tauri::AppHandle) -> Result<(), String> {
     Ok(())
 }
 
+/// Remove spawned drops and crates; every other spawned item stays.
+fn remove_spawned_drops(app: &tauri::AppHandle) -> usize {
+    let is_drop = crate::proxy::is_container_or_drop;
+    let ids: Vec<i32> =
+        crate::proxy::load_active_spawned_items(None).into_iter().map(|i| i.0).filter(|&id| is_drop(id)).collect();
+    crate::proxy::unregister_spawned_items(&ids);
+    let mut cfg = crate::psynet::load_active_spoof_from_disk().unwrap_or_default();
+    if let Some(inv) = cfg.inventory_spoof.as_mut() {
+        inv.items.retain(|it| !is_drop(it.product_id));
+        if let Ok(dir) = crate::psynet::find_proxy_dir() {
+            let _ = crate::psynet::write_spoof(&dir, &cfg);
+        }
+    }
+    let mut swaps = load_swaps(app);
+    swaps.retain(|s| !(s.owned_id == s.wanted_id && is_drop(s.wanted_id)));
+    save_swaps(app, &swaps);
+    ids.len()
+}
+
+#[tauri::command]
+async fn clear_spawned_drops(app: tauri::AppHandle) -> Result<usize, String> {
+    tauri::async_runtime::spawn_blocking(move || remove_spawned_drops(&app))
+        .await
+        .map_err(|e| format!("Could not remove the drops: {e}"))
+}
+
 /// Current total spawns: spawned items (distinct product + paint) and titles.
 /// The UI warns when a spawn would take this over 1250.
 #[tauri::command]
@@ -2185,37 +2217,48 @@ async fn spawn_items_batch(
     Ok(count)
 }
 
+#[derive(serde::Deserialize)]
+struct DropSpawn {
+    id: i32,
+    amount: u32,
+}
+
+/// More than this at once makes the game stop for a long time.
+const DROPS_PER_SPAWN: u32 = 500;
+
 #[tauri::command]
-async fn spawn_drops(
-    app: tauri::AppHandle,
-    crate_ids: Vec<i32>,
-    amount: Option<usize>,
-) -> Result<String, String> {
+async fn spawn_drops(app: tauri::AppHandle, drops: Vec<DropSpawn>) -> Result<String, String> {
     if !features::is_build_supported() {
         return Err("VelocityRL build is outdated. Please update to the latest version.".into());
     }
-    let qty = amount.unwrap_or(1).clamp(1, 1000) as u32;
-    let mut batch_items = Vec::new();
-    let mut count_pairs = Vec::new();
-
-    for &cid in &crate_ids {
-        if cid <= 0 {
-            continue;
-        }
-        count_pairs.push((cid, qty));
-        batch_items.push(SpawnBatchItem {
-            wanted_id: cid.to_string(),
-            paint_id: None,
-        });
+    let wanted: Vec<(i32, u32)> = drops
+        .iter()
+        .filter(|d| d.id > 0 && d.amount > 0)
+        .map(|d| (d.id, d.amount.min(crate::proxy::CONTAINER_MAX)))
+        .collect();
+    if wanted.is_empty() {
+        return Err("Pick at least one drop to spawn.".into());
     }
-
-    if batch_items.is_empty() {
-        return Err("No valid crates selected to spawn.".into());
+    if wanted.iter().map(|w| w.1).sum::<u32>() > DROPS_PER_SPAWN {
+        return Err(format!("You can spawn up to {DROPS_PER_SPAWN} drops at once."));
     }
+    let count = |list: &[(i32, u32)]| list.iter().map(|w| crate::proxy::get_container_quantity(w.0)).sum::<u32>();
+    let owned = crate::proxy::load_active_spawned_items(None);
+    let had: Vec<(i32, u32)> = wanted.iter().copied().filter(|w| owned.iter().any(|o| o.0 == w.0)).collect();
+    let before = count(&had);
 
-    crate::proxy::set_container_quantities(&count_pairs);
-    let spawned = spawn_items_batch(app, batch_items).await?;
-    Ok(format!("Successfully spawned {spawned} drop type(s) ({qty}x each)!"))
+    let topped_up = crate::proxy::add_container_quantities(&wanted);
+    let batch = wanted.iter().map(|w| SpawnBatchItem { wanted_id: w.0.to_string(), paint_id: None }).collect();
+    spawn_items_batch(app, batch).await?;
+    if !topped_up.is_empty() {
+        let _ = crate::proxy::inject_more_containers(&topped_up).await;
+    }
+    let added = count(&wanted).saturating_sub(before);
+    Ok(match added {
+        0 => format!("You already have {} of each, the most you can have.", crate::proxy::CONTAINER_MAX),
+        1 => "Spawned 1 drop.".to_string(),
+        n => format!("Spawned {n} drops."),
+    })
 }
 
 /// Everything VelocityRL put in the inventory as (product, paint).
@@ -3512,7 +3555,7 @@ async fn export_diagnostics(app: tauri::AppHandle) -> Result<String, String> {
         }
         sum.push_str("\n== Settings (only on/off style values) ==\n");
         let cfg = rlim_cfg::load();
-        for key in ["RLIM.PlayerBanner.v1", "RLIM.Clock.v1", "RLIM.ClockFormat.v1", "RLIM.ForcePaint.v1"] {
+        for key in ["RLIM.Clock.v1", "RLIM.ClockFormat.v1", "RLIM.ForcePaint.v1"] {
             sum.push_str(&format!("{key} = {}\n", cfg.get(key).map(String::as_str).unwrap_or("(unset)")));
         }
         sum.push_str("\n== Real inventory capture ==\n");
@@ -4205,6 +4248,34 @@ fn create_main_window(app: &tauri::App) -> Result<(), Box<dyn std::error::Error>
     Err(last_err.unwrap_or_else(|| "failed to create webview".into()).into())
 }
 
+fn show_main_window(app: &tauri::AppHandle) {
+    if let Some(win) = app.get_webview_window("main") {
+        let _ = win.unminimize();
+        let _ = win.show();
+        let _ = win.set_focus();
+        #[cfg(windows)]
+        force_win32_window_focus(&win);
+    }
+}
+
+/// A `velocityrl://` link: a plugin to install, or a sign-in coming back.
+fn handle_link(app: &tauri::AppHandle, link: &str) {
+    use tauri::Emitter;
+    if marketplace::link_id(link).is_some() {
+        marketplace::open_link(link);
+    } else if link.contains("velocityrl://") || link.contains("steam_id=") {
+        let _ = app.emit("steam-auth-callback", link.to_string());
+    }
+}
+
+/// A link handed over by the opener. False until the app is ready for it.
+pub(crate) fn take_link(link: &str) -> bool {
+    let Some(app) = proxy::get_app_handle() else { return false };
+    show_main_window(&app);
+    handle_link(&app, link);
+    true
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 #[tauri::command]
 async fn get_network_events() -> Vec<proxy::NetworkEventEntry> {
@@ -4398,20 +4469,8 @@ pub fn run() {
                 exit_app();
             }
 
-            if let Some(win) = app.get_webview_window("main") {
-                let _ = win.unminimize();
-                let _ = win.show();
-                let _ = win.set_focus();
-                #[cfg(windows)]
-                force_win32_window_focus(&win);
-
-                use tauri::Emitter;
-                for arg in &argv {
-                    if arg.starts_with("velocityrl://") || arg.contains("velocityrl://") || arg.contains("steam_id=") {
-                        let _ = win.emit("steam-auth-callback", arg.clone());
-                    }
-                }
-            }
+            show_main_window(app);
+            argv.iter().for_each(|arg| handle_link(app, arg));
         }))
         .plugin(
             tauri_plugin_log::Builder::default()
@@ -4444,9 +4503,18 @@ pub fn run() {
             save_backup::start();
             spawn_window_thread_watchdog(app.handle().clone());
             crate::proxy::set_app_handle(app.handle().clone());
+            tauri::async_runtime::spawn(marketplace::listen_for_site());
+            std::thread::spawn(|| {
+                #[cfg(windows)]
+                marketplace::register_links();
+            });
+            std::env::args().skip(1).for_each(|arg| marketplace::open_link(&arg));
             let _ = tokio_rustls::rustls::crypto::ring::default_provider().install_default();
             let dir = applog::init(app.handle());
             perform_startup_cache_maintenance(app.handle());
+            if let Some(config) = app_config_dir_of(app.handle()) {
+                std::thread::spawn(move || proxy_plugins::load(&config.join("plugins").join("proxy")));
+            }
             // Sometimes the config/avatar cache is not readable in the first
             // few milliseconds of setup. Retry once shortly after startup.
             let _ = avatar::load_authenticated_steam_user_from_disk();
@@ -4756,10 +4824,6 @@ pub fn run() {
             custom_images::apply_custom_pack,
             custom_images::delete_custom_pack,
             custom_images::clear_custom_image,
-            custom_images::get_bot_banner_icon,
-            custom_images::set_own_banner,
-            custom_images::clear_own_banner,
-            custom_images::has_own_banner,
             set_rlim_cfg,
             app_window_focus,
             app_window_minimize,
@@ -4777,6 +4841,7 @@ pub fn run() {
             spawn_items_batch,
             spawn_titles,
             spawn_drops,
+            clear_spawned_drops,
             make_savedata,
             reswap_all,
             restore_backups,
@@ -4801,10 +4866,6 @@ pub fn run() {
             presets::save_preset,
             presets::delete_preset,
             presets::apply_preset,
-            presets::get_drop_presets,
-            presets::save_drop_preset,
-            presets::apply_drop_preset,
-            presets::delete_drop_preset,
             clear_spawned_items,
             presets::export_preset_code,
             presets::import_preset_code,
@@ -4824,7 +4885,6 @@ pub fn run() {
             spotify::spotify_control,
             spotify::spotify_open_window,
             spotify::spotify_close_window,
-            spotify::spotify_set_opacity,
             weather::weather_list,
             merge::merge_list,
             loadout_code::loadout_code_decode,
@@ -4833,6 +4893,24 @@ pub fn run() {
             fake_friends::fake_friends_update,
             fake_friends::fake_friends_remove,
             loadout_code::loadout_presets_import,
+            presets_file::presets_file_pick,
+            proxy_plugins::proxy_plugins_list,
+            plugins::plugins_installed,
+            plugins::plugins_script,
+            plugins::plugins_open_folder,
+            plugins::plugins_published,
+            plugins::plugins_install,
+            overlay::overlay_enable,
+            overlay::overlay_draw,
+            overlay::overlay_frames,
+            overlay::overlay_page,
+            overlay::overlay_send,
+            overlay::overlay_pages,
+            plugins::plugins_html,
+            plugin_build::plugins_apply,
+            plugins::plugins_verified,
+            plugins::plugins_live,
+            proxy_plugins::proxy_plugins_reload,
             merge::merge_set,
             ads::ads_get,
             ads::ads_set_mode,

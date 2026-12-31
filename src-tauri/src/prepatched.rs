@@ -16,7 +16,7 @@ static INSTALL: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 /// apps without that route ignore the reply, so those features just stay off.
 /// Each release that changes how the game files talk to the app gets its own
 /// folder, so older apps keep the files they were built for.
-const MANIFEST_PATH: &str = "/v2/rl/prepatched/rlim/2.4.0/manifest";
+const MANIFEST_PATH: &str = "/v2/rl/prepatched/rlim/2.6.0/manifest";
 
 pub fn validate_manifest(m: &PrepatchedManifest, version: &str) -> Result<(), String> {
     if version.is_empty() || m.game_version.trim().is_empty() || version != m.game_version {
@@ -191,6 +191,10 @@ async fn sync_inner(app: Option<&tauri::AppHandle>, game: &Path, force: bool) ->
                 if !force && meta.len() == info.size && integrity::compute_file_sha256_cached(&target)
                     .is_some_and(|hash| hash.eq_ignore_ascii_case(&info.sha256)) {
                     crate::applog::event(&format!("prepatched: {name} up to date (sha256 matches)"));
+                    continue;
+                }
+                if !force && crate::plugin_build::built_from(&cooked, name, &info.sha256) {
+                    crate::applog::event(&format!("prepatched: {name} up to date (plugins compiled in)"));
                     continue;
                 }
                 crate::applog::event(&format!("prepatched: {name} differs from API ({} bytes local), downloading", meta.len()));

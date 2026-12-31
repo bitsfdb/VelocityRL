@@ -132,7 +132,8 @@ pub fn parse_presets(text: &str) -> Vec<NamedLoadout> {
                 return None;
             }
             let loadout = decode(code).ok()?;
-            if loadout.blue.is_empty() && loadout.orange.is_empty() {
+            // One item is only the car body: the placeholder entries in the file.
+            if loadout.blue.len().max(loadout.orange.len()) < 2 {
                 return None;
             }
             Some(NamedLoadout { name: name.to_string(), code: code.trim().to_string(), loadout })

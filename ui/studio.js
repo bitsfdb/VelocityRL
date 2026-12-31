@@ -454,50 +454,7 @@
         }
     }, 2000);
 
-    // Moving contour field. One bounded canvas, no per-frame DOM updates.
-    const canvas = document.getElementById('velocity-field');
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return;
-    let width = 0, height = 0, frame = 0, previous = 0, time = 0;
-    let pointerX = .7, pointerY = .4, targetX = .7, targetY = .4;
-    function resizeField() {
-        width = innerWidth; height = innerHeight;
-        const ratio = Math.min(devicePixelRatio || 1, 1.5);
-        canvas.width = Math.round(width * ratio); canvas.height = Math.round(height * ratio);
-        ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
-    }
-    resizeField();
-    addEventListener('resize', resizeField, { passive: true });
-    addEventListener('pointermove', event => { targetX = event.clientX / width; targetY = event.clientY / height; }, { passive: true });
-    function drawField(now) {
-        frame = requestAnimationFrame(drawField);
-        if (now - previous < 32) return;
-        time += Math.min((now - (previous || now)) / 1000, .05);
-        previous = now;
-        pointerX += (targetX - pointerX) * .045;
-        pointerY += (targetY - pointerY) * .045;
-        ctx.clearRect(0, 0, width, height);
-        for (let line = 0; line < 26; line++) {
-            ctx.beginPath();
-            for (let step = 0; step <= 54; step++) {
-                const x = width * step / 54;
-                const wave = Math.sin(x / width * 5 + time * .28 + line * .14);
-                const wave2 = Math.cos(x / width * 8 - time * .18 + line * .08);
-                const distance = (x / width - pointerX) * 3;
-                const y = height * .2 + line * 22 + wave * 58 + wave2 * 30 + Math.exp(-distance * distance) * (pointerY - .5) * 100;
-                if (!step) ctx.moveTo(x, y); else ctx.lineTo(x, y);
-            }
-            ctx.strokeStyle = `rgba(131,148,174,${.055 + (Math.sin(line * .25 + time * .35) + 1) * .035})`;
-            ctx.lineWidth = 1;
-            ctx.stroke();
-        }
-        for (let i = 0; i < 18; i++) {
-            const x = ((i * .137 + time * .022) % 1) * width;
-            const y = ((i * .173) % 1) * height + Math.sin(time + i) * 16;
-            ctx.fillStyle = 'rgba(167,182,202,.24)';
-            ctx.fillRect(x, y, 14 + i % 4 * 7, 1);
-        }
-    }
+    // The canvas stays empty; nudging its opacity repaints the window after it was hidden.
     let wakeRaf = 0;
     const kickCompositor = () => {
         if (wakeRaf) cancelAnimationFrame(wakeRaf);
@@ -514,28 +471,20 @@
     let windowHidden = false;
     const isHidden = () => windowHidden || document.hidden;
 
-    const syncFieldPlayback = ({ wake = false } = {}) => {
-        cancelAnimationFrame(frame);
-        frame = 0;
-        document.body.classList.toggle('motion-suspended', isHidden());
-        if (!isHidden() && document.hasFocus()) {
-            previous = 0;
-            frame = requestAnimationFrame(drawField);
-            if (wake) kickCompositor();
-        }
+    const syncMotion = ({ wake = false } = {}) => {
+        // Also stop when another window has focus: animating behind the game costs frames.
+        document.body.classList.toggle('motion-suspended', isHidden() || !document.hasFocus());
+        if (wake && !isHidden() && document.hasFocus()) kickCompositor();
     };
 
-    if (!document.hidden) {
-        frame = requestAnimationFrame(drawField);
-    }
-    document.addEventListener('visibilitychange', () => syncFieldPlayback({ wake: !document.hidden }));
-    window.addEventListener('focus', () => syncFieldPlayback({ wake: true }));
-    window.addEventListener('blur', () => syncFieldPlayback());
+    document.addEventListener('visibilitychange', () => syncMotion({ wake: !document.hidden }));
+    window.addEventListener('focus', () => syncMotion({ wake: true }));
+    window.addEventListener('blur', () => syncMotion());
 
     const setWindowHidden = (hidden) => {
         if (hidden === windowHidden) return;
         windowHidden = hidden;
-        syncFieldPlayback({ wake: !hidden });
+        syncMotion({ wake: !hidden });
     };
     const tauri = window.__TAURI__;
     tauri?.event?.listen('window-hidden', (e) => setWindowHidden(e.payload === true))

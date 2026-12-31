@@ -284,7 +284,8 @@ fn valid_value(key: &str, value: &str) -> bool {
         "RLIM.AnonNames.v1" => matches!(value, "0" | "1"),
         "RLIM.BannerRev.v1" => value.len() <= 16 && value.bytes().all(|b| b.is_ascii_hexdigit()),
         // Only scenes the menu map still loads; the others give a black screen.
-        "RLIM.PlayerBanner.v1" => matches!(value, "0" | "1" | "2"),
+        // Custom banners were removed; "0" switches them off in game files that still know them.
+        "RLIM.PlayerBanner.v1" => value == "0",
         "RLIM.MenuBG.v1" => {
             matches!(value, "" | "0" | "1" | "21" | "22" | "23" | "24" | "26" | "27" | "28" | "29" | "30" | "31")
         }

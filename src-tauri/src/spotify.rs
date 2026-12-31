@@ -426,45 +426,12 @@ pub fn round_corners(win: &tauri::WebviewWindow) {
 #[cfg(not(windows))]
 pub fn round_corners(_win: &tauri::WebviewWindow) {}
 
-/// Fade the whole window (20-100%) so the game shows through. Done by Windows:
-/// fading the page inside the window does not make the window see-through.
-#[tauri::command]
-pub fn spotify_set_opacity(app: tauri::AppHandle, percent: u8) {
-    #[cfg(windows)]
-    if let Some(win) = app.get_webview_window(WINDOW) {
-        use windows_sys::Win32::UI::WindowsAndMessaging::{
-            GetWindowLongPtrW, SetLayeredWindowAttributes, SetWindowLongPtrW, GWL_EXSTYLE, LWA_ALPHA, WS_EX_LAYERED,
-        };
-        let Ok(handle) = win.hwnd() else { return };
-        let hwnd = handle.0 as isize;
-        let alpha = (u32::from(percent.clamp(20, 100)) * 255 / 100) as u8;
-        let _ = win.run_on_main_thread(move || unsafe {
-            let style = GetWindowLongPtrW(hwnd as _, GWL_EXSTYLE);
-            SetWindowLongPtrW(hwnd as _, GWL_EXSTYLE, style | WS_EX_LAYERED as isize);
-            SetLayeredWindowAttributes(hwnd as _, 0, alpha, LWA_ALPHA);
-        });
-    }
-    #[cfg(target_os = "linux")]
-    if let Some(win) = app.get_webview_window(WINDOW) {
-        use gtk::prelude::WidgetExt;
-        let alpha = f64::from(percent.clamp(20, 100)) / 100.0;
-        let target = win.clone();
-        let _ = win.run_on_main_thread(move || {
-            if let Ok(w) = target.gtk_window() {
-                w.set_opacity(alpha);
-            }
-        });
-    }
-    #[cfg(not(any(windows, target_os = "linux")))]
-    let _ = (app, percent);
-}
-
 /// Turn the player on. It is a resizable, borderless, always-on-top window that
 /// is only on screen while Rocket League is in front.
 #[tauri::command]
 pub async fn spotify_open_window(app: tauri::AppHandle) -> Result<(), String> {
     if app.get_webview_window(WINDOW).is_none() {
-        tauri::WebviewWindowBuilder::new(&app, WINDOW, tauri::WebviewUrl::App("spotify.html".into()))
+        let builder = tauri::WebviewWindowBuilder::new(&app, WINDOW, tauri::WebviewUrl::App("spotify.html".into()))
             .title("Spotify")
             .inner_size(SIZE.0, SIZE.1)
             .min_inner_size(220.0, 64.0)
@@ -475,9 +442,12 @@ pub async fn spotify_open_window(app: tauri::AppHandle) -> Result<(), String> {
             .skip_taskbar(true)
             .visible(false)
             .focused(false)
-            .additional_browser_args(&crate::webview2_browser_args())
-            .build()
-            .map_err(|e| e.to_string())?;
+            .additional_browser_args(&crate::webview2_browser_args());
+        // See-through is drawn by the page. Windows' own window fading
+        // (WS_EX_LAYERED) leaves the web view blank.
+        #[cfg(not(target_os = "macos"))]
+        let builder = builder.transparent(true);
+        builder.build().map_err(|e| e.to_string())?;
         if let Some(win) = app.get_webview_window(WINDOW) {
             round_corners(&win);
         }

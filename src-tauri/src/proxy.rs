@@ -2538,6 +2538,8 @@ pub struct ContainerDropItem {
     pub series_id: Option<i32>,
     #[serde(rename = "Paintable")]
     pub paintable: Option<bool>,
+    #[serde(rename = "Quality", default)]
+    pub quality: String,
 }
 
 static CONTAINER_DROPS: std::sync::LazyLock<Vec<ContainerDropEntry>> = std::sync::LazyLock::new(|| {
@@ -2601,120 +2603,58 @@ pub fn get_authoritative_container_drop_table_response_bytes() -> Vec<u8> {
     CACHED_DROP_TABLE_RESP.clone()
 }
 
-fn roll_drop_tier(min_tier: &str, rng: &mut impl rand::Rng) -> &'static str {
-    let roll: u32 = rng.gen_range(0..100);
-    match min_tier {
-        // Sport Drop (Uncommon min) → boosted: VeryRare 50%, Import 30%, Exotic 15%, BM 5%
-        "Uncommon" => {
-            if roll < 50 { "VeryRare" }
-            else if roll < 80 { "Import" }
-            else if roll < 95 { "Exotic" }
-            else { "BlackMarket" }
-        }
-        // Special Drop (Rare min) → Import 45%, Exotic 35%, BM 20%
-        "Rare" => {
-            if roll < 45 { "Import" }
-            else if roll < 80 { "Exotic" }
-            else { "BlackMarket" }
-        }
-        // Deluxe Drop (VeryRare min) → Import 30%, Exotic 45%, BM 25%
-        "VeryRare" => {
-            if roll < 30 { "Import" }
-            else if roll < 75 { "Exotic" }
-            else { "BlackMarket" }
-        }
-        // Import Drop → Exotic 55%, BM 45%
-        "Import" => {
-            if roll < 55 { "Exotic" }
-            else { "BlackMarket" }
-        }
-        // Exotic Drop → Exotic 40%, BM 60%
-        "Exotic" => {
-            if roll < 40 { "Exotic" }
-            else { "BlackMarket" }
-        }
-        // Black Market Drop → always BM
-        "BlackMarket" => "BlackMarket",
-        // Golden egg/gift default → Import 30%, Exotic 40%, BM 30%
-        _ => {
-            if roll < 30 { "Import" }
-            else if roll < 70 { "Exotic" }
-            else { "BlackMarket" }
-        }
+/// Chance of each rarity out of 100, as published by the game's developer.
+/// They never published one for Uncommon; it is set to twice Rare here.
+fn quality_weight(quality: &str) -> u32 {
+    match quality {
+        "Uncommon" => 110,
+        "Rare" => 55,
+        "VeryRare" => 28,
+        "Import" => 12,
+        "Exotic" => 4,
+        _ => 1,
     }
 }
 
-fn pick_authentic_non_crate_item(tier: &str, rng: &mut impl rand::Rng) -> (i32, bool) {
-    match tier {
-        // VeryRare — painted wheels and painted toppers only, nothing base
-        "VeryRare" => {
-            let pool: &[(i32, bool)] = &[
-                (386, true),   // Cristiano
-                (1452, true),  // Ink
-                (1166, true),  // Frostbite
-                (1951, true),  // Yamane
-                (4127, false), // Anodized Pearl
-                (45, true),    // Ion
-                (52, true),    // Plasma
-                (363, true),   // Dieci
-                (373, true),   // Veloce
-                (383, true),   // Sunburst
-            ];
-            let idx = rng.gen_range(0..pool.len());
-            pool[idx]
-        }
-        // Import — quality bodies and boost/decals
-        "Import" => {
-            let pool: &[(i32, bool)] = &[
-                (23, true),    // Octane
-                (4284, true),  // Fennec
-                (403, true),   // Dominus
-                (22, true),    // Breakout
-                (36, true),    // Flamethrower
-                (53, true),    // Thermal
-                (35, true),    // Datastream
-                (44, true),    // Sacred
-                (2355, true),  // Reaper
-                (30, true),    // Merc
-            ];
-            let idx = rng.gen_range(0..pool.len());
-            pool[idx]
-        }
-        // Exotic — premium wheels only
-        "Exotic" => {
-            let pool: &[(i32, bool)] = &[
-                (1580, true),  // Zomba
-                (1661, true),  // Draco
-                (731, true),   // Voltaic
-                (380, true),   // Invader
-                (381, true),   // Vortex
-                (368, true),   // Stern
-                (363, true),   // Dieci
-                (383, true),   // Sunburst
-                (373, true),   // Veloce
-                (359, true),   // Tunica
-            ];
-            let idx = rng.gen_range(0..pool.len());
-            pool[idx]
-        }
-        // BlackMarket — the best decals/goals/boosts
-        _ => {
-            let pool: &[(i32, bool)] = &[
-                (2854, false), // Dissolver
-                (2044, true),  // Dueling Dragons
-                (3239, true),  // Mainframe
-                (1435, false), // Heatwave
-                (2966, false), // Fire God
-                (1684, true),  // 20XX
-                (1888, false), // Bubbly
-                (1908, true),  // Hellfire
-                (4549, true),  // Gravity Bomb
-                (2532, true),  // Wonderment
-            ];
-            let idx = rng.gen_range(0..pool.len());
-            pool[idx]
-        }
+const PAINTED_CHANCE: f64 = 0.25;
+
+/// Rows that stand for "any item of this rarity" instead of an item.
+fn is_tier_row(product_id: i32) -> bool {
+    (5364..=5369).contains(&product_id)
+}
+
+/// Roll a rarity the container can hold, then an item of that rarity. Items the
+/// player does not have yet go first; the rarity odds stay the same.
+fn roll_container_drop<'a>(
+    container: &'a ContainerDropEntry,
+    is_owned: impl Fn(i32) -> bool,
+    rng: &mut impl rand::Rng,
+) -> Option<&'a ContainerDropItem> {
+    let mut qualities: Vec<&str> = container.drops.iter().map(|d| d.quality.as_str()).collect();
+    // The game lists three rarities for these, but better ones can come too.
+    if matches!(container.product_id, 5301..=5303) {
+        qualities.extend(["Import", "Exotic", "BlackMarket"]);
     }
+    qualities.sort_unstable();
+    qualities.dedup();
+    let mut roll = rng.gen_range(0..qualities.iter().map(|q| quality_weight(q)).sum::<u32>().max(1));
+    let quality = *qualities.iter().find(|q| {
+        let weight = quality_weight(q);
+        let hit = roll < weight;
+        roll = roll.saturating_sub(weight);
+        hit
+    })?;
+
+    let of_quality = |d: &&ContainerDropItem| d.quality == quality && !is_tier_row(d.product_id);
+    let mut pool: Vec<&ContainerDropItem> = container.drops.iter().filter(of_quality).collect();
+    if pool.is_empty() {
+        pool = CONTAINER_DROPS.iter().flat_map(|c| &c.drops).filter(of_quality).collect();
+        pool.sort_by_key(|d| d.product_id);
+        pool.dedup_by_key(|d| d.product_id);
+    }
+    let new_items: Vec<&ContainerDropItem> = pool.iter().filter(|d| !is_owned(d.product_id)).copied().collect();
+    let pool = if new_items.is_empty() { pool } else { new_items };
+    (!pool.is_empty()).then(|| pool[rng.gen_range(0..pool.len())])
 }
 
 /// Items spawned by VelocityRL carry instance IDs of the form
@@ -2736,100 +2676,63 @@ fn is_spawned_unlock(body: &[u8]) -> bool {
 }
 
 fn generate_simulated_unlock_container_payload(body: &[u8]) -> Option<serde_json::Value> {
-    let req_val: Option<serde_json::Value> = serde_json::from_slice(body).ok();
-    let mut consumed_instance_ids: Vec<String> = Vec::new();
-    let mut crate_pid_opt: Option<i32> = None;
-
-    if let Some(ref root) = req_val {
-        if let Some(arr) = root.get("InstanceIDs").and_then(|v| v.as_array()) {
-            for v in arr {
-                if let Some(s) = v.as_str() {
-                    consumed_instance_ids.push(s.to_string());
-                    if crate_pid_opt.is_none() && s.len() >= 8 {
-                        if let Ok(pid) = u32::from_str_radix(&s[..8], 16) {
-                            if pid > 0 {
-                                crate_pid_opt = Some(pid as i32);
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        if let Some(arr) = root.get("KeyInstanceIDs").and_then(|v| v.as_array()) {
-            for v in arr {
-                if let Some(s) = v.as_str() {
-                    consumed_instance_ids.push(s.to_string());
-                }
-            }
-        }
+    let root: serde_json::Value = serde_json::from_slice(body).ok()?;
+    let root = root.get("Params").unwrap_or(&root);
+    let ids = |key: &str| -> Vec<String> {
+        root.get(key)
+            .and_then(|v| v.as_array())
+            .map(|a| a.iter().filter_map(|v| v.as_str()).map(str::to_string).collect())
+            .unwrap_or_default()
+    };
+    // Real crates in the same request stay closed; only ours are opened here.
+    let mut crate_ids = ids("InstanceIDs");
+    if crate_ids.iter().any(|id| is_spawned_instance_id(id)) {
+        crate_ids.retain(|id| is_spawned_instance_id(id));
     }
 
-    if crate_pid_opt.is_none() {
-        if let Ok(g) = DYNAMIC_SPAWNED_ITEMS.read() {
-            for &(pid, _) in g.iter() {
-                if CONTAINER_DROPS.iter().any(|c| c.product_id == pid) {
-                    crate_pid_opt = Some(pid);
-                    break;
-                }
-            }
-        }
-    }
+    // The game opens several crates in one request and wants one drop for each.
+    let mut granted: Vec<(i32, i32)> = Vec::new();
+    let drops: Vec<serde_json::Value> = if crate_ids.is_empty() {
+        vec![open_spawned_container("", &mut granted)]
+    } else {
+        crate_ids.iter().map(|id| open_spawned_container(id, &mut granted)).collect()
+    };
+    let _ = register_spawned_items(&granted);
 
-    let container_entry = crate_pid_opt.and_then(|pid| {
-        CONTAINER_DROPS.iter().find(|c| c.product_id == pid)
+    let mut resp = serde_json::json!({
+        "Drops": drops,
+        "ProductData": drops,
+        "RewardDrops": drops,
+        "InstanceIDs": crate_ids,
+        "KeyInstanceIDs": ids("KeyInstanceIDs"),
+        "bSkipRoulette": true,
+        "bUnlocked": true,
     });
+    resp["Result"] = resp.clone();
+    resp["bSuccess"] = serde_json::json!(true);
+    Some(resp)
+}
+
+/// Roll one crate's drop, take the crate away and add the drop to `granted`.
+fn open_spawned_container(instance_id: &str, granted: &mut Vec<(i32, i32)>) -> serde_json::Value {
+    let part = |range: std::ops::Range<usize>| {
+        instance_id.get(range).and_then(|h| u32::from_str_radix(h, 16).ok()).unwrap_or(0)
+    };
+    let crate_pid = part(0..8) as i32;
+    let container_entry = CONTAINER_DROPS.iter().find(|c| c.product_id == crate_pid);
 
     use rand::Rng;
     let mut rng = rand::thread_rng();
 
-    // Check if a ProductID is an internal Psyonix drop tier indicator (5364..=5369)
-    let is_tier_placeholder = |pid: i32| (5364..=5369).contains(&pid);
-    let owned_spawned = load_active_spawned_items(None);
+    let mut owned_spawned = load_active_spawned_items(None);
+    owned_spawned.extend_from_slice(granted);
     let is_owned = |pid: i32, paint: i32| owned_spawned.iter().any(|&(opid, opaint)| opid == pid && (paint == 0 || opaint == paint));
 
-    let (dropped_pid, dropped_series_id, can_be_painted) = if let Some(container) = container_entry {
-        // Collect authentic specific drops from this container (excluding tier indicator placeholders
-        // and excluding base/common items — bodies with no quality and default paints).
-        // Base product IDs to skip: common bodies and default decals shipped with the base game.
-        let is_base_item = |pid: i32| matches!(pid,
-            63 | 62 | 36 | 53 | 35 | 44 | 2355 | 30 | 25 | 29 | 31 | // common bodies/decals
-            100..=200 |  // early common topper/decal range
-            7000..=9999   // internal placeholder range
-        );
-        let specific_drops: Vec<&ContainerDropItem> = container.drops.iter()
-            .filter(|d| !is_tier_placeholder(d.product_id) && !is_base_item(d.product_id))
-            .collect();
-
-        if !specific_drops.is_empty() {
-            // Classic series crate: strictly draw from the authentic preview contents,
-            // prioritizing items not already owned.
-            let unowned_drops: Vec<&ContainerDropItem> = specific_drops.iter()
-                .filter(|d| !is_owned(d.product_id, 0))
-                .copied()
-                .collect();
-            let target_pool = if !unowned_drops.is_empty() { &unowned_drops } else { &specific_drops };
-            let idx = rng.gen_range(0..target_pool.len());
-            let d = target_pool[idx];
-            let sid = d.series_id.unwrap_or(container.series_id);
-            let paintable = d.paintable.unwrap_or(true);
-            (d.product_id, sid, paintable)
-        } else {
-            // Tier-based drop container (Uncommon Drop, Rare Drop, Very Rare Drop, Golden Eggs/Gifts, etc.)
-            let (min_tier, container_sid) = match container.product_id {
-                5302 => ("Uncommon", 0),    // Sport Drop (Uncommon)
-                5301 => ("Rare", 0),        // Special Drop (Rare)
-                5303 => ("VeryRare", 0),    // Deluxe Drop (Very Rare)
-                5300 => ("Import", 0),      // Import Drop
-                5299 => ("Exotic", 0),      // Exotic Drop
-                5298 => ("BlackMarket", 0), // Black Market Drop
-                _ => ("Rare", container.series_id), // Golden Eggs/Gifts, Cups, etc.
-            };
-
-            let rolled_tier = roll_drop_tier(min_tier, &mut rng);
-            let (pid, paintable) = pick_authentic_non_crate_item(rolled_tier, &mut rng);
-            let sid = if container_sid > 0 { container_sid } else { lookup_series_id_for_product(pid) };
-            (pid, sid, paintable)
-        }
+    let rolled = container_entry.and_then(|c| {
+        roll_container_drop(c, |pid| is_owned(pid, 0), &mut rng).map(|d| (c, d))
+    });
+    let (dropped_pid, dropped_series_id, can_be_painted) = if let Some((container, d)) = rolled {
+        (d.product_id, d.series_id.unwrap_or(container.series_id), d.paintable.unwrap_or(false))
     } else {
         // High tier fallback items pool if opened container was not matched
         let drop_candidates: &[(i32, i32, bool)] = &[
@@ -2847,28 +2750,16 @@ fn generate_simulated_unlock_container_payload(body: &[u8]) -> Option<serde_json
         drop_candidates[idx]
     };
 
-    let is_painted = can_be_painted && rng.gen_bool(0.55); // 55% chance painted if paintable (premium drops bias)
-    let dropped_paint = if is_painted {
-        let unowned_paints: Vec<i32> = (1..=14).filter(|&p| !is_owned(dropped_pid, p)).collect();
-        if !unowned_paints.is_empty() {
-            if unowned_paints.contains(&12) && rng.gen_bool(0.40) {
-                12 // Titanium White prioritized if unowned
-            } else {
-                unowned_paints[rng.gen_range(0..unowned_paints.len())]
-            }
-        } else if rng.gen_bool(0.40) {
-            12
-        } else {
-            rng.gen_range(1..=14)
-        }
+    let dropped_paint = if can_be_painted && rng.gen_bool(PAINTED_CHANCE) {
+        let new_paints: Vec<i32> = (1..=13).filter(|&p| !is_owned(dropped_pid, p)).collect();
+        if new_paints.is_empty() { rng.gen_range(1..=13) } else { new_paints[rng.gen_range(0..new_paints.len())] }
     } else {
         0
     };
 
-    // Consume the opened crate from active spawned items and persistent storage
-    if let Some(crate_pid) = crate_pid_opt {
-        crate::applog::event(&format!("proxy: crate unboxing consuming opened crate ProductID={crate_pid}"));
-        unregister_spawned_items(&[crate_pid]);
+    if is_spawned_instance_id(instance_id) {
+        let left = remove_container(crate_pid, part(8..16));
+        crate::applog::event(&format!("proxy: opened crate ProductID={crate_pid}, {left} left"));
     }
 
     // Register drop into broker memory & disk so garage inventory immediately recognizes it.
@@ -2884,10 +2775,7 @@ fn generate_simulated_unlock_container_payload(body: &[u8]) -> Option<serde_json
             m.insert(dropped_pid, dropped_series_id);
         }
     }
-    let _ = register_spawned_items(&[(dropped_pid, dropped_paint)]);
-    if let Some(crate_pid) = crate_pid_opt {
-        decrement_container_quantity(crate_pid);
-    }
+    granted.push((dropped_pid, dropped_paint));
     crate::applog::event(&format!(
         "proxy: crate unboxing granted authentic drop ProductID={dropped_pid}, Paint={dropped_paint}, SeriesID={dropped_series_id}"
     ));
@@ -2916,7 +2804,7 @@ fn generate_simulated_unlock_container_payload(body: &[u8]) -> Option<serde_json
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_secs() as i64)
         .unwrap_or(1700000000);
-    let inst_hex = format!("{:08x}{:08x}0000000000000000", dropped_pid as u32, dropped_paint.max(0) as u32);
+    let inst_hex = spawned_instance_id(dropped_pid, dropped_paint.max(0) as u32);
 
     let mut drop_obj = serde_json::json!({
         "ProductID": dropped_pid,
@@ -2937,25 +2825,7 @@ fn generate_simulated_unlock_container_payload(body: &[u8]) -> Option<serde_json
         drop_obj["PaintID"] = serde_json::json!(dropped_paint);
     }
 
-    let resp_obj = serde_json::json!({
-        "Drops": [drop_obj.clone()],
-        "ProductData": [drop_obj.clone()],
-        "RewardDrops": [drop_obj.clone()],
-        "InstanceIDs": consumed_instance_ids,
-        "bSkipRoulette": true,
-        "bUnlocked": true,
-        "Result": {
-            "Drops": [drop_obj.clone()],
-            "ProductData": [drop_obj.clone()],
-            "RewardDrops": [drop_obj],
-            "InstanceIDs": consumed_instance_ids,
-            "bSkipRoulette": true,
-            "bUnlocked": true
-        },
-        "bSuccess": true
-    });
-
-    Some(resp_obj)
+    drop_obj
 }
 
 /// Pull the requested player's Steam ID out of an avatar request path.
@@ -2991,6 +2861,19 @@ fn avatar_path_matches_player(path: &str, player_id: &str) -> bool {
     })
 }
 
+/// Split-screen guests share the host's account and differ only in the last part
+/// of `Platform|account|slot`. They are other players, not the local one.
+fn avatar_path_is_guest(path: &str) -> bool {
+    path.split(&['/', '?', '&'][..]).any(|part| {
+        let decoded = crate::avatar::percent_decode(part);
+        let value = decoded.split_once('=').map(|(_, value)| value).unwrap_or(&decoded);
+        let value = value.strip_suffix(".png")
+            .or_else(|| value.strip_suffix(".jpg"))
+            .unwrap_or(value);
+        value.split('|').nth(2).is_some_and(|slot| slot.trim().parse::<u32>().is_ok_and(|n| n > 0))
+    })
+}
+
 fn avatar_query_has_player(query: Option<&str>) -> bool {
     query.map(|query| query.split('&').any(|part| {
         let key = crate::avatar::percent_decode(part.split('=').next().unwrap_or_default())
@@ -3002,6 +2885,38 @@ fn avatar_query_has_player(query: Option<&str>) -> bool {
 fn is_local_avatar_route(path: &str, query: Option<&str>) -> bool {
     matches!(path, "/rlim/pfp" | "/rlim/avatar" | "/rlim/avatar.png" | "/a.png")
         && !avatar_query_has_player(query)
+}
+
+fn escape_html(text: &str) -> String {
+    text.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;")
+}
+
+/// The page the browser shows after Steam sign-in, drawn like the app.
+fn steam_callback_page(title: &str, card: &str) -> String {
+    let lines = base64::Engine::encode(&base64::engine::general_purpose::STANDARD, include_str!("../../ui/assets/topo.svg"));
+    format!(
+        r#"<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>VelocityRL: {title}</title>
+<style>
+* {{ box-sizing: border-box; margin: 0; padding: 0; }}
+body {{ min-height: 100vh; display: flex; align-items: center; justify-content: center; padding: 24px; background: #070707 url(data:image/svg+xml;base64,{lines}) center top / 1400px; color: #f2f2f2; font-family: 'Segoe UI Variable Text', 'Segoe UI', system-ui, sans-serif; }}
+main {{ width: 100%; max-width: 400px; padding: 36px 32px; text-align: center; background: #121212; border: 1px solid #ffffff1a; border-radius: 18px; box-shadow: 0 24px 60px #000a; }}
+header {{ margin-bottom: 28px; font-size: 13px; font-weight: 650; color: #9a9a9a; }}
+img {{ width: 84px; height: 84px; margin-bottom: 18px; border-radius: 50%; border: 1px solid #ffffff33; object-fit: cover; }}
+h1 {{ margin-bottom: 8px; font-size: 22px; font-weight: 650; letter-spacing: -.4px; }}
+p {{ color: #a8a8a8; font-size: 14px; line-height: 1.5; overflow-wrap: anywhere; }}
+b {{ color: #fff; }}
+span {{ display: inline-block; margin-top: 20px; padding: 6px 12px; border: 1px solid #ffffff2b; border-radius: 999px; font-size: 12px; }}
+small {{ display: block; margin-top: 24px; font-size: 12.5px; color: #7d7d7d; }}
+</style>
+</head>
+<body><main><header>VelocityRL</header>{card}</main></body>
+</html>"#
+    )
 }
 
 /// Handle incoming requests on the plain-HTTP broker (ephemeral local port).
@@ -3351,6 +3266,51 @@ async fn handle_broker_request(
         }
     }
 
+    // A plugin's freeplay setup, read when its key is pressed.
+    if path_str == "/rlim/cfg" {
+        let query = req.uri().query().unwrap_or_default();
+        if let (Some(id), Some(n)) = (query_param(query, "of"), query_param(query, "setup")) {
+            let reply = n.parse().ok().and_then(|n| crate::plugins::live_setup(&id, n)).unwrap_or_default();
+            return Ok(Response::builder()
+                .status(StatusCode::OK)
+                .header("Content-Type", "text/plain")
+                .header("Content-Length", reply.len().to_string())
+                .header("Cache-Control", "no-store")
+                .header("Connection", "close")
+                .body(full_body(reply.into_bytes()))
+                .unwrap());
+        }
+    }
+
+    // What the garage menu is doing, for the app's log.
+    if path_str == "/rlim/cfg" {
+        if let Some(line) = query_param(req.uri().query().unwrap_or_default(), "log") {
+            let line: String = line.chars().take(300).map(|c| if c.is_control() { ' ' } else { c }).collect();
+            crate::applog::event(&format!("menu: {line}"));
+            return Ok(Response::builder()
+                .status(StatusCode::OK)
+                .header("Content-Type", "text/plain")
+                .header("Content-Length", "0")
+                .header("Cache-Control", "no-store")
+                .header("Connection", "close")
+                .body(full_body(Vec::new()))
+                .unwrap());
+        }
+    }
+
+    // The garage asks for the player's presets.data, and reads it from a file.
+    if path_str == "/rlim/cfg" && query_param(req.uri().query().unwrap_or_default(), "presets").is_some() {
+        let _ = tokio::task::spawn_blocking(crate::presets_file::send_to_game).await;
+        return Ok(Response::builder()
+            .status(StatusCode::OK)
+            .header("Content-Type", "text/plain")
+            .header("Content-Length", "0")
+            .header("Cache-Control", "no-store")
+            .header("Connection", "close")
+            .body(full_body(Vec::new()))
+            .unwrap());
+    }
+
     // The menu asks which scene to show every time it loads. Sent through
     // /rlim/cfg so the game's callback reads the answer as a setting.
     if path_str == "/rlim/cfg" && query_param(req.uri().query().unwrap_or_default(), "menubg").is_some() {
@@ -3509,53 +3469,18 @@ async fn handle_broker_request(
                 };
                 crate::avatar::set_authenticated_steam_user(auth_user);
 
-                let html_body = format!(r#"<!DOCTYPE html>
-<html lang="en">
-<head>
-    <meta charset="utf-8">
-    <title>VelocityRL — Steam Linked</title>
-    <style>
-        * {{ box-sizing: border-box; margin: 0; padding: 0; }}
-        body {{
-            background: #121212; color: #e8e8e8;
-            font-family: system-ui, -apple-system, Segoe UI, sans-serif;
-            display: flex; align-items: center; justify-content: center; min-height: 100vh;
-            padding: 24px;
-        }}
-        .card {{
-            background: #1a1a1a; border: 1px solid #333333; border-radius: 6px;
-            padding: 32px; text-align: center; max-width: 400px; width: 100%;
-        }}
-        .avatar-img {{
-            width: 80px; height: 80px; border-radius: 4px; border: 1px solid #333333;
-            margin-bottom: 20px; object-fit: cover; display: inline-block;
-        }}
-        h1 {{ font-size: 20px; font-weight: 600; margin: 0 0 10px; color: #e8e8e8; }}
-        p {{ color: #a0a0a0; font-size: 14px; line-height: 1.5; margin: 6px 0; }}
-        b {{ color: #ffffff; }}
-        .badge {{
-            display: inline-block; margin-top: 16px; padding: 4px 10px;
-            background: #222222; color: #4a9eff;
-            border: 1px solid #333333; border-radius: 4px;
-            font-size: 12px; font-weight: 500;
-        }}
-        .hint {{ margin-top: 24px; font-size: 13px; color: #888888; }}
-    </style>
-</head>
-<body>
-    <div class="card">
-        <img class="avatar-img" src="{avatar_b64}" alt="Avatar">
-        <h1>Steam Account Linked</h1>
-        <p>Authenticated as <b>{persona}</b></p>
-        <p>Your custom Steam avatar is now active in Rocket League.</p>
-        <div class="badge">Verified via Steam OpenID</div>
-        <div class="hint">You can safely close this browser window and return to VelocityRL.</div>
-    </div>
-    <script>
-        setTimeout(() => {{ try {{ window.close(); }} catch(e){{}} }}, 3500);
-    </script>
-</body>
-</html>"#);
+                let avatar = if avatar_b64.is_empty() {
+                    String::new()
+                } else {
+                    format!(r#"<img src="{avatar_b64}" alt="">"#)
+                };
+                let html_body = steam_callback_page(
+                    "Steam account linked",
+                    &format!(
+                        r#"{avatar}<h1>Steam account linked</h1><p>Signed in as <b>{}</b></p><span>Verified via Steam OpenID</span><small>You can close this tab and return to VelocityRL.</small><script>setTimeout(() => window.close(), 3500)</script>"#,
+                        escape_html(&persona)
+                    ),
+                );
 
                 return Ok(Response::builder()
                     .status(StatusCode::OK)
@@ -3566,26 +3491,13 @@ async fn handle_broker_request(
             }
             Err(e) => {
                 crate::applog::event(&format!("broker: Steam OpenID verification failed: {e}"));
-                let err_html = format!(r#"<!DOCTYPE html>
-<html lang="en">
-<head>
-    <meta charset="utf-8">
-    <title>VelocityRL — Authentication Failed</title>
-    <style>
-        body {{ margin: 0; background: #121212; color: #e8e8e8; font-family: sans-serif; display: flex; align-items: center; justify-content: center; height: 100vh; }}
-        .card {{ background: #1a1a1a; border: 1px solid #e74c3c; border-radius: 12px; padding: 32px; text-align: center; max-width: 400px; }}
-        h1 {{ color: #e74c3c; font-size: 20px; margin-bottom: 12px; }}
-        p {{ color: #a0a0a0; font-size: 13.5px; }}
-    </style>
-</head>
-<body>
-    <div class="card">
-        <h1>Authentication Failed</h1>
-        <p>{e}</p>
-        <p style="margin-top: 20px; font-size: 12px; color: #666;">You can close this tab and try again.</p>
-    </div>
-</body>
-</html>"#);
+                let err_html = steam_callback_page(
+                    "Sign-in failed",
+                    &format!(
+                        r#"<h1>Sign-in failed</h1><p>{}</p><small>Close this tab and try again from VelocityRL.</small>"#,
+                        escape_html(&e.to_string())
+                    ),
+                );
                 return Ok(Response::builder()
                     .status(StatusCode::BAD_REQUEST)
                     .header("Content-Type", "text/html; charset=utf-8")
@@ -3627,26 +3539,6 @@ async fn handle_broker_request(
             .header("Cache-Control", "no-store")
             .body(full_body(png))
             .unwrap());
-    }
-
-    // AI banner art: /rlim/bnr?ti=<team index>&slot=<B|H|I>.
-    if path_str.starts_with("/rlim/bnr") {
-        // `path_str` has no query string, and that is where the team and slot are.
-        let wanted = format!("{path_str}?{}", req.uri().query().unwrap_or_default());
-        return Ok(match crate::custom_images::served_banner(&wanted) {
-            Some(png) => Response::builder()
-                .status(StatusCode::OK)
-                .header("Content-Type", "image/png")
-                .header("Content-Length", png.len().to_string())
-                .header("Cache-Control", "no-cache, no-store")
-                .body(full_body(png))
-                .unwrap(),
-            None => Response::builder()
-                .status(StatusCode::NOT_FOUND)
-                .header("Content-Length", "0")
-                .body(full_body(Vec::new()))
-                .unwrap(),
-        });
     }
 
     // Custom ball / decal images for the TAGame hooks (any hash in the path).
@@ -3699,6 +3591,17 @@ async fn handle_broker_request(
             }
         }
 
+        if avatar_path_is_guest(&req.uri().to_string()) {
+            crate::applog::event(&format!("broker: {path_str} queried for a split-screen guest -> no avatar"));
+            return Ok(Response::builder()
+                .status(StatusCode::NOT_FOUND)
+                .header("Content-Type", "text/plain")
+                .header("Content-Length", "0")
+                .header("Cache-Control", "no-cache, no-store")
+                .body(full_body(Vec::new()))
+                .unwrap());
+        }
+
         // Explicit paths used for the local player's own avatar. Other avatar
         // routes are treated as per-player requests and must never fall back to
         // the local image, otherwise every player shows the same picture.
@@ -3723,9 +3626,7 @@ async fn handle_broker_request(
             .and_then(|ns| ns.player_id)
             .unwrap_or_default();
         let target_is_local_pid = avatar_path_matches_player(&req.uri().to_string(), &learned_player_id)
-            || (!config_player_id.is_empty() && avatar_path_matches_player(&req.uri().to_string(), &config_player_id))
-            || avatar_path_matches_player(&req.uri().to_string(), "0")
-            || avatar_path_matches_player(&req.uri().to_string(), "unknown");
+            || (!config_player_id.is_empty() && avatar_path_matches_player(&req.uri().to_string(), &config_player_id));
         if target_is_local_pid {
             if let Some(png_bytes) = crate::avatar::get_active_avatar_png() {
                 crate::applog::event(&format!(
@@ -4761,7 +4662,7 @@ pub async fn patch_ws_frame_binary(frame: &[u8], from_server: bool) -> (Vec<u8>,
             || body_lower.contains("opencontainer")));
 
     let real_unlock = is_unlock_container_resp
-        && pending_req_body.as_deref().is_some_and(|req| !is_spawned_unlock(req));
+        && !pending_req_body.as_deref().is_some_and(is_spawned_unlock);
     if real_unlock {
         crate::applog::event(&format!("proxy: WS unlock container (resp_id='{resp_id}') is a real crate -> server's own drop kept"));
     }
@@ -4936,6 +4837,14 @@ pub async fn patch_ws_frame_binary(frame: &[u8], from_server: bool) -> (Vec<u8>,
         current_body = crate::ads::patch_reply(&current_body);
         any_changed = true;
         crate::applog::event("ads: replaced Ads/Get reply with VelocityRL banners");
+    }
+
+    if from_server {
+        let name = if svc.is_empty() { answered_svc.as_str() } else { svc.as_str() };
+        if let Some(next) = crate::proxy_plugins::apply(name, &current_body).await {
+            current_body = next;
+            any_changed = true;
+        }
     }
 
     if !any_changed {
@@ -5950,6 +5859,11 @@ async fn handle_http_config(
                 out_body.len()
             ));
         }
+    }
+
+    if let Some(next) = crate::proxy_plugins::apply(crate::proxy_plugins::CONFIG, &out_body).await {
+        out_body = next;
+        patched = true;
     }
 
     let (next_prod, prod_changed) = patch_products_config(&out_body);
@@ -7624,7 +7538,10 @@ pub fn load_active_swap_rules(cfg: Option<&crate::psynet::SpoofPayload>) -> Vec<
 
 static DYNAMIC_SPAWNED_ITEMS: std::sync::RwLock<Vec<(i32, i32)>> = std::sync::RwLock::new(Vec::new());
 static SPAWNED_ITEMS_INITIALIZED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-static CONTAINER_COUNTS: std::sync::LazyLock<std::sync::RwLock<std::collections::HashMap<i32, u32>>> =
+/// The game has no item amounts: every crate is its own item. This holds the
+/// serials of each crate type the player has; they make the instance IDs differ.
+type ContainerSerials = std::collections::HashMap<i32, Vec<u32>>;
+static CONTAINER_SERIALS: std::sync::LazyLock<std::sync::RwLock<ContainerSerials>> =
     std::sync::LazyLock::new(|| std::sync::RwLock::new(std::collections::HashMap::new()));
 
 fn get_spawned_items_file_path() -> std::path::PathBuf {
@@ -7720,73 +7637,98 @@ fn get_container_counts_file_path() -> std::path::PathBuf {
     crate::psynet::config_dir().join("container_counts.json")
 }
 
-fn load_persisted_container_counts() -> std::collections::HashMap<i32, u32> {
-    let path = get_container_counts_file_path();
-    if let Ok(content) = std::fs::read_to_string(&path) {
-        if let Ok(counts) = serde_json::from_str::<std::collections::HashMap<i32, u32>>(&content) {
-            return counts;
-        }
+fn load_persisted_container_counts() -> ContainerSerials {
+    // Older versions saved a plain count.
+    #[derive(serde::Deserialize)]
+    #[serde(untagged)]
+    enum Saved {
+        Serials(Vec<u32>),
+        Count(u32),
     }
-    std::collections::HashMap::new()
+    std::fs::read_to_string(get_container_counts_file_path())
+        .ok()
+        .and_then(|s| serde_json::from_str::<std::collections::HashMap<i32, Saved>>(&s).ok())
+        .unwrap_or_default()
+        .into_iter()
+        .map(|(id, saved)| match saved {
+            Saved::Serials(list) => (id, list),
+            Saved::Count(n) => (id, (0..n.min(CONTAINER_MAX)).collect()),
+        })
+        .collect()
 }
 
-fn save_persisted_container_counts(counts: &std::collections::HashMap<i32, u32>) {
+fn save_persisted_container_counts(counts: &ContainerSerials) {
     let path = get_container_counts_file_path();
     if let Ok(data) = serde_json::to_string_pretty(counts) {
         let _ = std::fs::write(&path, data);
     }
 }
 
-pub fn get_container_quantity(product_id: i32) -> u32 {
+/// Most crates of one type a player can have, so the game's garage stays quick.
+pub const CONTAINER_MAX: u32 = 100;
+
+/// `<product><second>` then sixteen zeros. `second` is the paint of an item, or
+/// the serial of a crate.
+fn spawned_instance_id(product_id: i32, second: u32) -> String {
+    format!("{:08x}{second:08x}0000000000000000", product_id as u32)
+}
+
+/// A crate without a saved list is a single one.
+fn container_serials(product_id: i32) -> Vec<u32> {
     ensure_spawned_items_loaded();
-    if let Ok(map) = CONTAINER_COUNTS.read() {
-        if let Some(&qty) = map.get(&product_id) {
-            if qty > 0 {
-                return qty;
-            }
-        }
-    }
-    1
+    CONTAINER_SERIALS
+        .read()
+        .ok()
+        .and_then(|m| m.get(&product_id).filter(|l| !l.is_empty()).cloned())
+        .unwrap_or_else(|| vec![0])
+}
+
+fn store_container_serials(items: Vec<(i32, Vec<u32>)>) {
+    let Ok(mut map) = CONTAINER_SERIALS.write() else { return };
+    map.extend(items);
+    save_persisted_container_counts(&map);
+}
+
+pub fn get_container_quantity(product_id: i32) -> u32 {
+    container_serials(product_id).len() as u32
 }
 
 pub fn set_container_quantities(items: &[(i32, u32)]) {
     ensure_spawned_items_loaded();
-    let mut updated = false;
-    let mut current_map = std::collections::HashMap::new();
-    if let Ok(mut map) = CONTAINER_COUNTS.write() {
-        for &(id, qty) in items {
-            if id > 0 {
-                map.insert(id, qty);
-                updated = true;
-            }
-        }
-        current_map = map.clone();
-    }
-    if updated {
-        save_persisted_container_counts(&current_map);
-    }
+    store_container_serials(
+        items.iter().filter(|i| i.0 > 0).map(|&(id, qty)| (id, (0..qty.min(CONTAINER_MAX)).collect())).collect(),
+    );
 }
 
-pub fn decrement_container_quantity(product_id: i32) -> u32 {
-    ensure_spawned_items_loaded();
-    let mut remaining = 0;
-    let mut remove = false;
-    let mut current_map = std::collections::HashMap::new();
-    if let Ok(mut map) = CONTAINER_COUNTS.write() {
-        if let Some(entry) = map.get_mut(&product_id) {
-            if *entry > 1 {
-                *entry -= 1;
-                remaining = *entry;
-            } else {
-                map.remove(&product_id);
-                remove = true;
-            }
+/// Add crates to what the player has. Returns the new serials of types the game
+/// already shows; types that are new are sent when they are registered.
+pub fn add_container_quantities(items: &[(i32, u32)]) -> Vec<(i32, Vec<u32>)> {
+    let owned = load_active_spawned_items(None);
+    let mut stored = Vec::new();
+    let mut topped_up = Vec::new();
+    for &(id, qty) in items {
+        let had = if owned.iter().any(|&(o, _)| o == id) { container_serials(id) } else { Vec::new() };
+        let next = had.iter().max().map_or(0, |m| m + 1);
+        let room = CONTAINER_MAX.saturating_sub(had.len() as u32);
+        let added: Vec<u32> = (next..next + qty.min(room)).collect();
+        if !had.is_empty() && !added.is_empty() {
+            topped_up.push((id, added.clone()));
         }
-        current_map = map.clone();
+        stored.push((id, had.into_iter().chain(added).collect()));
     }
-    save_persisted_container_counts(&current_map);
-    if remove {
+    store_container_serials(stored);
+    topped_up
+}
+
+/// Take an opened crate away. The last one also leaves the spawned items.
+pub fn remove_container(product_id: i32, serial: u32) -> u32 {
+    let mut left = container_serials(product_id);
+    left.retain(|&n| n != serial);
+    let remaining = left.len() as u32;
+    if left.is_empty() {
         unregister_spawned_items(&[product_id]);
+    } else {
+        store_container_serials(vec![(product_id, left)]);
     }
     remaining
 }
@@ -7960,7 +7902,7 @@ fn ensure_spawned_items_loaded() {
         }
         let persisted_counts = load_persisted_container_counts();
         if !persisted_counts.is_empty() {
-            if let Ok(mut map) = CONTAINER_COUNTS.write() {
+            if let Ok(mut map) = CONTAINER_SERIALS.write() {
                 for (id, qty) in persisted_counts {
                     map.insert(id, qty);
                 }
@@ -8123,7 +8065,8 @@ pub fn ensure_inventory_reconciliation_worker_started() {
 
 /// Construct and send downstream `PsyService: Reward/RewardResult` frame
 /// with authentic series IDs to make items pop up and drop into player inventory live in-game.
-pub async fn inject_reward_drop_with_series(items: &[(i32, i32, i32)]) -> Result<bool, String> {
+/// Each item is product, paint, series and the second part of its instance ID.
+pub async fn inject_reward_drop_with_series(items: &[(i32, i32, i32, u32)]) -> Result<bool, String> {
     if items.is_empty() {
         return Ok(false);
     }
@@ -8133,11 +8076,11 @@ pub async fn inject_reward_drop_with_series(items: &[(i32, i32, i32)]) -> Result
         .as_secs() as i64;
 
     let mut product_data = Vec::new();
-    for &(pid, paint, sid) in items {
+    for &(pid, paint, sid, second) in items {
         if pid <= 0 {
             continue;
         }
-        let inst_hex = format!("{:08x}{:08x}0000000000000000", pid as u32, paint.max(0) as u32);
+        let inst_hex = spawned_instance_id(pid, second);
         let series_id = if sid > 0 { sid } else { lookup_series_id_for_product(pid) };
         let mut prod_obj = serde_json::json!({
             "ProductID": pid,
@@ -8174,7 +8117,12 @@ pub async fn inject_reward_drop_with_series(items: &[(i32, i32, i32)]) -> Result
         return Ok(false);
     }
 
-    send_reward_result_frame(product_data).await
+    // Small frames: a big one makes the game stop for seconds.
+    let mut sent = false;
+    for chunk in product_data.chunks(RECONCILE_MAX_PER_PUSH) {
+        sent = send_reward_result_frame(chunk.to_vec()).await?;
+    }
+    Ok(sent)
 }
 
 async fn send_reward_result_frame(product_data: Vec<serde_json::Value>) -> Result<bool, String> {
@@ -8237,19 +8185,38 @@ pub async fn inject_title_reward_drop(title_ids: &[String]) -> Result<bool, Stri
 }
 
 pub async fn inject_reward_drop(items: &[(i32, i32)]) -> Result<bool, String> {
-    let items_with_series: Vec<(i32, i32, i32)> = items
+    // Claimed before sending: the reconciler runs at the same time, and an item
+    // sent twice counts twice in the game.
+    let claimed: Vec<(i32, i32)> = match NOTIFIED_SPAWNED_ITEMS.write() {
+        Ok(mut notified) => items.iter().copied().filter(|&item| notified.insert(item)).collect(),
+        Err(_) => return Ok(false),
+    };
+    let rows: Vec<(i32, i32, i32, u32)> = claimed
         .iter()
-        .map(|&(pid, paint)| (pid, paint, lookup_series_id_for_product(pid)))
+        .flat_map(|&(pid, paint)| {
+            let seconds = if is_container_or_drop(pid) { container_serials(pid) } else { vec![paint.max(0) as u32] };
+            let series = lookup_series_id_for_product(pid);
+            seconds.into_iter().map(move |second| (pid, paint, series, second))
+        })
         .collect();
-    let res = inject_reward_drop_with_series(&items_with_series).await?;
-    if res {
+    let res = inject_reward_drop_with_series(&rows).await;
+    if !matches!(res, Ok(true)) {
         if let Ok(mut notified) = NOTIFIED_SPAWNED_ITEMS.write() {
-            for &item in items {
-                notified.insert(item);
+            for item in &claimed {
+                notified.remove(item);
             }
         }
     }
-    Ok(res)
+    res
+}
+
+/// Send crates added to a type the game already shows.
+pub async fn inject_more_containers(items: &[(i32, Vec<u32>)]) -> Result<bool, String> {
+    let rows: Vec<(i32, i32, i32, u32)> = items
+        .iter()
+        .flat_map(|(pid, serials)| serials.iter().map(|&n| (*pid, 0, lookup_series_id_for_product(*pid), n)))
+        .collect();
+    inject_reward_drop_with_series(&rows).await
 }
 
 /// Register items into the dynamic spawned inventory.
@@ -8292,7 +8259,7 @@ pub fn unregister_spawned_items(product_ids: &[i32]) {
     }
     save_persisted_spawned_items(&current_items);
     let mut current_counts = std::collections::HashMap::new();
-    if let Ok(mut map) = CONTAINER_COUNTS.write() {
+    if let Ok(mut map) = CONTAINER_SERIALS.write() {
         for id in product_ids {
             map.remove(id);
         }
@@ -8338,7 +8305,10 @@ pub fn clear_all_swap_files() {
 pub fn spawned_snapshot() -> (Vec<(i32, i32)>, std::collections::HashMap<i32, u32>) {
     ensure_spawned_items_loaded();
     let items = DYNAMIC_SPAWNED_ITEMS.read().map(|g| g.clone()).unwrap_or_default();
-    let counts = CONTAINER_COUNTS.read().map(|m| m.clone()).unwrap_or_default();
+    let counts = CONTAINER_SERIALS
+        .read()
+        .map(|m| m.iter().map(|(&id, l)| (id, l.len() as u32)).collect())
+        .unwrap_or_default();
     (items, counts)
 }
 
@@ -8356,7 +8326,7 @@ pub fn clear_dynamic_spawned_items() {
         g.clear();
     }
     save_persisted_spawned_items(&[]);
-    if let Ok(mut map) = CONTAINER_COUNTS.write() {
+    if let Ok(mut map) = CONTAINER_SERIALS.write() {
         map.clear();
     }
     save_persisted_container_counts(&std::collections::HashMap::new());
@@ -9297,14 +9267,10 @@ pub fn patch_player_products_json_with_titles(
         }
 
         let is_crate = is_container_or_drop(wanted_id);
-        let amount = if is_crate {
-            get_container_quantity(wanted_id).max(1)
-        } else {
-            1
-        };
+        let seconds = if is_crate { container_serials(wanted_id) } else { vec![paint_id.max(0) as u32] };
 
         let mut matched = false;
-        for item in arr.iter_mut() {
+        for item in arr.iter().filter(|_| !is_crate) {
             let pid = item.get("ProductID")
                 .or_else(|| item.get("ProductId"))
                 .or_else(|| item.get("id"))
@@ -9331,10 +9297,6 @@ pub fn patch_player_products_json_with_titles(
                         .and_then(|v| v.as_i64().map(|n| n as i32).or_else(|| v.as_str().and_then(|s| s.parse().ok())))
                 }).unwrap_or(0);
                 if item_paint == paint_id {
-                    if is_crate {
-                        item["Amount"] = serde_json::json!(amount);
-                        changed = true;
-                    }
                     matched = true;
                     break;
                 }
@@ -9345,15 +9307,13 @@ pub fn patch_player_products_json_with_titles(
             // Deterministic 128-bit hex instance ID based on wanted_id and paint_id
             // Must be strictly valid 32-character hexadecimal (0-9, a-f) so UnrealScript
             // hex-decodes it into FQWord (UpperBits, LowerBits) without parse error.
-            let inst_hex = format!("{:08x}{:08x}0000000000000000", wanted_id as u32, paint_id as u32);
             let static_ts: i64 = 1700000000;
             let series_id = lookup_series_id_for_product(wanted_id);
 
             let mut prod_obj = serde_json::json!({
                 "ProductID": wanted_id,
-                "InstanceID": inst_hex,
                 "SeriesID": series_id,
-                "Amount": amount,
+                "Amount": 1,
                 "ExpirationTime": -1,
                 "IsTradable": false,
                 "TradeHold": -1,
@@ -9390,8 +9350,16 @@ pub fn patch_player_products_json_with_titles(
                 prod_obj["Attributes"] = serde_json::json!(attrs);
             }
 
-            arr.push(prod_obj);
-            changed = true;
+            for second in seconds {
+                let inst_hex = spawned_instance_id(wanted_id, second);
+                if arr.iter().any(|it| it.get("InstanceID").and_then(|v| v.as_str()) == Some(&inst_hex)) {
+                    continue;
+                }
+                let mut row = prod_obj.clone();
+                row["InstanceID"] = serde_json::json!(inst_hex);
+                arr.push(row);
+                changed = true;
+            }
         }
     }
 

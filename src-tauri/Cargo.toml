@@ -1,6 +1,6 @@
 [package]
 name = "velocity-rl"
-version = "2.5.1"
+version = "2.6.0"
 description = "A Tauri App"
 authors = ["bitsfdb"]
 license = "GNU license v3.0"
@@ -34,6 +34,7 @@ flate2 = "1.0"
 zip = { version = "0.6", default-features = false, features = ["deflate"] }
 hmac = "0.12"
 sha2 = "0.10"
+ring = "0.17"
 sha1 = "0.10"
 rand = "0.8"
 base64 = { version = "0.22", features = [] }
@@ -70,6 +71,8 @@ windows-sys = { version = "0.59", features = [
     "Win32_Graphics_Gdi",
     "Win32_Graphics_Dwm",
     "Win32_UI_WindowsAndMessaging",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_Input_XboxController",
     "Win32_System_Diagnostics_ToolHelp",
     "Win32_System_Diagnostics_Debug",
     "Win32_Storage_FileSystem",

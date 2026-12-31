@@ -38,6 +38,12 @@ pub fn flag_path_for(game_dir: &Path) -> PathBuf {
     config.join(FILE_NAME)
 }
 
+/// A file next to the flag, in the game's `Config` folder.
+pub fn game_config_file(name: &str) -> Option<PathBuf> {
+    let flag = FLAG_PATH.lock().ok()?.clone()?;
+    flag.parent().filter(|d| d.is_dir()).map(|d| d.join(name))
+}
+
 /// Remember where the flag goes. Call once the game folder is known.
 pub fn set_game_dir(game_dir: &Path) {
     if let Ok(mut p) = FLAG_PATH.lock() {

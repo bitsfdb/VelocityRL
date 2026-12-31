@@ -702,27 +702,27 @@ select::-ms-expand { display: none; }
     text-transform: uppercase;
 }
 
-.q-common { color: #9ca3af; }
-.q-uncommon { color: #38bdf8; }
-.q-rare { color: #3b82f6; }
-.q-veryrare { color: #a855f7; }
-.q-import { color: #ef4444; }
-.q-exotic { color: #facc15; }
-.q-blackmarket { color: #e879f9; }
-.q-limited { color: #fb923c; }
-.q-premium { color: #34d399; }
-.q-legacy { color: #fcd34d; }
+.q-common { color: #999999; }
+.q-uncommon { color: #85ddff; }
+.q-rare { color: #779cff; }
+.q-veryrare { color: #9c78ff; }
+.q-import { color: #ff4040; }
+.q-exotic { color: #ffe757; }
+.q-blackmarket { color: #ff00bf; }
+.q-limited { color: #ff7e45; }
+.q-premium { color: #7fffbb; }
+.q-legacy { color: #999999; }
 
-.bg-common { background: rgba(156, 163, 175, 0.15); color: #d1d5db; border: 1px solid rgba(156, 163, 175, 0.3); }
-.bg-uncommon { background: rgba(56, 189, 248, 0.15); color: #38bdf8; border: 1px solid rgba(56, 189, 248, 0.35); }
-.bg-rare { background: rgba(59, 130, 246, 0.15); color: #60a5fa; border: 1px solid rgba(59, 130, 246, 0.35); }
-.bg-veryrare { background: rgba(168, 85, 247, 0.15); color: #c084fc; border: 1px solid rgba(168, 85, 247, 0.35); }
-.bg-import { background: rgba(239, 68, 68, 0.15); color: #f87171; border: 1px solid rgba(239, 68, 68, 0.35); }
-.bg-exotic { background: rgba(250, 204, 21, 0.15); color: #fde047; border: 1px solid rgba(250, 204, 21, 0.35); }
-.bg-blackmarket { background: rgba(232, 121, 249, 0.15); color: #f0abfc; border: 1px solid rgba(232, 121, 249, 0.35); }
-.bg-limited { background: rgba(251, 146, 60, 0.15); color: #fb923c; border: 1px solid rgba(251, 146, 60, 0.35); }
-.bg-premium { background: rgba(52, 211, 153, 0.15); color: #34d399; border: 1px solid rgba(52, 211, 153, 0.35); }
-.bg-legacy { background: rgba(252, 211, 77, 0.15); color: #fde68a; border: 1px solid rgba(252, 211, 77, 0.35); }
+.bg-common { background: rgba(153, 153, 153, 0.15); color: #999999; border: 1px solid rgba(153, 153, 153, 0.35); }
+.bg-uncommon { background: rgba(133, 221, 255, 0.15); color: #85ddff; border: 1px solid rgba(133, 221, 255, 0.35); }
+.bg-rare { background: rgba(119, 156, 255, 0.15); color: #779cff; border: 1px solid rgba(119, 156, 255, 0.35); }
+.bg-veryrare { background: rgba(156, 120, 255, 0.15); color: #9c78ff; border: 1px solid rgba(156, 120, 255, 0.35); }
+.bg-import { background: rgba(255, 64, 64, 0.15); color: #ff4040; border: 1px solid rgba(255, 64, 64, 0.35); }
+.bg-exotic { background: rgba(255, 231, 87, 0.15); color: #ffe757; border: 1px solid rgba(255, 231, 87, 0.35); }
+.bg-blackmarket { background: rgba(255, 0, 191, 0.15); color: #ff00bf; border: 1px solid rgba(255, 0, 191, 0.35); }
+.bg-limited { background: rgba(255, 126, 69, 0.15); color: #ff7e45; border: 1px solid rgba(255, 126, 69, 0.35); }
+.bg-premium { background: rgba(127, 255, 187, 0.15); color: #7fffbb; border: 1px solid rgba(127, 255, 187, 0.35); }
+.bg-legacy { background: rgba(153, 153, 153, 0.15); color: #999999; border: 1px solid rgba(153, 153, 153, 0.35); }
 
 .swapper-controls {
     margin: 0;
@@ -3812,7 +3812,7 @@ select option {
 .catalog-card.is-selected {
     border-color: var(--accent) !important;
     box-shadow: 0 0 14px rgba(74, 158, 255, 0.38), inset 0 0 0 1px var(--accent);
-    background: rgba(74, 158, 255, 0.08) !important;
+    background: #262c37;
 }
 
 .catalog-card-check {
