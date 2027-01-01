@@ -2950,6 +2950,8 @@ async fn handle_broker_request(
             .unwrap());
     }
 
+    // The game's 3 s timer asks for name, lo, lt and cfg. These replies leave the
+    // connection open, so it does not need seven new ones every time.
     if path_str == "/rlim/name" || path_str.starts_with("/rlim/name?") || path_str == "/s/name" || path_str.starts_with("/s/name?") {
         let spoof_cfg = match crate::psynet::load_active_spoof_from_disk() {
             Some(c) => Some(c),
@@ -2977,7 +2979,6 @@ async fn handle_broker_request(
             .header("Content-Type", "text/plain; charset=utf-8")
             .header("Content-Length", name.len().to_string())
             .header("Cache-Control", "no-store")
-            .header("Connection", "close")
             .body(full_body(name.into_bytes()))
             .unwrap());
     }
@@ -3361,7 +3362,6 @@ async fn handle_broker_request(
             .header("Content-Type", "text/plain; charset=utf-8")
             .header("Content-Length", line.len().to_string())
             .header("Cache-Control", "no-store")
-            .header("Connection", "close")
             .body(full_body(line.into_bytes()))
             .unwrap());
     }
@@ -3385,7 +3385,6 @@ async fn handle_broker_request(
             .header("Content-Type", "text/plain; charset=utf-8")
             .header("Content-Length", title.len().to_string())
             .header("Cache-Control", "no-store")
-            .header("Connection", "close")
             .body(full_body(title.into_bytes()))
             .unwrap());
     }
@@ -3446,7 +3445,6 @@ async fn handle_broker_request(
             .header("Access-Control-Allow-Origin", "*")
             .header("Content-Length", digits.len().to_string())
             .header("Cache-Control", "no-store")
-            .header("Connection", "close")
             .body(full_body(digits.into_bytes()))
             .unwrap());
     }
@@ -5713,6 +5711,39 @@ fn merge_inventory(old: &[u8], reply: &[u8]) -> Option<(Vec<u8>, usize)> {
     let total = items.len();
     let root = serde_json::json!({ "Result": { "ProductData": items.into_values().collect::<Vec<_>>() } });
     Some((serde_json::to_vec(&root).ok()?, total))
+}
+
+#[cfg(test)]
+mod keep_alive_tests {
+    use super::*;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    #[tokio::test]
+    async fn timer_requests_share_one_connection() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            // Accepts once: a second connection would get no answer.
+            let (stream, _) = listener.accept().await.unwrap();
+            let service = service_fn(|req| handle_broker_request(req, reqwest::Client::new()));
+            let _ = hyper::server::conn::http1::Builder::new().serve_connection(TokioIo::new(stream), service).await;
+        });
+        let mut game = tokio::net::TcpStream::connect(address).await.unwrap();
+        for path in ["name", "lo", "lt", "cfg?n=0", "cfg?n=1", "cfg?n=2", "cfg?n=3"] {
+            game.write_all(format!("GET /rlim/{path} HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n").as_bytes()).await.unwrap();
+            let mut reply = Vec::new();
+            while !reply.windows(4).any(|w| w == b"\r\n\r\n") {
+                assert_eq!(game.read_buf(&mut reply).await.map(|n| n > 0).ok(), Some(true), "{path}: closed");
+            }
+            let end = reply.windows(4).position(|w| w == b"\r\n\r\n").unwrap() + 4;
+            let head = String::from_utf8_lossy(&reply[..end]).to_ascii_lowercase();
+            assert!(head.starts_with("http/1.1 200") && !head.contains("connection: close"), "{path}: {head}");
+            let length: usize = head.split("content-length: ").nth(1).unwrap().lines().next().unwrap().trim().parse().unwrap();
+            while reply.len() < end + length {
+                assert!(game.read_buf(&mut reply).await.unwrap() > 0, "{path}: cut off");
+            }
+        }
+    }
 }
 
 #[cfg(test)]
