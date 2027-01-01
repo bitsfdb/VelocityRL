@@ -61,7 +61,7 @@ function page(id, html, options) {
     const frame = PluginFrame.make(html, options, message => {
         if (message.data !== undefined) window.__TAURI__.event.emitTo('main', 'overlay-message', { id, data: message.data });
     });
-    frame.style.cssText = 'position:fixed;inset:0;width:100%;height:100%;border:0;background:transparent';
+    frame.style.cssText = 'position:fixed;inset:0;width:100%;height:100%;border:0;background:transparent;color-scheme:dark';
     pages.set(id, frame);
     document.body.append(frame);
 }

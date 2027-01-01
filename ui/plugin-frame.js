@@ -25,7 +25,10 @@ const velocity = (() => {
     function make(html, options, heard) {
         const frame = document.createElement('iframe');
         frame.setAttribute('sandbox', 'allow-scripts');
-        frame.srcdoc = `<!DOCTYPE html><meta charset="UTF-8"><style>:root{color-scheme:dark}html,body{margin:0;background:transparent;color:#eee;font:14px "Segoe UI",sans-serif}button,select,input,textarea{font:inherit;color:#eee;background:#000;border:1px solid #2a2a2a;border-radius:9px;padding:8px 12px}button{cursor:pointer;background:#161616}button:hover{border-color:#555}input[type=checkbox],input[type=radio],input[type=range]{accent-color:#d4d4d4;padding:0}a{color:#fff}</style>${helper(options)}${html}`;
+        // A frame whose color scheme differs from its own page's gets a solid
+        // background, a black box over the game. Keep both dark.
+        frame.style.colorScheme = 'dark';
+        frame.srcdoc = `<!DOCTYPE html><meta charset="UTF-8"><style>:root{color-scheme:dark!important}html,body{margin:0;background:transparent;color:#eee;font:14px "Segoe UI",sans-serif}button,select,input,textarea{font:inherit;color:#eee;background:#000;border:1px solid #2a2a2a;border-radius:9px;padding:8px 12px}button{cursor:pointer;background:#161616}button:hover{border-color:#555}input[type=checkbox],input[type=radio],input[type=range]{accent-color:#d4d4d4;padding:0}a{color:#fff}</style>${helper(options)}${html}`;
         addEventListener('message', event => { if (event.source === frame.contentWindow && event.data) heard(event.data); });
         return frame;
     }
