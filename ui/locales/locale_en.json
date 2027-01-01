@@ -401,6 +401,9 @@
     "install": "Install",
     "update": "Update",
     "is_installed": "Installed",
+    "uninstall": "Uninstall",
+    "uninstall_confirm": "Uninstall {name}? Its files are deleted from your plugins folder. Your settings for it are kept.",
+    "close_game_first": "Close Rocket League first, then uninstall.",
     "installed_one": "{name} installed. Turn it on under Installed.",
     "by_id": "Plugin ID"
   }

@@ -278,6 +278,23 @@ pub async fn plugins_install(app: tauri::AppHandle, id: String) -> Result<crate:
     crate::marketplace::install(&folder(&app)?, id.trim()).await
 }
 
+/// Deletes one plugin's folder. The id can't name anything outside the plugins folder.
+fn remove(dir: &Path, id: &str) -> Result<(), String> {
+    if id.is_empty() || !id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') {
+        return Err("Not a plugin id".into());
+    }
+    let folder = dir.join(id);
+    if !folder.join("plugin.json").is_file() {
+        return Err("That plugin is not installed".into());
+    }
+    std::fs::remove_dir_all(&folder).map_err(|e| format!("Cannot delete {id}: {e}"))
+}
+
+#[tauri::command]
+pub fn plugins_uninstall(app: tauri::AppHandle, id: String) -> Result<(), String> {
+    remove(&folder(&app)?, &id)
+}
+
 /// The website's "Install with VelocityRL" button.
 pub async fn install_from_site(id: &str) -> Result<crate::marketplace::Done, String> {
     use tauri::{Emitter, Manager};
@@ -309,5 +326,22 @@ mod live_tests {
         assert_eq!(reply[3..43].trim(), "-1.00, 2.00, 3.00");
         assert_eq!(reply[3 + 6 * 40..3 + 7 * 40].trim(), "4, 5, 6");
         assert!(super::live_setup("p", 2).is_none() && super::live_setup("p", 0).is_none() && super::live_setup("q", 1).is_none());
+    }
+}
+
+#[cfg(test)]
+mod uninstall_tests {
+    #[test]
+    fn only_a_plugin_folder_is_deleted() {
+        let root = std::env::temp_dir().join(format!("vrl-uninstall-{}", std::process::id()));
+        std::fs::create_dir_all(root.join("plugins/mine")).unwrap();
+        std::fs::write(root.join("plugins/mine/plugin.json"), "{}").unwrap();
+        std::fs::write(root.join("plugin.json"), "{}").unwrap();
+        for bad in ["", "..", "../plugins", "mine/..", "other"] {
+            assert!(super::remove(&root.join("plugins"), bad).is_err(), "{bad}");
+        }
+        assert!(super::remove(&root.join("plugins"), "mine").is_ok());
+        assert!(!root.join("plugins/mine").exists() && root.join("plugin.json").exists());
+        let _ = std::fs::remove_dir_all(root);
     }
 }

@@ -401,6 +401,9 @@
     "install": "Installieren",
     "update": "Aktualisieren",
     "is_installed": "Installiert",
+    "uninstall": "Deinstallieren",
+    "uninstall_confirm": "{name} deinstallieren? Die Dateien werden aus deinem Plugin-Ordner gelöscht. Deine Einstellungen dafür bleiben erhalten.",
+    "close_game_first": "Schließe zuerst Rocket League und deinstalliere dann.",
     "installed_one": "{name} installiert. Unter Installiert einschalten.",
     "by_id": "Plugin-ID"
   }

@@ -1973,7 +1973,7 @@ setInterval(() => {
 
 // A Plugins screen string, with {name} style blanks filled in.
 // The patching screen can open before the language file has loaded.
-const PLUGIN_ENGLISH = {"installed": "Installed", "browse": "Browse", "yours": "Your plugins", "yours_desc": "Switch on what you want in your game.", "open_folder": "Open folder", "browse_desc": "Plugins we have read and published.", "website": "Open on the website", "compiling": "Compiling", "dont_start": "Don't start Rocket League.", "not_yet": "Not in your game yet", "not_yet_desc": "Close Rocket League and keep VelocityRL open.", "running": "Rocket League is open", "running_desc": "Close it to switch plugins on or off.", "up_to_date": "Your game is up to date", "nothing_on": "Nothing switched on", "count_on": "{on} of {all} switched on", "none": "No plugins yet. Open the folder and add one.", "no_description": "No description.", "needs": "Needs {name}", "turn_on": "Turn on {name}", "about": "About", "settings": "Settings", "checking": "Checking…", "version": "Version", "not_set": "Not set", "changes": "Changes", "requires": "Needs", "nothing": "Nothing", "folder": "Folder", "close": "Close", "cancel": "Cancel", "save": "Save", "saved_live": "Saved. It works on your next key press.", "verified": "Verified", "verified_desc": "This is the reviewed code from the marketplace.", "not_verified": "Not verified", "not_verified_desc": "It has not been reviewed, or was changed since.", "not_checked": "Not checked", "no_market": "Could not reach the marketplace.", "paste": "Press Ctrl+V to paste a copied setup", "add": "Add", "setup_n": "Impulse setup {n}", "no_location": "That has no \"player location\" line", "max_setups": "30 setups is the most", "clash_title": "These two can't both be on", "clash": "{a} isn't compatible with {b}: they change the same part of the game. Turn one of them off.", "turn_off": "Turn off {name}", "close_first": "Close Rocket League first", "none_published": "Nothing published yet.", "lock_title": "PATCHING ROCKET LEAGUE", "lock_text": "PLEASE DON'T START ROCKET LEAGUE", "player": "Car", "ball": "Ball", "location": "Position", "velocity": "Speed", "rotation": "Rotation", "angularvelocity": "Spin", "name": "Name", "remove": "Remove setup", "install": "Install", "update": "Update", "is_installed": "Installed", "installed_one": "{name} installed. Turn it on under Installed.", "by_id": "Plugin ID"};
+const PLUGIN_ENGLISH = {"uninstall": "Uninstall", "uninstall_confirm": "Uninstall {name}? Its files are deleted from your plugins folder. Your settings for it are kept.", "close_game_first": "Close Rocket League first, then uninstall.", "installed": "Installed", "browse": "Browse", "yours": "Your plugins", "yours_desc": "Switch on what you want in your game.", "open_folder": "Open folder", "browse_desc": "Plugins we have read and published.", "website": "Open on the website", "compiling": "Compiling", "dont_start": "Don't start Rocket League.", "not_yet": "Not in your game yet", "not_yet_desc": "Close Rocket League and keep VelocityRL open.", "running": "Rocket League is open", "running_desc": "Close it to switch plugins on or off.", "up_to_date": "Your game is up to date", "nothing_on": "Nothing switched on", "count_on": "{on} of {all} switched on", "none": "No plugins yet. Open the folder and add one.", "no_description": "No description.", "needs": "Needs {name}", "turn_on": "Turn on {name}", "about": "About", "settings": "Settings", "checking": "Checking…", "version": "Version", "not_set": "Not set", "changes": "Changes", "requires": "Needs", "nothing": "Nothing", "folder": "Folder", "close": "Close", "cancel": "Cancel", "save": "Save", "saved_live": "Saved. It works on your next key press.", "verified": "Verified", "verified_desc": "This is the reviewed code from the marketplace.", "not_verified": "Not verified", "not_verified_desc": "It has not been reviewed, or was changed since.", "not_checked": "Not checked", "no_market": "Could not reach the marketplace.", "paste": "Press Ctrl+V to paste a copied setup", "add": "Add", "setup_n": "Impulse setup {n}", "no_location": "That has no \"player location\" line", "max_setups": "30 setups is the most", "clash_title": "These two can't both be on", "clash": "{a} isn't compatible with {b}: they change the same part of the game. Turn one of them off.", "turn_off": "Turn off {name}", "close_first": "Close Rocket League first", "none_published": "Nothing published yet.", "lock_title": "PATCHING ROCKET LEAGUE", "lock_text": "PLEASE DON'T START ROCKET LEAGUE", "player": "Car", "ball": "Ball", "location": "Position", "velocity": "Speed", "rotation": "Rotation", "angularvelocity": "Spin", "name": "Name", "remove": "Remove setup", "install": "Install", "update": "Update", "is_installed": "Installed", "installed_one": "{name} installed. Turn it on under Installed.", "by_id": "Plugin ID"};
 const tp = (key, values = {}) => t(`plugins.${key}`, PLUGIN_ENGLISH[key] ?? key).replace(/\{(\w+)\}/g, (m, k) => values[k] ?? m);
 
 // Says whether what is switched on is really in the game.
@@ -2055,7 +2055,7 @@ function renderInstalledPlugins(problem) {
                 <p>${escHtml(p.error || p.description || tp('no_description'))}</p>
                 ${notes.length ? `<ul>${notes.map(n => `<li>${escHtml(n)}</li>`).join('')}</ul>` : ''}
             </div>
-            <div class="plugin-actions">${buttons}${icon(i, 'info', `${tp('about')}: ${p.name}`)}
+            <div class="plugin-actions">${buttons}${pluginSelected ? '' : `<button type="button" class="action-btn action-btn-secondary" data-plugin="${i}" data-uninstall>${tp('uninstall')}</button>`}${icon(i, 'info', `${tp('about')}: ${p.name}`)}
                 <input type="checkbox" role="switch" class="plugin-check" data-plugin="${i}" data-toggle aria-label="${escHtml(tp('turn_on', { name: p.name }))}" ${on.has(p.id) ? 'checked' : ''} ${p.error || pluginsLocked ? 'disabled' : ''}></div></div>`;
     }).join('') : `<div class="backup-empty">${escHtml(problem || tp('none'))}</div>`;
     renderPluginState();
@@ -2242,6 +2242,21 @@ function renderPluginPage(force) {
     showVerified(plugin, page);
 }
 
+// Switches it off, deletes its folder and takes its code back out of the game.
+async function uninstallPlugin(plugin) {
+    // Its code can't come out of the game files while the game is running.
+    if (plugin.code && PluginHost.enabled().has(plugin.id) && await checkPluginsLock()) return showToast(tp('close_game_first'), 'error');
+    if (!await appDialog({ title: plugin.name, message: tp('uninstall_confirm', { name: plugin.name }), okLabel: tp('uninstall') })) return;
+    PluginHost.setEnabled(installedPlugins, plugin.id, false);
+    PluginHost.stop(plugin.id);
+    try { await window.__TAURI__.core.invoke('plugins_uninstall', { id: plugin.id }); }
+    catch (e) { return showToast(formatError(e), 'error'); }
+    pluginSelected = '';
+    await loadPlugins();
+    syncPlugins();
+    await compileGamePlugins();
+}
+
 // Version, what it changes and needs, and whether it was reviewed.
 function pluginFacts(plugin) {
     const row = (name, value) => `<dt>${name}</dt><dd>${escHtml(value)}</dd>`;
@@ -2344,6 +2359,7 @@ document.getElementById('plugins-installed-list')?.addEventListener('click', asy
     const plugin = button && installedPlugins[Number(button.dataset.plugin)];
     if (!plugin) return;
     if (button.dataset.info !== undefined) return showPluginInfo(plugin);
+    if (button.dataset.uninstall !== undefined) return uninstallPlugin(plugin);
     if (button.dataset.button) return PluginHost.click(plugin.id, Number(button.dataset.button));
     const turnOn = !PluginHost.enabled().has(plugin.id);
     // Ask again: the game may have started since the list was drawn.

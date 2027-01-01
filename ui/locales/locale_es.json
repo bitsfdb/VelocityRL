@@ -402,6 +402,9 @@
     "install": "Instalar",
     "update": "Actualizar",
     "is_installed": "Instalado",
+    "uninstall": "Desinstalar",
+    "uninstall_confirm": "¿Desinstalar {name}? Sus archivos se borran de tu carpeta de plugins. Tus ajustes se conservan.",
+    "close_game_first": "Cierra primero Rocket League y después desinstala.",
     "installed_one": "{name} instalado. Actívalo en Instalados.",
     "by_id": "ID del plugin"
   }

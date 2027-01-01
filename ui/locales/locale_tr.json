@@ -402,6 +402,9 @@
     "install": "Yükle",
     "update": "Güncelle",
     "is_installed": "Yüklü",
+    "uninstall": "Kaldır",
+    "uninstall_confirm": "{name} kaldırılsın mı? Dosyaları eklenti klasörünüzden silinir. Ayarlarınız korunur.",
+    "close_game_first": "Önce Rocket League'i kapatın, sonra kaldırın.",
     "installed_one": "{name} yüklendi. Yüklü bölümünden açın.",
     "by_id": "Eklenti kimliği"
   }

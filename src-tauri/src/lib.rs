@@ -4900,6 +4900,7 @@ pub fn run() {
             plugins::plugins_open_folder,
             plugins::plugins_published,
             plugins::plugins_install,
+            plugins::plugins_uninstall,
             overlay::overlay_enable,
             overlay::overlay_draw,
             overlay::overlay_frames,

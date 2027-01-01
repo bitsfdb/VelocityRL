@@ -401,6 +401,9 @@
     "install": "Installeren",
     "update": "Bijwerken",
     "is_installed": "Geïnstalleerd",
+    "uninstall": "Verwijderen",
+    "uninstall_confirm": "{name} verwijderen? De bestanden worden uit je pluginmap gewist. Je instellingen blijven bewaard.",
+    "close_game_first": "Sluit eerst Rocket League en verwijder dan.",
     "installed_one": "{name} geïnstalleerd. Zet hem aan bij Geïnstalleerd.",
     "by_id": "Plugin-ID"
   }
