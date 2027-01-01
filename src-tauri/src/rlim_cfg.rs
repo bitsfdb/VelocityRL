@@ -524,6 +524,52 @@ pub fn real_skill_changed() {
     }
 }
 
+/// Rotation keys a freshly started game still has to be sent.
+static ROTATION_LEFT: AtomicUsize = AtomicUsize::new(usize::MAX);
+/// (version, minute and state it was last checked against).
+static VERSION: Mutex<(u64, String, String)> = Mutex::new((0, String::new(), String::new()));
+
+/// A game just started: send it every setting once more.
+pub fn restart_rotation() {
+    ROTATION_LEFT.store(usize::MAX, Ordering::Relaxed);
+}
+
+/// The `RLIM.Ver=N` line. The game skips its full poll while N stays the same,
+/// so N moves on every ask until there is nothing left to deliver. `state` is
+/// whatever else the full poll would pick up (title, recorded loadout).
+pub fn version_line(state: &str) -> String {
+    release_held(false);
+    let all = load();
+    let total = KEYS.len() + real_skill_lines().len();
+    if ROTATION_LEFT.load(Ordering::Relaxed) == usize::MAX {
+        ROTATION_LEFT.store(total, Ordering::Relaxed);
+    }
+    let mut version = VERSION.lock().unwrap_or_else(|e| e.into_inner());
+    // A seed per app run, so an old number saved by the game never matches.
+    if version.0 == 0 {
+        version.0 = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(1);
+    }
+    let minute = if all.get("RLIM.Clock.v1").is_some_and(|v| v == "1") {
+        chrono::Local::now().format("%H:%M").to_string()
+    } else {
+        String::new()
+    };
+    let minute_changed = minute != version.1;
+    let state_changed = state != version.2;
+    let waiting = PENDING.lock().is_ok_and(|p| !p.is_empty())
+        || MESSAGES.lock().is_ok_and(|m| !m.is_empty())
+        || ROTATION_LEFT.load(Ordering::Relaxed) > 0;
+    if minute_changed || state_changed || waiting {
+        version.0 += 1;
+        version.1 = minute;
+        version.2 = state.to_string();
+    }
+    format!("RLIM.Ver={}", version.0)
+}
+
 /// The next `KEY=VALUE` line for a `/rlim/cfg` request: a changed setting
 /// first, otherwise the next key in the rotation (settings, then real skill).
 pub fn next_line() -> String {
@@ -556,6 +602,9 @@ pub fn next_line() -> String {
     }
     let total = KEYS.len() + real.len();
     let i = ROTATION.fetch_add(1, Ordering::Relaxed) % total.max(1);
+    let _ = ROTATION_LEFT.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |n| {
+        (n != usize::MAX && n > 0).then(|| n - 1)
+    });
     let key = if i < KEYS.len() { KEYS[i].to_string() } else { real[i - KEYS.len()].0.clone() };
     format!("{key}={}", lookup(&key))
 }

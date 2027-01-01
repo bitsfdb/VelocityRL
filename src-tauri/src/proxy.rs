@@ -3326,6 +3326,30 @@ async fn handle_broker_request(
             .unwrap());
     }
 
+    // The game's cheap poll: it only fetches the rest when this number moves.
+    // ver=reset is sent once when the game starts.
+    if path_str == "/rlim/cfg" {
+        if let Some(ver) = query_param(req.uri().query().unwrap_or_default(), "ver") {
+            if ver == "reset" {
+                crate::rlim_cfg::restart_rotation();
+            }
+            let state = format!(
+                "{:?}|{:?}",
+                configured_title(),
+                RECORDED_LOADOUT.lock().unwrap_or_else(|e| e.into_inner()),
+            );
+            let line = crate::rlim_cfg::version_line(&state);
+            return Ok(Response::builder()
+                .status(StatusCode::OK)
+                .header("Content-Type", "text/plain; charset=utf-8")
+                .header("Content-Length", line.len().to_string())
+                .header("Cache-Control", "no-store")
+                .header("Connection", "close")
+                .body(full_body(line.into_bytes()))
+                .unwrap());
+        }
+    }
+
     if path_str == "/rlim/cfg" || path_str.starts_with("/rlim/cfg?") {
         // The game adds end=1 when an online match ends.
         if query_param(req.uri().query().unwrap_or_default(), "end").is_some() {
