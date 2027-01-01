@@ -77,7 +77,7 @@ fn write_for_game(target: &Path, list: &[NamedLoadout]) -> Result<(), String> {
     write_text(target, &to_text(list))
 }
 
-fn write_text(target: &Path, text: &str) -> Result<(), String> {
+pub(crate) fn write_text(target: &Path, text: &str) -> Result<(), String> {
     // Renamed into place, so the game never reads half a file.
     let part = target.with_extension("part");
     std::fs::write(&part, to_bytes(text)).map_err(|e| format!("{}: {e}", part.display()))?;

@@ -59,6 +59,7 @@ pub mod plugins;
 pub mod marketplace;
 mod overlay;
 mod presets_file;
+mod settings_file;
 pub mod proxy_plugins;
 
 

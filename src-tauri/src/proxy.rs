@@ -495,6 +495,27 @@ pub fn get_learned_player_id() -> Option<String> {
     lock.clone()
 }
 
+/// The name `/rlim/name` answers with, for the settings file.
+pub fn name_for_game() -> Option<String> {
+    let cfg = crate::psynet::load_active_spoof_from_disk();
+    let spoof = cfg.as_ref().and_then(|c| c.name_spoof.as_ref());
+    if spoof.is_some_and(|ns| !ns.enabled) {
+        return get_learned_real_name();
+    }
+    spoof
+        .map(|ns| ns.display_name.trim().to_string())
+        .filter(|n| !n.is_empty())
+        .or_else(|| cfg.as_ref().map(|c| c.custom_name.trim().to_string()).filter(|n| !n.is_empty()))
+        .or_else(get_learned_real_name)
+}
+
+/// For the settings file: the title set in the app, the title the game last
+/// recorded, and the loadout it last recorded. Empty when there is none.
+pub fn recorded_for_game() -> (String, String, String) {
+    let read = |m: &std::sync::Mutex<Option<String>>| m.lock().unwrap_or_else(|e| e.into_inner()).clone().unwrap_or_default();
+    (configured_title().0, read(&RECORDED_TITLE), read(&RECORDED_LOADOUT))
+}
+
 pub fn get_learned_real_name() -> Option<String> {
     let mut lock = LEARNED_REAL_NAME.lock().unwrap();
     if lock.is_none() {
@@ -1375,6 +1396,7 @@ pub async fn start_native_proxy() -> Result<(), String> {
     PROXY_RUNNING.store(true, Ordering::SeqCst);
     // The patched game files run VelocityRL's code only while this says "1".
     crate::vanilla::write(true);
+    crate::settings_file::start();
 
     if let Ok(listener_forward) = tokio::net::TcpListener::bind(format!("127.0.0.1:{SYSTEM_PROXY_PORT}")).await {
         crate::applog::event(&format!("proxy: listening on 127.0.0.1:{SYSTEM_PROXY_PORT} (System Forward Proxy)"));
@@ -3324,30 +3346,6 @@ async fn handle_broker_request(
             .header("Connection", "close")
             .body(full_body(line.into_bytes()))
             .unwrap());
-    }
-
-    // The game's cheap poll: it only fetches the rest when this number moves.
-    // ver=reset is sent once when the game starts.
-    if path_str == "/rlim/cfg" {
-        if let Some(ver) = query_param(req.uri().query().unwrap_or_default(), "ver") {
-            if ver == "reset" {
-                crate::rlim_cfg::restart_rotation();
-            }
-            let state = format!(
-                "{:?}|{:?}",
-                configured_title(),
-                RECORDED_LOADOUT.lock().unwrap_or_else(|e| e.into_inner()),
-            );
-            let line = crate::rlim_cfg::version_line(&state);
-            return Ok(Response::builder()
-                .status(StatusCode::OK)
-                .header("Content-Type", "text/plain; charset=utf-8")
-                .header("Content-Length", line.len().to_string())
-                .header("Cache-Control", "no-store")
-                .header("Connection", "close")
-                .body(full_body(line.into_bytes()))
-                .unwrap());
-        }
     }
 
     if path_str == "/rlim/cfg" || path_str.starts_with("/rlim/cfg?") {
