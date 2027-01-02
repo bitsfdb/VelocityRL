@@ -1945,7 +1945,7 @@ function sendLiveSetups() {
 }
 
 // What a compile would see: a live setup only matters for how many tens of keys it needs.
-const compiledShape = (plugin, values) => JSON.stringify(Object.entries(values).map(([id, v]) =>
+const compiledShape = (plugin, values) => JSON.stringify(Object.entries(values).filter(([id]) => !plugin.options.some(o => o.id === id && o.type === 'position')).map(([id, v]) =>
     [id, plugin.options.some(o => o.id === id && o.live) ? Math.ceil(Math.max(1, splitSetups(v).length) / 10) : v]));
 
 const syncPlugins = () => { sendLiveSetups(); return PluginHost.sync(installedPlugins, pluginSource, text => showToast(escHtml(text), 'success')); };
@@ -1973,7 +1973,7 @@ setInterval(() => {
 
 // A Plugins screen string, with {name} style blanks filled in.
 // The patching screen can open before the language file has loaded.
-const PLUGIN_ENGLISH = {"uninstall": "Uninstall", "uninstall_confirm": "Uninstall {name}? Its files are deleted from your plugins folder. Your settings for it are kept.", "close_game_first": "Close Rocket League first, then uninstall.", "installed": "Installed", "browse": "Browse", "yours": "Your plugins", "yours_desc": "Switch on what you want in your game.", "open_folder": "Open folder", "browse_desc": "Plugins we have read and published.", "website": "Open on the website", "compiling": "Compiling", "dont_start": "Don't start Rocket League.", "not_yet": "Not in your game yet", "not_yet_desc": "Close Rocket League and keep VelocityRL open.", "running": "Rocket League is open", "running_desc": "Close it to switch plugins on or off.", "up_to_date": "Your game is up to date", "nothing_on": "Nothing switched on", "count_on": "{on} of {all} switched on", "none": "No plugins yet. Open the folder and add one.", "no_description": "No description.", "needs": "Needs {name}", "turn_on": "Turn on {name}", "about": "About", "settings": "Settings", "checking": "Checking…", "version": "Version", "not_set": "Not set", "changes": "Changes", "requires": "Needs", "nothing": "Nothing", "folder": "Folder", "close": "Close", "cancel": "Cancel", "save": "Save", "saved_live": "Saved. It works on your next key press.", "verified": "Verified", "verified_desc": "This is the reviewed code from the marketplace.", "not_verified": "Not verified", "not_verified_desc": "It has not been reviewed, or was changed since.", "not_checked": "Not checked", "no_market": "Could not reach the marketplace.", "paste": "Press Ctrl+V to paste a copied setup", "add": "Add", "setup_n": "Impulse setup {n}", "no_location": "That has no \"player location\" line", "max_setups": "30 setups is the most", "empty_slot": "Empty: the next one you add goes here", "clash_title": "These two can't both be on", "clash": "{a} isn't compatible with {b}: they change the same part of the game. Turn one of them off.", "turn_off": "Turn off {name}", "close_first": "Close Rocket League first", "none_published": "Nothing published yet.", "lock_title": "PATCHING ROCKET LEAGUE", "lock_text": "PLEASE DON'T START ROCKET LEAGUE", "player": "Car", "ball": "Ball", "location": "Position", "velocity": "Speed", "rotation": "Rotation", "angularvelocity": "Spin", "name": "Name", "remove": "Remove setup", "install": "Install", "update": "Update", "is_installed": "Installed", "installed_one": "{name} installed. Turn it on under Installed.", "by_id": "Plugin ID"};
+const PLUGIN_ENGLISH = {"uninstall": "Uninstall", "uninstall_confirm": "Uninstall {name}? Its files are deleted from your plugins folder. Your settings for it are kept.", "close_game_first": "Close Rocket League first, then uninstall.", "installed": "Installed", "browse": "Browse", "yours": "Your plugins", "yours_desc": "Switch on what you want in your game.", "open_folder": "Open folder", "browse_desc": "Plugins we have read and published.", "website": "Open on the website", "compiling": "Compiling", "dont_start": "Don't start Rocket League.", "not_yet": "Not in your game yet", "not_yet_desc": "Close Rocket League and keep VelocityRL open.", "running": "Rocket League is open", "running_desc": "Close it to switch plugins on or off.", "up_to_date": "Your game is up to date", "nothing_on": "Nothing switched on", "count_on": "{on} of {all} switched on", "none": "No plugins yet. Open the folder and add one.", "no_description": "No description.", "needs": "Needs {name}", "turn_on": "Turn on {name}", "about": "About", "settings": "Settings", "checking": "Checking…", "version": "Version", "not_set": "Not set", "changes": "Changes", "requires": "Needs", "nothing": "Nothing", "folder": "Folder", "close": "Close", "cancel": "Cancel", "save": "Save", "saved_live": "Saved. It works on your next key press.", "verified": "Verified", "verified_desc": "This is the reviewed code from the marketplace.", "not_verified": "Not verified", "not_verified_desc": "It has not been reviewed, or was changed since.", "not_checked": "Not checked", "no_market": "Could not reach the marketplace.", "paste": "Press Ctrl+V to paste a copied setup", "add": "Add", "setup_n": "Impulse setup {n}", "no_location": "That has no \"player location\" line", "max_setups": "30 setups is the most", "empty_slot": "Empty: the next one you add goes here", "clash_title": "These two can't both be on", "clash": "{a} isn't compatible with {b}: they change the same part of the game. Turn one of them off.", "turn_off": "Turn off {name}", "close_first": "Close Rocket League first", "none_published": "Nothing published yet.", "lock_title": "PATCHING ROCKET LEAGUE", "lock_text": "PLEASE DON'T START ROCKET LEAGUE", "player": "Car", "ball": "Ball", "location": "Position", "velocity": "Speed", "rotation": "Rotation", "angularvelocity": "Spin", "name": "Name", "remove": "Remove setup", "install": "Install", "update": "Update", "is_installed": "Installed", "installed_one": "{name} installed. Turn it on under Installed.", "by_id": "Plugin ID", "reset": "Reset settings", "press_key": "Press a key…", "move": "Move on screen", "whats_new": "New in {version}: {changes}"};
 const tp = (key, values = {}) => t(`plugins.${key}`, PLUGIN_ENGLISH[key] ?? key).replace(/\{(\w+)\}/g, (m, k) => values[k] ?? m);
 
 // Says whether what is switched on is really in the game.
@@ -2143,6 +2143,85 @@ function setupCard(setup, i, open) {
 }
 
 // Stores new values and brings the game up to date.
+// A setting with `show_if` is there only while the others have those values.
+function showPluginOptions(plugin, page) {
+    const values = PluginHost.values(plugin);
+    for (const option of plugin.options || []) {
+        const section = page.querySelector(`[data-option="${CSS.escape(option.id)}"]`);
+        if (section) section.hidden = !Object.entries(option.show_if || {}).every(([id, wanted]) => [wanted].flat().includes(values[id]));
+    }
+}
+
+// The name plugins see in velocity.input, from a key or mouse event.
+function pluginKeyName(event) {
+    if (event.type === 'mousedown') return ['MOUSE1', 'MOUSE3', 'MOUSE2', 'MOUSE4', 'MOUSE5'][event.button] || '';
+    const code = event.code;
+    const plain = /^(?:Key([A-Z])|Digit([0-9])|(F(?:[1-9]|1[0-2])))$/.exec(code);
+    if (plain) return plain[1] || plain[2] || plain[3];
+    const named = { Space: 'SPACE', ShiftLeft: 'SHIFT', ShiftRight: 'SHIFT', ControlLeft: 'CTRL', ControlRight: 'CTRL', AltLeft: 'ALT', AltRight: 'ALT', Tab: 'TAB', CapsLock: 'CAPS', Enter: 'ENTER', ArrowUp: 'UP', ArrowDown: 'DOWN', ArrowLeft: 'LEFT', ArrowRight: 'RIGHT' };
+    return named[code] || '';
+}
+
+function renderOption(section, plugin, option, value) {
+    const label = escHtml(option.label || option.id), choices = option.choices || [], type = option.type;
+    const name = escHtml(`${plugin.id}.${option.id}`);
+    const limits = ['min', 'max', 'step'].map(k => option[k] == null ? '' : `${k}="${Number(option[k])}"`).join(' ');
+    const boxes = (kind, chosen) => `<span class="plugin-pills" role="group" aria-label="${label}">${choices.map(choice => `<label><input type="${kind}" name="${name}" value="${escHtml(choice)}" ${chosen(choice) ? 'checked' : ''}><span>${escHtml(choice)}</span></label>`).join('')}</span>`;
+    // A few choices are shown side by side; a long list stays a dropdown.
+    const pills = type === 'multiselect' || (type === 'select' && choices.length <= 6);
+    const control = type === 'toggle' ? `<input type="checkbox" role="switch" class="plugin-check" ${value ? 'checked' : ''}>`
+        : type === 'multiselect' ? boxes('checkbox', choice => [value].flat().includes(choice))
+        : pills ? boxes('radio', choice => choice === value)
+        : type === 'select' ? `<select>${choices.map(choice => `<option ${choice === value ? 'selected' : ''}>${escHtml(choice)}</option>`).join('')}</select>`
+        : type === 'color' ? `<input type="color" aria-label="${label}" value="${escHtml(/^#[0-9a-f]{6}$/i.test(value) ? value : '#ffffff')}">`
+        : type === 'slider' ? `<span class="plugin-slider"><input type="range" ${limits} value="${Number(value) || 0}"><output></output></span>`
+        : type === 'position' ? `<button type="button" class="action-btn action-btn-secondary" data-move>${tp('move')}</button>`
+        : type === 'key' ? `<button type="button" class="action-btn action-btn-secondary" data-key>${escHtml(value || tp('not_set'))}</button>`
+        : `<input type="${type === 'number' ? 'number' : 'text'}" ${type === 'number' ? `step="any" ${limits}` : ''} maxlength="200" value="${escHtml(String(value ?? ''))}">`;
+    const row = pills || ['color', 'key', 'position'].includes(type) ? 'div' : 'label';
+    section.innerHTML = `<${row} class="plugin-option"><span>${label}</span>${control}</${row}>${option.description ? `<p class="plugin-help">${escHtml(option.description)}</p>` : ''}`;
+    const store = next => {
+        savePluginValues(plugin, { ...PluginHost.values(plugin), [option.id]: next });
+        showPluginOptions(plugin, section.parentElement);
+    };
+    const range = section.querySelector('input[type="range"]');
+    if (range) {
+        const shown = () => { section.querySelector('output').textContent = range.value; };
+        range.addEventListener('input', shown);
+        shown();
+    }
+    section.addEventListener('change', event => {
+        const el = event.target;
+        if (type === 'multiselect') return store([...section.querySelectorAll('input:checked')].map(box => box.value));
+        if (type === 'toggle') return store(el.checked);
+        if (type === 'number' || type === 'slider') {
+            const held = Math.min(option.max ?? Infinity, Math.max(option.min ?? -Infinity, Number(el.value) || 0));
+            el.value = held;
+            return store(held);
+        }
+        store(el.value);
+    });
+    section.querySelector('[data-move]')?.addEventListener('click', () => openMoveHud(plugin.id));
+    const button = section.querySelector('[data-key]');
+    button?.addEventListener('click', () => {
+        button.textContent = tp('press_key');
+        const heard = event => {
+            event.preventDefault();
+            event.stopPropagation();
+            const cleared = ['Backspace', 'Delete'].includes(event.code), cancel = event.code === 'Escape';
+            const key = pluginKeyName(event);
+            if (!key && !cleared && !cancel) return;
+            removeEventListener('keydown', heard, true);
+            removeEventListener('mousedown', heard, true);
+            const next = cancel ? PluginHost.values(plugin)[option.id] : key;
+            button.textContent = next || tp('not_set');
+            if (!cancel) store(next);
+        };
+        // Added after this click, so the click itself is not taken as the key.
+        setTimeout(() => { addEventListener('keydown', heard, true); addEventListener('mousedown', heard, true); });
+    });
+}
+
 function savePluginValues(plugin, next) {
     const before = PluginHost.values(plugin);
     if (JSON.stringify(next) === JSON.stringify(before)) return;
@@ -2180,10 +2259,11 @@ function renderPluginPage(force) {
         const box = document.createElement('section');
         box.className = 'plugin-section';
         page.append(box);
-        window.__TAURI__.core.invoke('plugins_html', { id: plugin.id, which: 'page' })
-            .then(html => { if (box.isConnected && html) PluginHost.mount(plugin, box, html); })
+        Promise.all([window.__TAURI__.core.invoke('plugins_html', { id: plugin.id, which: 'page' }), window.__TAURI__.core.invoke('plugins_elements', { id: plugin.id })])
+            .then(([html, elements]) => { if (box.isConnected && html) PluginHost.mount(plugin, box, html, elements); })
             .catch(e => { box.textContent = formatError(e); });
     }
+    let heading = '';
     for (const option of plugin.options || []) {
         const value = values[option.id], label = escHtml(option.label || option.id);
         const section = document.createElement('section');
@@ -2234,21 +2314,30 @@ function renderPluginPage(force) {
             };
             pasteSetups = add;
         } else {
-            // A few choices are shown side by side; a long list stays a dropdown.
-            const pills = option.type === 'select' && (option.choices || []).length <= 6;
-            const control = option.type === 'toggle' ? `<input type="checkbox" role="switch" class="plugin-check" ${value ? 'checked' : ''}>`
-                : pills ? `<span class="plugin-pills" role="radiogroup" aria-label="${label}">${(option.choices || []).map(choice => `<label><input type="radio" name="${escHtml(`${plugin.id}.${option.id}`)}" value="${escHtml(choice)}" ${choice === value ? 'checked' : ''}><span>${escHtml(choice)}</span></label>`).join('')}</span>`
-                : option.type === 'select' ? `<select>${(option.choices || []).map(choice => `<option ${choice === value ? 'selected' : ''}>${escHtml(choice)}</option>`).join('')}</select>`
-                : `<input type="${option.type === 'number' ? 'number' : 'text'}" step="any" maxlength="200" value="${escHtml(String(value ?? ''))}">`;
-            const row = pills ? 'div' : 'label';
-            section.innerHTML = `<${row} class="plugin-option"><span>${label}</span>${control}</${row}>`;
-            section.addEventListener('change', event => {
-                const el = event.target;
-                savePluginValues(plugin, { ...PluginHost.values(plugin), [option.id]: el.type === 'checkbox' ? el.checked : el.type === 'number' ? Number(el.value) : el.value });
-            });
+            renderOption(section, plugin, option, value);
         }
+        if (option.section && option.section !== heading) page.insertAdjacentHTML('beforeend', `<h3 class="plugin-heading">${escHtml(option.section)}</h3>`);
+        heading = option.section;
+        section.dataset.option = option.id;
         page.appendChild(section);
     }
+    // Back to what the author chose. Pasted setups are the player's own, so they stay.
+    const resettable = (plugin.options || []).filter(o => o.type !== 'setups');
+    if (resettable.length) {
+        const reset = document.createElement('button');
+        reset.type = 'button';
+        reset.className = 'action-btn action-btn-secondary plugin-reset';
+        reset.textContent = tp('reset');
+        reset.addEventListener('click', () => {
+            const next = { ...PluginHost.values(plugin) };
+            for (const o of resettable) next[o.id] = o.default ?? null;
+            savePluginValues(plugin, next);
+            renderPluginPage(true);
+        });
+        page.append(reset);
+    }
+    showPluginOptions(plugin, page);
+    window.vrlColorPickers?.();
     page.insertAdjacentHTML('beforeend', `<section class="plugin-section"><header><h3>${tp('about')}</h3></header>${pluginFacts(plugin)}</section>`);
     showVerified(plugin, page);
 }
@@ -2397,7 +2486,7 @@ function renderPublished() {
         const mine = installedPlugins.find(i => i.id === p.id), version = p.versions?.[0]?.version || '';
         const label = !mine ? tp('install') : mine.version === version ? tp('is_installed') : tp('update');
         return `<div class="backup-item published-row"><div class="published-text"><strong>${escHtml(p.name)}</strong> <small>${escHtml(version)}</small>
-            <div class="section-desc">${escHtml(p.summary || '')}</div><code>${escHtml(p.id)}</code></div>
+            <div class="section-desc">${escHtml(p.summary || '')}</div>${mine && mine.version !== version && p.versions?.[0]?.changelog ? `<div class="section-desc published-changes">${escHtml(tp('whats_new', { version, changes: p.versions[0].changelog }))}</div>` : ''}<code>${escHtml(p.id)}</code></div>
             <button type="button" class="action-btn" data-install="${escHtml(p.id)}" ${mine && mine.version === version ? 'disabled' : ''}>${label}</button></div>`;
     }).join('') : `<div class="backup-empty">${tp('none_published')}</div>`;
 }
@@ -10382,15 +10471,6 @@ const RLIM_CHOICES = {
             { value: '2', name: 'Free play', meta: 'Leave to free play', thumb: `<div class="rlim-preview"><div class="rlim-preview-row"><b>Free play</b></div></div>` },
         ],
     },
-    'rlim-hud-pos-grid': {
-        key: 'RLIM.HudBallPos.v1', fallback: '0',
-        options: [
-            { value: '0', name: 'Top right', meta: 'Top-right corner of the screen', thumb:
-                `<div class="rlim-preview" style="align-items:flex-end"><div class="rlim-preview-row"><b>Ball Speed</b></div><div class="rlim-preview-row"><b>87.35 km/h</b></div></div>` },
-            { value: '1', name: 'Top left', meta: 'Top-left corner of the screen', thumb:
-                `<div class="rlim-preview" style="align-items:flex-start"><div class="rlim-preview-row"><b>Ball Speed</b></div><div class="rlim-preview-row"><b>87.35 km/h</b></div></div>` },
-        ],
-    },
     'rlim-clock-format-grid': {
         key: 'RLIM.ClockFormat.v1', fallback: '12',
         options: [
@@ -10678,6 +10758,51 @@ async function rlimRenderLookGrid() {
     rlimRenderPagination(totalPages);
 }
 
+// Position across, position down, size.
+const HUD_MOVED = { clock: ['RLIM.ClockX.v1', 'RLIM.ClockY.v1', 'RLIM.ClockS.v1'], speed: ['RLIM.SpeedX.v1', 'RLIM.SpeedY.v1', 'RLIM.SpeedS.v1'] };
+// The boxes plugins add: every `position` setting of a switched-on plugin, and of `also`.
+function pluginSpots(also) {
+    const on = PluginHost.enabled();
+    return installedPlugins.filter(p => on.has(p.id) || p.id === also).flatMap(p => (p.options || []).filter(o => o.type === 'position').map(o => {
+        const at = PluginHost.values(p)[o.id] || {};
+        const size = (v, fallback) => Math.min(1920, Math.max(20, Number(v) || fallback));
+        const share = v => Math.min(1, Math.max(0, Number.isFinite(v) ? v : 0.4));
+        return { id: `${p.id}/${o.id}`, label: `${p.name}: ${o.label || o.id}`, w: size(o.w, 200), h: size(o.h, 100), x: share(at.x), y: share(at.y), s: Number(at.s) || 1 };
+    }));
+}
+
+async function openMoveHud(also) {
+    try {
+        const cfg = await invoke('get_rlim_cfg');
+        const places = Object.fromEntries(Object.entries(HUD_MOVED).map(([id, [x, y, size]]) => [id, { x: cfg[x] || '', y: cfg[y] || '', s: cfg[size] || '' }]));
+        await invoke('hud_move', { places: { ...places, plugins: pluginSpots(also) } });
+    } catch (e) {
+        showToast(escHtml(String(e)), 'error');
+    }
+}
+document.getElementById('rlim-hud-move')?.addEventListener('click', () => openMoveHud());
+document.getElementById('rlim-hud-move-reset')?.addEventListener('click', async () => {
+    await rlimSave(Object.fromEntries(Object.values(HUD_MOVED).flat().map(key => [key, ''])));
+    showToast('Clock and ball speed are back to normal', 'success');
+});
+window.__TAURI__?.event?.listen('hud-placed', async e => {
+    const changes = {};
+    for (const [id, [x, y, size]] of Object.entries(HUD_MOVED)) if (e.payload[id]) Object.assign(changes, { [x]: e.payload[id].x, [y]: e.payload[id].y, [size]: e.payload[id].s });
+    const moved = new Map();
+    for (const [key, at] of Object.entries(e.payload)) {
+        const [id, option] = key.split('/');
+        if (option && at) moved.set(id, { ...moved.get(id), [option]: at });
+    }
+    for (const [id, next] of moved) {
+        const plugin = installedPlugins.find(p => p.id === id);
+        if (plugin) savePluginValues(plugin, { ...PluginHost.values(plugin), ...next });
+    }
+    if (moved.size) renderPluginPage(true);
+    if (Object.keys(changes).length) await rlimSave(changes);
+    else if (!moved.size) return;
+    showToast('Saved. The game updates within a few seconds', 'success');
+});
+
 const RLIM_SWITCHES = [
     ['rlim-hud-fps', 'RLIM.HudFps.v1'], ['rlim-hud-ball', 'RLIM.HudBall.v1'], ['rlim-hud-clock', 'RLIM.Clock.v1'],
     ['rlim-autogg', 'RLIM.AutoGG.v1'], ['rlim-post-queue', 'RLIM.PostQueue.v1'], ['rlim-goal-speed', 'RLIM.GoalSpeed.v1'],
@@ -10938,7 +11063,6 @@ function rlimSyncControls() {
     if (anon !== '0') rlimAnonTarget = anon;
     rlimRenderChoices('rlim-clock-format-grid');
     rlimRenderChoices('rlim-hud-unit-grid');
-    rlimRenderChoices('rlim-hud-pos-grid');
     const hex = '#' + ['RLIM.HudR.v1', 'RLIM.HudG.v1', 'RLIM.HudB.v1']
         .map(k => Number(rlimCfg[k] ?? 255).toString(16).padStart(2, '0')).join('');
     const alphaEl = document.getElementById('rlim-hud-alpha');

@@ -39,6 +39,17 @@ pub struct Package {
     pub config: serde_json::Value,
     pub scripts: BTreeMap<String, String>,
     pub files: BTreeMap<String, String>,
+    /// Pictures of the `elements` folder, name to SHA-256.
+    pub elements: BTreeMap<String, String>,
+}
+
+pub const MAX_ELEMENTS: usize = 32;
+pub const MAX_ELEMENT: usize = 512 * 1024;
+
+/// The type of a picture a plugin may keep in `elements`, by its name.
+pub fn element_type(name: &str) -> Option<&'static str> {
+    [(".png", "image/png"), (".jpg", "image/jpeg"), (".jpeg", "image/jpeg"), (".webp", "image/webp"), (".gif", "image/gif")]
+        .into_iter().find(|(ending, _)| plain(name, ending)).map(|(_, kind)| kind)
 }
 
 pub fn valid_id(id: &str) -> bool {
@@ -114,11 +125,12 @@ pub async fn package(id: &str, version: Option<&str>) -> Result<Package, String>
         config: json["config"].clone(),
         scripts: map("scripts"),
         files: map("files"),
+        elements: map("elements"),
     })
 }
 
 /// Lays the plugin out as a folder. Every file name comes from the package, so each is checked.
-fn write(folder: &Path, package: &Package, menus: &[(String, Vec<u8>)]) -> Result<(), String> {
+fn write(folder: &Path, package: &Package, menus: &[(String, Vec<u8>)], elements: &[(String, Vec<u8>)]) -> Result<(), String> {
     let failed = |e: std::io::Error| format!("Could not save the plugin: {e}");
     let mut config = package.config.clone();
     if !config.is_object() {
@@ -148,6 +160,13 @@ fn write(folder: &Path, package: &Package, menus: &[(String, Vec<u8>)]) -> Resul
         }
         std::fs::write(folder.join(path), bytes).map_err(failed)?;
     }
+    for (name, bytes) in elements {
+        if element_type(name).is_none() {
+            return Err("The plugin names an unsafe file.".into());
+        }
+        std::fs::create_dir_all(folder.join("elements")).map_err(failed)?;
+        std::fs::write(folder.join("elements").join(name), bytes).map_err(failed)?;
+    }
     // The compiler wants the id to be the folder's name. The author's own id stays
     // as `asks_as`, for code that asks the app for its settings by that name.
     let id = package.done.id.as_str();
@@ -176,12 +195,26 @@ pub async fn install(plugins: &Path, id: &str) -> Result<Done, String> {
         }
         menus.push((path.clone(), bytes));
     }
+    if package.elements.len() > MAX_ELEMENTS {
+        return Err("The plugin has too many pictures.".into());
+    }
+    let mut elements = Vec::new();
+    for (name, sha) in &package.elements {
+        if sha.len() != 64 || !sha.chars().all(|c| c.is_ascii_hexdigit()) {
+            return Err("The plugin is damaged.".into());
+        }
+        let bytes = get(&client, format!("{API}/files/{sha}"), MAX_ELEMENT).await?;
+        if hex(&bytes) != *sha {
+            return Err("A picture does not match what was reviewed.".into());
+        }
+        elements.push((name.clone(), bytes));
+    }
     // Built beside the old copy and swapped in, so a failed download changes nothing.
     let fresh = plugins.join(format!(".{id}.new"));
     let _ = std::fs::remove_dir_all(&fresh);
     std::fs::create_dir_all(&fresh).map_err(|e| e.to_string())?;
     let target = plugins.join(id);
-    let done = write(&fresh, &package, &menus).and_then(|()| {
+    let done = write(&fresh, &package, &menus, &elements).and_then(|()| {
         if target.exists() {
             std::fs::remove_dir_all(&target).map_err(|e| format!("Could not replace the old version: {e}"))?;
         }
@@ -340,16 +373,19 @@ mod tests {
             config: serde_json::json!({ "name": "A" }),
             scripts: BTreeMap::new(),
             files: BTreeMap::new(),
+            elements: BTreeMap::new(),
         };
-        assert!(write(&dir, &package, &[("gfx/menu.gfx".into(), b"GFX".to_vec())]).is_ok());
-        assert!(dir.join("main.tas").is_file() && dir.join("gfx/menu.gfx").is_file());
+        assert!(write(&dir, &package, &[("gfx/menu.gfx".into(), b"GFX".to_vec())], &[("a.png".into(), b"PNG".to_vec())]).is_ok());
+        assert!(dir.join("main.tas").is_file() && dir.join("gfx/menu.gfx").is_file() && dir.join("elements/a.png").is_file());
+        assert!(write(&dir, &package, &[], &[("../a.png".into(), Vec::new())]).is_err());
+        assert!(write(&dir, &package, &[], &[("a.exe".into(), Vec::new())]).is_err());
         package.config = serde_json::json!({ "id": "mine", "name": "A" });
-        assert!(write(&dir, &package, &[]).is_ok());
+        assert!(write(&dir, &package, &[], &[]).is_ok());
         let saved: serde_json::Value = serde_json::from_slice(&std::fs::read(dir.join("plugin.json")).unwrap()).unwrap();
         assert_eq!((saved["id"].as_str(), saved["asks_as"].as_str()), (Some("abc"), Some("mine")));
-        assert!(write(&dir, &package, &[("../out.gfx".into(), Vec::new())]).is_err());
+        assert!(write(&dir, &package, &[("../out.gfx".into(), Vec::new())], &[]).is_err());
         package.config = serde_json::json!({ "main": "..\\out.tas" });
-        assert!(write(&dir, &package, &[]).is_err());
+        assert!(write(&dir, &package, &[], &[]).is_err());
         let _ = std::fs::remove_dir_all(&dir);
     }
 

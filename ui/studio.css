@@ -494,3 +494,13 @@ input, textarea { -webkit-user-select: text !important; user-select: text !impor
 .setup-add textarea:hover { border-color: #555; background: #0c0c0c; }
 .setup-add textarea:focus, .setup-add textarea:focus-visible { outline: none; border: 1px solid #d4d4d4; box-shadow: 0 0 0 3px rgba(212,212,212,0.14); }
 .setup-add textarea:not(:placeholder-shown) { border-style: solid; }
+
+.plugin-heading { margin: 18px 0 2px; font-size: 13px; font-weight: 600; color: #8a8a8a; }
+.plugin-help { margin: 6px 0 0; font-size: 12px; color: #777; }
+.plugin-section[hidden] { display: none; }
+.plugin-slider { display: flex; align-items: center; gap: 10px; min-width: 220px; }
+.plugin-slider input { flex: 1; accent-color: #d4d4d4; }
+.plugin-slider output { min-width: 4ch; text-align: right; font-variant-numeric: tabular-nums; }
+.plugin-reset { align-self: flex-start; }
+.published-changes { white-space: pre-line; color: #ccc; }
+.plugin-option input[type="color"] { display: none; } /* the picker draws its own swatch */

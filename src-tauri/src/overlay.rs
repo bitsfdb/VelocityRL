@@ -19,6 +19,9 @@ const WINDOW: &str = "overlay";
 static PAGES: Mutex<BTreeMap<String, (String, serde_json::Value)>> = Mutex::new(BTreeMap::new());
 static WANTED: AtomicBool = AtomicBool::new(false);
 static WATCHING: AtomicBool = AtomicBool::new(false);
+/// "Move HUD" is open: the overlay takes the mouse and stays where it is.
+static MOVING: AtomicBool = AtomicBool::new(false);
+static MOVES: Mutex<Option<serde_json::Value>> = Mutex::new(None);
 static FRAMES: Mutex<BTreeMap<String, serde_json::Value>> = Mutex::new(BTreeMap::new());
 
 /// Name and Windows virtual key.
@@ -57,28 +60,63 @@ pub struct Input {
 #[cfg(windows)]
 mod game {
     use super::*;
-    use windows_sys::Win32::Foundation::{POINT, RECT};
+    use windows_sys::Win32::Foundation::{BOOL, HWND, LPARAM, POINT, RECT};
     use windows_sys::Win32::Graphics::Gdi::ClientToScreen;
     use windows_sys::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState;
     use windows_sys::Win32::UI::Input::XboxController::{XInputGetState, XINPUT_STATE};
-    use windows_sys::Win32::UI::WindowsAndMessaging::{GetClientRect, GetForegroundWindow, GetWindowTextW};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        EnumWindows, GetClientRect, GetForegroundWindow, GetWindowTextW, IsIconic, IsWindowVisible, SetForegroundWindow,
+    };
 
-    /// Where the game's picture is, if it is the window in front.
-    pub fn in_front() -> Option<(i32, i32, u32, u32)> {
+    fn is_game(window: HWND) -> bool {
+        let mut title = [0u16; 64];
+        // SAFETY: writes into a buffer we own, no longer than its length.
+        let length = unsafe { GetWindowTextW(window, title.as_mut_ptr(), title.len() as i32) };
+        String::from_utf16_lossy(&title[..length.max(0) as usize]).starts_with("Rocket League (")
+    }
+
+    fn picture(window: HWND) -> Option<(i32, i32, u32, u32)> {
         // SAFETY: plain Win32 queries into buffers we own.
         unsafe {
-            let window = GetForegroundWindow();
-            let mut title = [0u16; 64];
-            let length = GetWindowTextW(window, title.as_mut_ptr(), title.len() as i32);
-            if !String::from_utf16_lossy(&title[..length.max(0) as usize]).starts_with("Rocket League (") {
-                return None;
-            }
             let (mut area, mut corner): (RECT, POINT) = std::mem::zeroed();
             if GetClientRect(window, &mut area) == 0 || ClientToScreen(window, &mut corner) == 0 {
                 return None;
             }
             Some((corner.x, corner.y, area.right.max(1) as u32, area.bottom.max(1) as u32))
         }
+    }
+
+    unsafe extern "system" fn find(window: HWND, found: LPARAM) -> BOOL {
+        if IsWindowVisible(window) != 0 && IsIconic(window) == 0 && is_game(window) {
+            *(found as *mut HWND) = window;
+            return 0;
+        }
+        1
+    }
+
+    /// The game's window and where its picture is, in front or not.
+    pub fn anywhere() -> Option<(HWND, (i32, i32, u32, u32))> {
+        let mut window: HWND = std::ptr::null_mut();
+        // SAFETY: the callback only writes the one handle we pass a pointer to.
+        unsafe { EnumWindows(Some(find), std::ptr::addr_of_mut!(window) as LPARAM) };
+        if window.is_null() {
+            return None;
+        }
+        picture(window).map(|place| (window, place))
+    }
+
+    pub fn bring_forward() {
+        if let Some((window, _)) = anywhere() {
+            // SAFETY: a window handle we just found.
+            unsafe { SetForegroundWindow(window) };
+        }
+    }
+
+    /// Where the game's picture is, if it is the window in front.
+    pub fn in_front() -> Option<(i32, i32, u32, u32)> {
+        // SAFETY: a query with no arguments.
+        let window = unsafe { GetForegroundWindow() };
+        if is_game(window) { picture(window) } else { None }
     }
 
     pub fn input() -> Input {
@@ -139,8 +177,11 @@ fn watch(app: tauri::AppHandle) {
     std::thread::spawn(move || {
         let (mut place, mut last) = (None, Input::default());
         while WANTED.load(Ordering::Relaxed) {
+            let moving = MOVING.load(Ordering::Relaxed);
             let now = game::in_front();
-            if now != place {
+            if moving {
+                place = None; // put back where it belongs once the moving is done
+            } else if now != place {
                 place = now;
                 if let Some((_, _, width, height)) = now {
                     let _ = app.emit_to("main", "game-size", serde_json::json!({ "width": width, "height": height }));
@@ -166,7 +207,7 @@ fn watch(app: tauri::AppHandle) {
             }
             std::thread::sleep(std::time::Duration::from_millis(if place.is_some() { 16 } else { 250 }));
         }
-        if let Some(window) = app.get_webview_window(WINDOW) {
+        if let Some(window) = app.get_webview_window(WINDOW).filter(|_| !MOVING.load(Ordering::SeqCst)) {
             let _ = window.close();
         }
         WATCHING.store(false, Ordering::SeqCst);
@@ -190,6 +231,65 @@ pub async fn overlay_enable(app: tauri::AppHandle, on: bool) -> Result<(), Strin
         watch(app);
     }
     Ok(())
+}
+
+/// Opens the overlay over the game with boxes that can be dragged.
+#[tauri::command]
+pub async fn hud_move(app: tauri::AppHandle, places: serde_json::Value) -> Result<(), String> {
+    #[cfg(windows)]
+    {
+        let (_, (x, y, width, height)) = game::anywhere().ok_or("Open Rocket League first, in borderless or windowed mode.")?;
+        MOVING.store(true, Ordering::SeqCst);
+        if let Ok(mut moves) = MOVES.lock() {
+            *moves = Some(places.clone());
+        }
+        let shown = open(&app).and_then(|window| {
+            window.set_position(tauri::PhysicalPosition::new(x, y))?;
+            window.set_size(tauri::PhysicalSize::new(width, height))?;
+            window.set_ignore_cursor_events(false)?;
+            window.set_focusable(true)?;
+            window.show()?;
+            window.set_focus()
+        });
+        if let Err(e) = shown {
+            MOVING.store(false, Ordering::SeqCst);
+            return Err(e.to_string());
+        }
+        let _ = app.emit_to(WINDOW, "hud-move", places);
+        Ok(())
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (app, places);
+        Err("Moving the HUD works on Windows only.".into())
+    }
+}
+
+/// For the overlay page, which may load after the request.
+#[tauri::command]
+pub fn hud_moving() -> Option<serde_json::Value> {
+    MOVES.lock().ok().and_then(|m| m.clone())
+}
+
+/// Lock (`places`) or cancel (nothing): the overlay lets the mouse through again.
+#[tauri::command]
+pub async fn hud_placed(app: tauri::AppHandle, places: Option<serde_json::Value>) {
+    if let Ok(mut moves) = MOVES.lock() {
+        *moves = None;
+    }
+    if let Some(window) = app.get_webview_window(WINDOW) {
+        let _ = window.set_ignore_cursor_events(true);
+        let _ = window.set_focusable(false);
+        if !WANTED.load(Ordering::SeqCst) {
+            let _ = window.close();
+        }
+    }
+    MOVING.store(false, Ordering::SeqCst);
+    #[cfg(windows)]
+    game::bring_forward();
+    if let Some(places) = places {
+        let _ = app.emit_to("main", "hud-placed", places);
+    }
 }
 
 /// What a plugin shows now; an empty list takes it away.

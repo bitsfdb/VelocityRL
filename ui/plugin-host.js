@@ -31,11 +31,11 @@ const PluginHost = (() => {
 
     // The open plugin page's frame, if the plugin brought one.
     let shown = null;
-    function mount(plugin, box, html) {
+    function mount(plugin, box, html, elements) {
         const frame = PluginFrame.make(html, values(plugin), message => {
             if (message.height) frame.style.height = `${Math.min(1600, Math.max(60, message.height))}px`;
             if (message.data !== undefined) running.get(plugin.id)?.worker?.postMessage({ type: 'page', data: message.data });
-        });
+        }, elements);
         frame.style.cssText = 'display:block;width:100%;height:120px;border:0';
         shown = { id: plugin.id, frame };
         box.append(frame);

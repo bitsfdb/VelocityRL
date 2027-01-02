@@ -1014,6 +1014,14 @@
                         </div>
                     </div>
                     <div class="card spoof-card rlim-cfg-card">
+                        <div class="rlim-choice-block">
+                            <span class="rlim-cfg-label">Move HUD</span>
+                            <p class="rlim-cfg-note">Drag the clock and ball speed to where you want them, and drag a corner to resize them. Rocket League has to be open, in borderless or windowed mode.</p>
+                            <div class="title-color-inputs">
+                                <button type="button" id="rlim-hud-move" class="action-btn action-btn-secondary">Move clock and ball speed</button>
+                                <button type="button" id="rlim-hud-move-reset" class="action-btn action-btn-secondary">Reset</button>
+                            </div>
+                        </div>
                         <div class="swapper-header">
                             <label class="switch-row" for="rlim-hud-fps">
                                 <input type="checkbox" id="rlim-hud-fps" class="switch-input" role="switch">
@@ -1036,7 +1044,7 @@
                                 </span>
                                 <span class="switch-copy">
                                     <span class="switch-title">Show ball speed</span>
-                                    <span class="switch-desc">Shown right under the FPS counter, in any match with a ball.</span>
+                                    <span class="switch-desc">In any match with a ball.</span>
                                 </span>
                             </label>
                         </div>
@@ -1109,10 +1117,6 @@
                                 <input type="range" id="rlim-sfx-volume" min="0" max="100" step="1" value="80">
                                 <span id="rlim-sfx-volume-value">80%</span>
                             </label>
-                        </div>
-                        <div class="rlim-choice-block">
-                            <span class="rlim-cfg-label">Ball speed position</span>
-                            <div id="rlim-hud-pos-grid" class="catalog-grid rlim-choice-grid" role="radiogroup" aria-label="Ball speed position"></div>
                         </div>
                         <div class="rlim-choice-block">
                             <span class="rlim-cfg-label">Ball Speed text color</span>

@@ -49,13 +49,33 @@ pub struct Choice {
     pub choices: Vec<String>,
     #[serde(default)]
     pub live: bool,
+    /// A line of help shown under the setting.
+    #[serde(default)]
+    pub description: String,
+    /// A heading the setting sits under.
+    #[serde(default)]
+    pub section: String,
+    #[serde(default)]
+    pub min: Option<f64>,
+    #[serde(default)]
+    pub max: Option<f64>,
+    #[serde(default)]
+    pub step: Option<f64>,
+    /// The size of a `position` setting's box, on the 1920 by 1080 sheet.
+    #[serde(default)]
+    pub w: Option<f64>,
+    #[serde(default)]
+    pub h: Option<f64>,
+    /// Shown only while these other settings have these values.
+    #[serde(default)]
+    pub show_if: BTreeMap<String, serde_json::Value>,
 }
 
 pub fn choices(json: &serde_json::Value) -> Vec<Choice> {
     json["options"].as_array().into_iter().flatten()
         .filter_map(|o| serde_json::from_value::<Choice>(o.clone()).ok())
         .filter(|o| !o.id.is_empty() && o.id.len() <= 40 && o.id.chars().all(|c| c.is_ascii_alphanumeric() || c == '_'))
-        .filter(|o| matches!(o.kind.as_str(), "toggle" | "number" | "text" | "select" | "setups"))
+        .filter(|o| matches!(o.kind.as_str(), "toggle" | "number" | "slider" | "text" | "select" | "multiselect" | "color" | "key" | "position" | "setups"))
         .take(32)
         .collect()
 }
@@ -216,21 +236,46 @@ pub fn repeat_setups(code: &str, text: &str, live: bool) -> String {
     out
 }
 
+/// `#rrggbb` as its three numbers.
+pub fn rgb(color: &str) -> Option<[u8; 3]> {
+    let hex = color.strip_prefix('#').filter(|h| h.len() == 6 && h.bytes().all(|b| b.is_ascii_hexdigit()))?;
+    let part = |i: usize| u8::from_str_radix(&hex[i..i + 2], 16).ok();
+    Some([part(0)?, part(2)?, part(4)?])
+}
+
 /// `value` as it is written into a `.tas` file, falling back to the default.
 /// Text is escaped so it stays inside the quotes the author put around it.
 pub fn written(option: &Choice, value: Option<&serde_json::Value>) -> String {
+    let known = |v: &serde_json::Value| v.as_str().is_some_and(|s| option.choices.iter().any(|c| c == s));
     let fits = |v: &&serde_json::Value| match option.kind.as_str() {
         "toggle" => v.is_boolean(),
-        "number" => v.as_f64().is_some_and(f64::is_finite),
-        "select" => v.as_str().is_some_and(|s| option.choices.iter().any(|c| c == s)),
+        "number" | "slider" => v.as_f64().is_some_and(f64::is_finite),
+        "select" => known(v),
+        "multiselect" => v.as_array().is_some_and(|a| a.iter().all(known)),
+        "color" => v.as_str().and_then(rgb).is_some(),
+        "key" => v.as_str().is_some_and(|s| s.len() <= 12 && s.bytes().all(|b| b.is_ascii_uppercase() || b.is_ascii_digit())),
         _ => v.as_str().is_some_and(|s| s.len() <= 200),
     };
+    let escaped = |s: &str| s.chars().filter(|c| !c.is_control())
+        .flat_map(|c| (c == '"' || c == '\\').then_some('\\').into_iter().chain([c]))
+        .collect::<String>();
     match value.filter(fits).or_else(|| Some(&option.default).filter(fits)) {
-        Some(serde_json::Value::String(s)) => s.chars().filter(|c| !c.is_control())
-            .flat_map(|c| (c == '"' || c == '\\').then_some('\\').into_iter().chain([c]))
-            .collect(),
-        Some(v) => v.to_string(),
-        None => match option.kind.as_str() { "toggle" => "false".into(), "number" => "0".into(), _ => String::new() },
+        Some(serde_json::Value::String(s)) => escaped(s),
+        Some(serde_json::Value::Array(all)) => escaped(&all.iter().filter_map(|v| v.as_str()).collect::<Vec<_>>().join(",")),
+        Some(v) => match v.as_f64() {
+            // A number stays inside the limits the author gave.
+            Some(n) => {
+                let held = n.max(option.min.unwrap_or(n)).min(option.max.unwrap_or(n));
+                if held == n { v.to_string() } else { held.to_string() }
+            }
+            None => v.to_string(),
+        },
+        None => match option.kind.as_str() {
+            "toggle" => "false".into(),
+            "number" | "slider" => option.min.unwrap_or(0.0).to_string(),
+            "color" => "#ffffff".into(),
+            _ => String::new(),
+        },
     }
 }
 
@@ -311,6 +356,38 @@ pub fn plugins_html(app: tauri::AppHandle, id: String, which: String) -> Result<
     named(&folder(&app)?, &id, &which)
 }
 
+/// The pictures in a plugin's `elements` folder, by file name.
+fn element_files(root: &Path) -> Vec<(String, Vec<u8>)> {
+    let mut found: Vec<(String, Vec<u8>)> = std::fs::read_dir(root.join("elements")).into_iter().flatten().flatten()
+        .filter(|e| e.file_type().is_ok_and(|t| t.is_file()))
+        .filter_map(|e| {
+            let name = e.file_name().into_string().ok()?;
+            crate::marketplace::element_type(&name)?;
+            if e.metadata().ok()?.len() > crate::marketplace::MAX_ELEMENT as u64 {
+                return None;
+            }
+            Some((name, std::fs::read(e.path()).ok()?))
+        })
+        .collect();
+    found.sort_by(|a, b| a.0.cmp(&b.0));
+    found.truncate(crate::marketplace::MAX_ELEMENTS);
+    found
+}
+
+/// Those pictures as `data:` links, which a sealed plugin page can show.
+#[tauri::command]
+pub fn plugins_elements(app: tauri::AppHandle, id: String) -> Result<std::collections::BTreeMap<String, String>, String> {
+    use base64::Engine;
+    if id.is_empty() || !id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') {
+        return Err("Not a plugin id".into());
+    }
+    Ok(element_files(&folder(&app)?.join(id)).into_iter().map(|(name, bytes)| {
+        let kind = crate::marketplace::element_type(&name).unwrap_or_default();
+        let data = base64::engine::general_purpose::STANDARD.encode(bytes);
+        (name, format!("data:{kind};base64,{data}"))
+    }).collect())
+}
+
 #[tauri::command]
 pub fn plugins_script(app: tauri::AppHandle, id: String) -> Result<Option<String>, String> {
     script(&folder(&app)?, &id)
@@ -355,7 +432,11 @@ fn matches(root: &Path, json: &serde_json::Value, package: &crate::marketplace::
             std::fs::read(root.join(file)).is_ok_and(|bytes| format!("{:x}", <sha2::Sha256 as sha2::Digest>::digest(bytes)) == *sha)
         }))
     });
-    code && script && menus && json["movies"] == package.config["movies"]
+    let here = element_files(root);
+    let pictures = here.len() == package.elements.len() && here.iter().all(|(name, bytes)| {
+        package.elements.get(name).is_some_and(|sha| format!("{:x}", <sha2::Sha256 as sha2::Digest>::digest(bytes)) == *sha)
+    });
+    code && script && menus && pictures && json["movies"] == package.config["movies"]
 }
 
 #[tauri::command]

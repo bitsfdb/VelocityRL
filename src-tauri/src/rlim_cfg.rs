@@ -136,7 +136,7 @@ fn next_message() -> Option<String> {
     None
 }
 
-pub const KEYS: [&str; 81] = [
+pub const KEYS: [&str; 87] = [
     // Ping shown to you only: "MINMAX" as two 3-digit numbers; empty = real ping.
     "RLIM.Ping.v1",
     // In-game clock: enable toggle and 12 h / 24 h format.
@@ -236,6 +236,14 @@ pub const KEYS: [&str; 81] = [
     "RLIM.InvRun.v1",
     // Colour steps ("RRRGGGBBB" each) the custom paint cycles through; empty = still.
     "RLIM.AnimPaint.v1",
+    // Where "Move HUD" put the clock and ball speed, as a share of the screen; empty = default.
+    "RLIM.ClockX.v1",
+    "RLIM.ClockY.v1",
+    "RLIM.SpeedX.v1",
+    "RLIM.SpeedY.v1",
+    // How big they are drawn, 1 = normal; empty = normal.
+    "RLIM.ClockS.v1",
+    "RLIM.SpeedS.v1",
 ];
 
 fn default_for(key: &str) -> &'static str {
@@ -315,6 +323,14 @@ fn valid_value(key: &str, value: &str) -> bool {
         "RLIM.BoostSlots.v1" => value.len() <= 40 && value.bytes().all(|b| b.is_ascii_uppercase() || b == b','),
         // Car body product ID the decal is for, or empty for any.
         "RLIM.DecalBody.v1" => value.len() <= 7 && value.bytes().all(|b| b.is_ascii_digit()),
+        "RLIM.ClockX.v1" | "RLIM.ClockY.v1" | "RLIM.SpeedX.v1" | "RLIM.SpeedY.v1" => {
+            value.is_empty()
+                || (value.len() <= 6 && value.bytes().all(|b| b.is_ascii_digit() || b == b'.') && value.parse::<f32>().is_ok_and(|v| v <= 1.0))
+        }
+        "RLIM.ClockS.v1" | "RLIM.SpeedS.v1" => {
+            value.is_empty()
+                || (value.len() <= 4 && value.bytes().all(|b| b.is_ascii_digit() || b == b'.') && value.parse::<f32>().is_ok_and(|v| (0.5..=3.0).contains(&v)))
+        }
         "RLIM.Clock.v1" => matches!(value, "" | "0" | "1"),
         "RLIM.ClockFormat.v1" => matches!(value, "" | "12" | "24"),
         // In-game clock: alternating "h:mm AM" and "HH:mm", generated fresh.
@@ -434,6 +450,14 @@ fn load_uncached() -> BTreeMap<String, String> {
             (k.to_string(), v)
         })
         .collect();
+    // The old "top left" choice, kept as a dragged position now that Move HUD replaced it.
+    if settings.get("RLIM.HudBallPos.v1").is_some_and(|v| v == "1") {
+        if settings.get("RLIM.SpeedX.v1").is_some_and(|v| v.is_empty()) {
+            settings.insert("RLIM.SpeedX.v1".to_string(), "0.005".to_string());
+            settings.insert("RLIM.SpeedY.v1".to_string(), "0.008".to_string());
+        }
+        settings.insert("RLIM.HudBallPos.v1".to_string(), "0".to_string());
+    }
     let real = std::fs::read_to_string(crate::psynet::config_dir().join("real_inventory.json"))
         .map(|raw| real_items(&raw))
         .unwrap_or_default();
@@ -539,13 +563,9 @@ pub fn has_messages() -> bool {
 pub fn file_lines() -> (Vec<(String, String)>, String) {
     let mut all = load();
     let items = all.remove("RLIM.RealItems.v1").unwrap_or_default();
+    // The game reads the time itself; sending it would change the file every minute.
     all.remove("RLIM.Clock12.v1");
     all.remove("RLIM.Clock24.v1");
-    if all.get("RLIM.Clock.v1").is_some_and(|v| v == "1") {
-        let now = chrono::Local::now();
-        all.insert("RLIM.Clock12.v1".to_string(), now.format("%-I:%M %p").to_string());
-        all.insert("RLIM.Clock24.v1".to_string(), now.format("%H:%M").to_string());
-    }
     let mut lines: Vec<_> = all.into_iter().collect();
     lines.extend(real_skill_lines());
     (lines, items)
@@ -557,19 +577,6 @@ pub fn next_line() -> String {
     release_held(false);
     if let Some(msg) = next_message() {
         return msg;
-    }
-    // Fresh wall clock every third request for each line: about every 6 s.
-    static CLOCK_TICK: AtomicUsize = AtomicUsize::new(0);
-    match CLOCK_TICK.fetch_add(1, Ordering::Relaxed) % 6 {
-        0 => {
-            let now = chrono::Local::now();
-            return format!("RLIM.Clock12.v1={}", now.format("%-I:%M %p"));
-        }
-        3 => {
-            let now = chrono::Local::now();
-            return format!("RLIM.Clock24.v1={}", now.format("%H:%M"));
-        }
-        _ => {}
     }
     let all = load();
     let real = real_skill_lines();

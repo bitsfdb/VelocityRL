@@ -120,7 +120,7 @@
             set(true);
         });
         hex.addEventListener('change', commit);
-        hex.addEventListener('keydown', (e) => { if (e.key === 'Enter') { commit(); close(true); } });
+        hex.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); commit(); close(true); } });
         pop.querySelector('.cp-presets').addEventListener('click', (e) => {
             const color = e.target.dataset?.color;
             if (!color) return;
@@ -200,6 +200,7 @@
     }, true);
 
     const run = () => document.querySelectorAll('input[type="color"]').forEach(enhance);
+    window.vrlColorPickers = run; // for inputs a page adds later
     if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', run);
     else run();
 })();

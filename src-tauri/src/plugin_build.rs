@@ -126,6 +126,12 @@ fn filled(plugins: &Path, to: &Path, options: &Options) -> Result<(), String> {
                 continue;
             }
             let value = crate::plugins::written(choice, value);
+            if choice.kind == "color" {
+                // `{{option:name.r}}`, `.g` and `.b`, for SetDrawColor.
+                for (part, number) in ["r", "g", "b"].iter().zip(crate::plugins::rgb(&value).unwrap_or([255; 3])) {
+                    code = code.replace(&format!("{{{{option:{}.{part}}}}}", choice.id), &number.to_string());
+                }
+            }
             code = code.replace(&format!("{{{{option:{}}}}}", choice.id), &value);
         }
         std::fs::write(entry.path().join(main), code).map_err(|e| format!("Cannot write {main}: {e}"))?;
@@ -360,6 +366,19 @@ mod tests {
         assert_eq!(write(1, serde_json::json!("9; Evil()")), "2");
         assert_eq!(write(2, serde_json::json!("up")), "left");
         assert_eq!(write(2, serde_json::json!("right")), "right");
+        let more = crate::plugins::choices(&serde_json::json!({ "options": [
+            { "id": "tint", "type": "color", "default": "#102030" },
+            { "id": "size", "type": "slider", "default": 5, "min": 1, "max": 10 },
+            { "id": "show", "type": "multiselect", "choices": ["a", "b"], "default": ["a"] },
+            { "id": "bind", "type": "key", "default": "F5" }
+        ] }));
+        let write = |i: usize, v: serde_json::Value| crate::plugins::written(&more[i], Some(&v));
+        assert_eq!(write(0, serde_json::json!("red")), "#102030");
+        assert_eq!(write(1, serde_json::json!(99)), "10");
+        assert_eq!(write(2, serde_json::json!(["a", "b"])), "a,b");
+        assert_eq!(write(2, serde_json::json!(["a\""])), "a");
+        assert_eq!(write(3, serde_json::json!("x\"; Evil()")), "F5");
+        assert_eq!(crate::plugins::rgb("#ff8000"), Some([255, 128, 0]));
     }
 
     #[test]
