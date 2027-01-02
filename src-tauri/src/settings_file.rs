@@ -70,6 +70,7 @@ pub fn start() {
                 continue;
             }
             let Some(settings) = crate::vanilla::game_config_file(SETTINGS_FILE) else { continue };
+            crate::plugins::refresh_game_file();
             let (text, items) = current();
             let messages = crate::rlim_cfg::has_messages();
             let same = last.as_ref().is_some_and(|(p, t, m)| *p == settings && *t == text && *m == messages);

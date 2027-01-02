@@ -142,6 +142,9 @@ fn watch(app: tauri::AppHandle) {
             let now = game::in_front();
             if now != place {
                 place = now;
+                if let Some((_, _, width, height)) = now {
+                    let _ = app.emit_to("main", "game-size", serde_json::json!({ "width": width, "height": height }));
+                }
                 if let Some(window) = app.get_webview_window(WINDOW) {
                     match now {
                         Some((x, y, width, height)) => {

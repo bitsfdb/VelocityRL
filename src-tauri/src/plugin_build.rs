@@ -20,8 +20,8 @@ use std::path::{Path, PathBuf};
 use sha2::{Digest, Sha256};
 use tauri::Manager;
 
-const HELPER_URL: &str = "https://github.com/bitsfdb/tauscript/releases/download/helper-v1.1.0/velocityrlHelper.exe";
-const HELPER_SHA256: &str = "1a67db6f156625e15686a13be81353e1a3c02b944c484dfb183ecc1509a983e0";
+const HELPER_URL: &str = "https://github.com/bitsfdb/tauscript/releases/download/helper-v1.2.0/velocityrlHelper.exe";
+const HELPER_SHA256: &str = "3a74b1f46bdc7ed09e93f6f5b93ba9b986da6d0d9c4e331c35678f883ea95526";
 const SCRIPT_PACKAGES: [&str; 9] = [
     "Core.upk", "Engine.upk", "GFxUI.upk", "AkAudio.upk", "IpDrv.upk", "OnlineSubsystemEOS.upk",
     "OnlineSubsystemSteamworks.upk", "ProjectX.upk", "TAGame.upk",
@@ -122,7 +122,7 @@ fn filled(plugins: &Path, to: &Path, options: &Options) -> Result<(), String> {
             let value = chosen.and_then(|c| c.get(&choice.id));
             if choice.kind == "setups" {
                 let text = value.and_then(|v| v.as_str()).or_else(|| choice.default.as_str()).unwrap_or_default();
-                code = crate::plugins::repeat_setups(&code, text);
+                code = crate::plugins::repeat_setups(&code, text, choice.live);
                 continue;
             }
             let value = crate::plugins::written(choice, value);
@@ -144,7 +144,7 @@ fn stamp(plugins: &Path, ids: &[String], options: &Options) -> String {
             for option in manifest["options"].as_array().into_iter().flatten().filter(|o| o["live"] == true) {
                 if let Some(value) = option["id"].as_str().and_then(|k| chosen.get_mut(k)) {
                     let rows = value.as_str().map_or(0, |t| t.to_ascii_lowercase().matches("player location").count());
-                    *value = rows.into();
+                    *value = crate::plugins::key_slots(rows).into();
                 }
             }
             sum.update(serde_json::to_string(&chosen).unwrap_or_default().as_bytes());
@@ -221,7 +221,7 @@ fn restore(cooked: &Path, state: &mut State, keep: &[String]) -> Result<(), Stri
 
 /// Compile `ids` (those with game code) into the game. Returns what happened,
 /// or an empty string when there was nothing to do.
-fn apply(exe: Option<&Path>, cooked: &Path, plugins: &Path, ids: &[String], options: &Options) -> Result<String, String> {
+fn apply(exe: Option<&Path>, cooked: &Path, plugins: &Path, ids: &[String], options: &Options, starting: &dyn Fn()) -> Result<String, String> {
     tidy(cooked);
     let mut state = load(cooked);
     // A game file that was updated or repaired since is the new starting point.
@@ -244,6 +244,7 @@ fn apply(exe: Option<&Path>, cooked: &Path, plugins: &Path, ids: &[String], opti
         return Ok("Game files put back without plugins".into());
     }
     let exe = exe.ok_or("The plugin compiler is missing")?;
+    starting();
     let work = std::env::temp_dir().join(format!("velocityrl-plugins-{}", std::process::id()));
     let (game, out) = (work.join("game"), work.join("out"));
     let _ = std::fs::remove_dir_all(&work);
@@ -320,7 +321,10 @@ pub async fn plugins_apply(app: tauri::AppHandle, game_dir: String, ids: Vec<Str
         Err(e) => return Err(e),
     };
     let exe = if ids.is_empty() { None } else { Some(helper(&app).await?) };
-    let result = tauri::async_runtime::spawn_blocking(move || apply(exe.as_deref(), &cooked, &plugins, &ids, &options))
+    let result = tauri::async_runtime::spawn_blocking(move || {
+        use tauri::Emitter;
+        apply(exe.as_deref(), &cooked, &plugins, &ids, &options, &|| { let _ = app.emit("plugins-compiling", ()); })
+    })
         .await.map_err(|e| e.to_string())?;
     match &result {
         Ok(message) if !message.is_empty() => crate::applog::event(&format!("plugins: {message}")),
@@ -333,6 +337,13 @@ pub async fn plugins_apply(app: tauri::AppHandle, game_dir: String, ids: Vec<Str
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn live_keys_come_in_tens() {
+        use crate::plugins::{key_slots, repeat_setups};
+        assert_eq!([0, 1, 10, 11, 30].map(key_slots), [10, 10, 10, 20, 30]);
+        assert_eq!(repeat_setups("{{#setups}}{{n}};{{/setups}}", "player location 1 2 3", true), "1;2;3;4;5;6;7;8;9;10;");
+    }
 
     #[test]
     fn option_values_are_written_safely() {
@@ -354,7 +365,7 @@ mod tests {
     #[test]
     fn setups_become_code_with_only_numbers() {
         let text = "Name\nplayer location -1 2 3; player rotation 100000 0 5\nball velocity 1,2,3);Evil( 4\n\nplayer location 7 8 9";
-        let code = crate::plugins::repeat_setups("a {{#setups}}{{n}}:({{player_location}})({{player_rotation}})({{ball_velocity}});{{/setups}} z", text);
+        let code = crate::plugins::repeat_setups("a {{#setups}}{{n}}:({{player_location}})({{player_rotation}})({{ball_velocity}});{{/setups}} z", text, false);
         assert_eq!(code, "a 1:(-1.00, 2.00, 3.00)(100000, 0, 5)(1.00, 2.00, 0.00);2:(7.00, 8.00, 9.00)(0, 0, 0)(0.00, 0.00, 0.00); z");
     }
 
@@ -375,7 +386,7 @@ mod tests {
         let tagame = cooked.join("TAGame.upk");
         let before = hash(&tagame).unwrap();
         let ids = vec!["rlim-log".to_string()];
-        println!("{}", apply(Some(&exe), &cooked, &plugins, &ids, &Options::new()).unwrap());
+        println!("{}", apply(Some(&exe), &cooked, &plugins, &ids, &Options::new(), &|| {}).unwrap());
         let after = hash(&tagame).unwrap();
         assert_ne!(before, after);
         assert!(built_from(&cooked, "TAGame.upk", &before));
@@ -388,8 +399,8 @@ mod tests {
                 }
             }
         }
-        assert_eq!(apply(Some(&exe), &cooked, &plugins, &ids, &Options::new()).unwrap(), "");
-        println!("{}", apply(None, &cooked, &plugins, &[], &Options::new()).unwrap());
+        assert_eq!(apply(Some(&exe), &cooked, &plugins, &ids, &Options::new(), &|| {}).unwrap(), "");
+        println!("{}", apply(None, &cooked, &plugins, &[], &Options::new(), &|| {}).unwrap());
         assert_eq!(hash(&tagame).unwrap(), before);
     }
 }

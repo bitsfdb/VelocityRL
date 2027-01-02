@@ -81,6 +81,12 @@ fn parse_setups(text: &str) -> Vec<[[f64; 3]; 8]> {
     setups
 }
 
+/// Which setups are removed ones still holding their number.
+fn empty_slots(text: &str) -> Vec<bool> {
+    text.to_ascii_lowercase().split([';', '\n']).map(|part| part.split_whitespace().collect::<Vec<_>>().join(" "))
+        .filter(|part| part.starts_with(FIELDS[0])).map(|part| part[FIELDS[0].len()..].trim() == "empty").collect()
+}
+
 fn setup_value(field: &str, values: &[f64; 3]) -> String {
     let write = |n: &f64| if field.ends_with("rotation") { format!("{}", *n as i64) } else { format!("{n:.2}") };
     values.iter().map(write).collect::<Vec<_>>().join(", ")
@@ -93,6 +99,72 @@ static LIVE: std::sync::Mutex<BTreeMap<String, String>> = std::sync::Mutex::new(
 pub fn plugins_live(setups: BTreeMap<String, String>) {
     if let Ok(mut live) = LIVE.lock() {
         *live = setups;
+        write_game_file(&live);
+    }
+}
+
+const GAME_FILE: &str = "VelocityRLPlugins.ini";
+
+/// `impulse-setups-5b083547` is the section `IMPULSE-SETUPS-5b083547`.
+fn section(id: &str) -> Option<String> {
+    let (name, number) = id.rsplit_once('-')?;
+    (number.len() == 8 && number.bytes().all(|b| b.is_ascii_hexdigit())).then(|| format!("{}-{number}", name.to_ascii_uppercase()))
+}
+
+/// Every installed plugin's setups, for game code that reads them itself.
+/// Only names and finite numbers are written.
+fn game_text(setups: &BTreeMap<String, String>) -> String {
+    let mut out = String::new();
+    for (id, text) in setups {
+        let Some(section) = section(id) else { continue };
+        out.push_str(&format!("[{section}]\r\n"));
+        let mut names = Vec::new();
+        let (mut name, mut inside) = (String::new(), false);
+        for line in text.replace(';', "\n").lines().map(str::trim).filter(|l| !l.is_empty()) {
+            let lower = line.to_ascii_lowercase();
+            if lower.starts_with("player location") {
+                names.push(std::mem::take(&mut name));
+                inside = true;
+            } else if !(lower.starts_with("player ") || lower.starts_with("ball ")) {
+                name = line.chars().filter(|c| !c.is_control() && !"[]:".contains(*c)).take(60).collect();
+                inside = false;
+            } else if !inside {
+                name.clear();
+            }
+        }
+        let empty = empty_slots(text);
+        for (i, setup) in parse_setups(text).iter().enumerate() {
+            if empty.get(i) == Some(&true) {
+                continue;
+            }
+            out.push_str(&format!("SETUP{}: {}\r\n", i + 1, names.get(i).map_or("", String::as_str)));
+            for (field, values) in FIELDS.iter().zip(setup) {
+                let numbers = setup_value(field, values).replace(',', "");
+                out.push_str(&format!("{field} {numbers};\r\n"));
+            }
+        }
+        out.push_str("\r\n");
+    }
+    out
+}
+
+/// For the settings loop: the game folder may be found after the setups arrive.
+pub(crate) fn refresh_game_file() {
+    if let Ok(live) = LIVE.lock() {
+        if !live.is_empty() {
+            write_game_file(&live);
+        }
+    }
+}
+
+fn write_game_file(setups: &BTreeMap<String, String>) {
+    let Some(path) = crate::vanilla::game_config_file(GAME_FILE) else { return };
+    let text = game_text(setups);
+    if std::fs::read(&path).is_ok_and(|old| old == text.as_bytes()) {
+        return;
+    }
+    if let Err(e) = crate::presets_file::write_text(&path, &text) {
+        crate::applog::event(&format!("plugins: could not write {e}"));
     }
 }
 
@@ -100,7 +172,11 @@ pub fn plugins_live(setups: BTreeMap<String, String>) {
 /// can cut it apart without any variables.
 pub fn live_setup(id: &str, n: usize) -> Option<String> {
     let text = LIVE.lock().ok()?.get(id)?.clone();
-    let setup = *parse_setups(&text).get(n.checked_sub(1)?)?;
+    let at = n.checked_sub(1)?;
+    if empty_slots(&text).get(at) == Some(&true) {
+        return None;
+    }
+    let setup = *parse_setups(&text).get(at)?;
     let mut out = String::from("VI|");
     for (field, values) in FIELDS.iter().zip(&setup) {
         out.push_str(&format!("{:<40.40}", setup_value(field, values)));
@@ -108,11 +184,20 @@ pub fn live_setup(id: &str, n: usize) -> Option<String> {
     Some(out)
 }
 
+/// A live setup's values come from the app, so only the number of keys is built
+/// into the game. Keys come in tens: adding or removing a setup needs no compile.
+pub fn key_slots(setups: usize) -> usize {
+    setups.max(1).div_ceil(10) * 10
+}
+
 /// Repeats each `{{#setups}} … {{/setups}}` in `code` once for every setup in
 /// `text`. A setup starts at its `player location` line. Only finite numbers
 /// ever reach the code.
-pub fn repeat_setups(code: &str, text: &str) -> String {
-    let setups = parse_setups(text);
+pub fn repeat_setups(code: &str, text: &str, live: bool) -> String {
+    let mut setups = parse_setups(text);
+    if live {
+        setups.resize(key_slots(setups.len()), Default::default());
+    }
     let mut out = String::new();
     let mut rest = code;
     while let Some((before, after)) = rest.split_once("{{#setups}}") {
@@ -319,6 +404,14 @@ pub async fn plugins_published() -> Result<serde_json::Value, String> {
 #[cfg(test)]
 mod live_tests {
     #[test]
+    fn a_removed_setup_keeps_its_number() {
+        let text = "player location empty;\n\nB\nplayer location 1 2 3;";
+        assert_eq!(super::empty_slots(text), [true, false]);
+        let file = super::game_text(&[("x-0123abcd".to_string(), text.to_string())].into());
+        assert!(!file.contains("SETUP1:") && file.contains("SETUP2: B"), "{file}");
+    }
+
+    #[test]
     fn a_setup_is_served_in_fixed_fields() {
         super::plugins_live([("p".to_string(), "A\nplayer location -1 2 3;\nball rotation 4 5 6;".to_string())].into());
         let reply = super::live_setup("p", 1).unwrap();
@@ -343,5 +436,18 @@ mod uninstall_tests {
         assert!(super::remove(&root.join("plugins"), "mine").is_ok());
         assert!(!root.join("plugins/mine").exists() && root.join("plugin.json").exists());
         let _ = std::fs::remove_dir_all(root);
+    }
+}
+
+#[cfg(test)]
+mod game_file_tests {
+    #[test]
+    fn setups_are_written_by_plugin_with_names_and_numbers() {
+        let text = "Right wall\nplayer location -200 4938 0;\nplayer velocity -700 -32 0;\n\nplayer location 1 2 3;";
+        let map = [("impulse-setups-5b083547".to_string(), text.to_string()), ("impulse-setups".to_string(), text.to_string())];
+        let out = super::game_text(&map.into_iter().collect());
+        assert_eq!(out.matches('[').count(), 1, "{out}");
+        assert!(out.starts_with("[IMPULSE-SETUPS-5b083547]\r\nSETUP1: Right wall\r\nplayer location -200.00 4938.00 0.00;\r\n"), "{out}");
+        assert!(out.contains("SETUP2: \r\nplayer location 1.00 2.00 3.00;"), "{out}");
     }
 }

@@ -19,7 +19,7 @@ mod save_backup;
 mod integrity;
 mod prepatched;
 mod game_file_access;
-mod jobobject;
+pub mod jobobject;
 mod network_dump;
 mod presets;
 mod loadout_wire;
@@ -4043,6 +4043,7 @@ async fn install_update(app: tauri::AppHandle) -> Result<(), String> {
         .on_before_exit(move || {
             psynet::kill_proxy_on_exit();
             applog::mark_clean_exit();
+            jobobject::release();
             handle.cleanup_before_exit();
         })
         .build()
@@ -4459,6 +4460,8 @@ pub fn run() {
     }
 
     jobobject::init_job_object();
+    #[cfg(windows)]
+    jobobject::mark_running();
 
     tauri::Builder::default()
 
@@ -4532,14 +4535,7 @@ pub fn run() {
             if let Ok(exe) = std::env::current_exe() {
                 let pid = std::process::id();
                 #[cfg(windows)]
-                {
-                    use std::os::windows::process::CommandExt;
-                    const CREATE_NO_WINDOW: u32 = 0x08000000;
-                    let _ = std::process::Command::new(&exe)
-                        .args(["--watchdog", &pid.to_string()])
-                        .creation_flags(CREATE_NO_WINDOW)
-                        .spawn();
-                }
+                jobobject::start_watchdog(&exe, pid);
                 #[cfg(not(windows))]
                 {
                     let _ = std::process::Command::new(&exe)

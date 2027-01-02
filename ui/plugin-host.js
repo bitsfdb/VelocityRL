@@ -21,6 +21,12 @@ const PluginHost = (() => {
     window.__TAURI__?.event?.listen('overlay-input', e => {
         for (const entry of running.values()) if (entry.overlay) entry.worker?.postMessage({ type: 'input', input: e.payload });
     });
+    // The game's picture in pixels, as last seen in front.
+    let gameSize = null;
+    window.__TAURI__?.event?.listen('game-size', e => {
+        gameSize = e.payload;
+        for (const entry of running.values()) if (entry.overlay) entry.worker?.postMessage({ type: 'size', size: gameSize });
+    });
     window.__TAURI__?.event?.listen('overlay-message', e => running.get(e.payload.id)?.worker?.postMessage({ type: 'overlay', data: e.payload.data }));
 
     // The open plugin page's frame, if the plugin brought one.
@@ -39,14 +45,15 @@ const PluginHost = (() => {
     // Runs inside the worker, ahead of the plugin's own code.
     const PRELUDE = `'use strict';
 const velocity = (() => {
-    const waiting = new Map(), clicks = new Map(), watchers = [], heard = { page: [], overlay: [] };
-    let next = 1;
+    const waiting = new Map(), clicks = new Map(), watchers = [], sized = [], heard = { page: [], overlay: [] };
+    let next = 1, size = null;
     const send = (type, data) => postMessage({ type, ...data });
     const ask = (type, data) => new Promise(done => { const id = next++; waiting.set(id, done); send(type, { id, ...data }); });
     addEventListener('message', ({ data }) => {
         if (data.type === 'reply') { waiting.get(data.id)?.(data.value); waiting.delete(data.id); }
         if (data.type === 'click') clicks.get(data.button)?.();
         if (data.type === 'input') watchers.forEach(watch => watch(data.input));
+        if (data.type === 'size') { size = Object.freeze(data.size); sized.forEach(watch => watch(size)); }
         heard[data.type]?.forEach(watch => watch(data.data));
     });
     return ({
@@ -65,6 +72,10 @@ const velocity = (() => {
             on: watch => { heard.page.push(watch); }
         }),
         input: Object.freeze({ on: watch => { watchers.push(watch); } }),
+        game: Object.freeze({
+            get size() { return size; },
+            on: watch => { sized.push(watch); if (size) watch(size); }
+        }),
         storage: Object.freeze({
             get: key => ask('get', { key: String(key) }),
             set: (key, value) => ask('set', { key: String(key), value })
@@ -130,6 +141,7 @@ const velocity = (() => {
             entry.worker = new Worker(url);
             URL.revokeObjectURL(url);
             overlayNeeded();
+            if (entry.overlay && gameSize) entry.worker.postMessage({ type: 'size', size: gameSize });
             entry.worker.onmessage = ({ data }) => handle(entry, plugin.id, data || {}, toast);
             entry.worker.onerror = event => { entry.status = `Error: ${event.message}`; event.preventDefault?.(); changed(); };
             // After the handlers: nothing the script says early is lost while this waits.

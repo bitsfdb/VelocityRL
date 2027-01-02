@@ -1944,9 +1944,9 @@ function sendLiveSetups() {
     window.__TAURI__?.core?.invoke('plugins_live', { setups })?.catch?.(() => {});
 }
 
-// What a compile would see: a live setup only matters for how many rows it has.
+// What a compile would see: a live setup only matters for how many tens of keys it needs.
 const compiledShape = (plugin, values) => JSON.stringify(Object.entries(values).map(([id, v]) =>
-    [id, plugin.options.some(o => o.id === id && o.live) ? splitSetups(v).length : v]));
+    [id, plugin.options.some(o => o.id === id && o.live) ? Math.ceil(Math.max(1, splitSetups(v).length) / 10) : v]));
 
 const syncPlugins = () => { sendLiveSetups(); return PluginHost.sync(installedPlugins, pluginSource, text => showToast(escHtml(text), 'success')); };
 
@@ -1973,7 +1973,7 @@ setInterval(() => {
 
 // A Plugins screen string, with {name} style blanks filled in.
 // The patching screen can open before the language file has loaded.
-const PLUGIN_ENGLISH = {"uninstall": "Uninstall", "uninstall_confirm": "Uninstall {name}? Its files are deleted from your plugins folder. Your settings for it are kept.", "close_game_first": "Close Rocket League first, then uninstall.", "installed": "Installed", "browse": "Browse", "yours": "Your plugins", "yours_desc": "Switch on what you want in your game.", "open_folder": "Open folder", "browse_desc": "Plugins we have read and published.", "website": "Open on the website", "compiling": "Compiling", "dont_start": "Don't start Rocket League.", "not_yet": "Not in your game yet", "not_yet_desc": "Close Rocket League and keep VelocityRL open.", "running": "Rocket League is open", "running_desc": "Close it to switch plugins on or off.", "up_to_date": "Your game is up to date", "nothing_on": "Nothing switched on", "count_on": "{on} of {all} switched on", "none": "No plugins yet. Open the folder and add one.", "no_description": "No description.", "needs": "Needs {name}", "turn_on": "Turn on {name}", "about": "About", "settings": "Settings", "checking": "Checking…", "version": "Version", "not_set": "Not set", "changes": "Changes", "requires": "Needs", "nothing": "Nothing", "folder": "Folder", "close": "Close", "cancel": "Cancel", "save": "Save", "saved_live": "Saved. It works on your next key press.", "verified": "Verified", "verified_desc": "This is the reviewed code from the marketplace.", "not_verified": "Not verified", "not_verified_desc": "It has not been reviewed, or was changed since.", "not_checked": "Not checked", "no_market": "Could not reach the marketplace.", "paste": "Press Ctrl+V to paste a copied setup", "add": "Add", "setup_n": "Impulse setup {n}", "no_location": "That has no \"player location\" line", "max_setups": "30 setups is the most", "clash_title": "These two can't both be on", "clash": "{a} isn't compatible with {b}: they change the same part of the game. Turn one of them off.", "turn_off": "Turn off {name}", "close_first": "Close Rocket League first", "none_published": "Nothing published yet.", "lock_title": "PATCHING ROCKET LEAGUE", "lock_text": "PLEASE DON'T START ROCKET LEAGUE", "player": "Car", "ball": "Ball", "location": "Position", "velocity": "Speed", "rotation": "Rotation", "angularvelocity": "Spin", "name": "Name", "remove": "Remove setup", "install": "Install", "update": "Update", "is_installed": "Installed", "installed_one": "{name} installed. Turn it on under Installed.", "by_id": "Plugin ID"};
+const PLUGIN_ENGLISH = {"uninstall": "Uninstall", "uninstall_confirm": "Uninstall {name}? Its files are deleted from your plugins folder. Your settings for it are kept.", "close_game_first": "Close Rocket League first, then uninstall.", "installed": "Installed", "browse": "Browse", "yours": "Your plugins", "yours_desc": "Switch on what you want in your game.", "open_folder": "Open folder", "browse_desc": "Plugins we have read and published.", "website": "Open on the website", "compiling": "Compiling", "dont_start": "Don't start Rocket League.", "not_yet": "Not in your game yet", "not_yet_desc": "Close Rocket League and keep VelocityRL open.", "running": "Rocket League is open", "running_desc": "Close it to switch plugins on or off.", "up_to_date": "Your game is up to date", "nothing_on": "Nothing switched on", "count_on": "{on} of {all} switched on", "none": "No plugins yet. Open the folder and add one.", "no_description": "No description.", "needs": "Needs {name}", "turn_on": "Turn on {name}", "about": "About", "settings": "Settings", "checking": "Checking…", "version": "Version", "not_set": "Not set", "changes": "Changes", "requires": "Needs", "nothing": "Nothing", "folder": "Folder", "close": "Close", "cancel": "Cancel", "save": "Save", "saved_live": "Saved. It works on your next key press.", "verified": "Verified", "verified_desc": "This is the reviewed code from the marketplace.", "not_verified": "Not verified", "not_verified_desc": "It has not been reviewed, or was changed since.", "not_checked": "Not checked", "no_market": "Could not reach the marketplace.", "paste": "Press Ctrl+V to paste a copied setup", "add": "Add", "setup_n": "Impulse setup {n}", "no_location": "That has no \"player location\" line", "max_setups": "30 setups is the most", "empty_slot": "Empty: the next one you add goes here", "clash_title": "These two can't both be on", "clash": "{a} isn't compatible with {b}: they change the same part of the game. Turn one of them off.", "turn_off": "Turn off {name}", "close_first": "Close Rocket League first", "none_published": "Nothing published yet.", "lock_title": "PATCHING ROCKET LEAGUE", "lock_text": "PLEASE DON'T START ROCKET LEAGUE", "player": "Car", "ball": "Ball", "location": "Position", "velocity": "Speed", "rotation": "Rotation", "angularvelocity": "Spin", "name": "Name", "remove": "Remove setup", "install": "Install", "update": "Update", "is_installed": "Installed", "installed_one": "{name} installed. Turn it on under Installed.", "by_id": "Plugin ID"};
 const tp = (key, values = {}) => t(`plugins.${key}`, PLUGIN_ENGLISH[key] ?? key).replace(/\{(\w+)\}/g, (m, k) => values[k] ?? m);
 
 // Says whether what is switched on is really in the game.
@@ -2109,6 +2109,7 @@ const SETUP_FIELDS = ['location', 'velocity', 'rotation', 'angularvelocity'];
 
 // A pasted setup block as { name, values }: values[player|ball][field] = [x, y, z].
 function readSetup(block) {
+    if (/^player location empty/im.test(block)) return { name: '', empty: true, values: [0, 1].map(() => SETUP_FIELDS.map(() => [0, 0, 0])) };
     const lines = block.split('\n');
     const name = /^(player|ball) /i.test(lines[0]) ? '' : lines[0];
     const values = [0, 1].map(() => SETUP_FIELDS.map(() => [0, 0, 0]));
@@ -2121,10 +2122,12 @@ function readSetup(block) {
     return { name, values };
 }
 
-const writeSetup = ({ name, values }) => [name.replace(/[\n;]/g, ' ').trim(), ...['player', 'ball'].flatMap((who, w) =>
+// A removed live setup keeps its place, so the other setups keep their keys.
+const writeSetup = ({ name, values, empty }) => empty ? 'player location empty;' : [name.replace(/[\n;]/g, ' ').trim(), ...['player', 'ball'].flatMap((who, w) =>
     SETUP_FIELDS.map((field, f) => `${who} ${field} ${values[w][f].join(' ')};`))].filter(Boolean).join('\n');
 
 function setupCard(setup, i, open) {
+    if (setup.empty) return `<details class="setup-card" data-setup="${i}"><summary><b>${i + 1}</b><span>${tp('empty_slot')}</span></summary></details>`;
     const table = (who, w) => `<fieldset><legend>${tp(who)}</legend>
         <span></span><span>X</span><span>Y</span><span>Z</span>
         ${SETUP_FIELDS.map((field, f) => `<span>${tp(field)}</span>${setup.values[w][f].map((n, a) =>
@@ -2188,7 +2191,7 @@ function renderPluginPage(force) {
         if (option.type === 'setups') {
             const setups = splitSetups(value).map(readSetup);
             const store = list => savePluginValues(plugin, { ...PluginHost.values(plugin), [option.id]: list.map(writeSetup).join('\n\n') });
-            section.innerHTML = `<header><h3>${label}</h3><small>${setups.length} / 30</small></header>
+            section.innerHTML = `<header><h3>${label}</h3><small>${setups.filter(s => !s.empty).length} / 30</small></header>
                 <div class="setup-cards">${setups.map((setup, i) => setupCard(setup, i, open.has(String(i)))).join('')}</div>
                 <div class="setup-add"><textarea rows="2" spellcheck="false" placeholder="${tp('paste')}"></textarea>
                 <button type="button" class="action-btn action-btn-secondary" data-add>${tp('add')}</button></div>`;
@@ -2209,7 +2212,10 @@ function renderPluginPage(force) {
             section.addEventListener('click', event => {
                 const remove = event.target.closest('[data-remove]');
                 if (remove) {
-                    store(setups.filter((_, i) => i !== Number(remove.dataset.remove)));
+                    const at = Number(remove.dataset.remove);
+                    const left = option.live ? setups.map((s, i) => i === at ? { ...s, empty: true } : s) : setups.filter((_, i) => i !== at);
+                    while (left.at(-1)?.empty) left.pop(); // nothing after it to keep in place
+                    store(left);
                     return renderPluginPage(true);
                 }
                 if (event.target.closest('[data-add]')) add(section.querySelector('textarea').value);
@@ -2217,8 +2223,13 @@ function renderPluginPage(force) {
             const add = text => {
                 const added = splitSetups(text).map(readSetup);
                 if (!added.length) return showToast(tp('no_location'), 'error');
-                if (setups.length + added.length > 30) return showToast(tp('max_setups'), 'error');
-                store(setups.concat(added));
+                const next = [...setups];
+                for (const setup of added) { // empty slots are filled first
+                    const free = next.findIndex(s => s.empty);
+                    if (free < 0) next.push(setup); else next[free] = setup;
+                }
+                if (next.length > 30) return showToast(tp('max_setups'), 'error');
+                store(next);
                 renderPluginPage(true);
             };
             pasteSetups = add;
@@ -2320,6 +2331,14 @@ function showPluginClash(first, second) {
     box.showModal();
 }
 
+// Said only when a compile really starts: most checks find nothing to do.
+window.__TAURI__?.event?.listen('plugins-compiling', () => {
+    showToast(COMPILING, 'info');
+    pluginsCompiling = true;
+    lockWhileCompiling(true);
+    renderInstalledPlugins();
+});
+
 // One at a time: two compiles would share the same working folder.
 function compileGamePlugins() {
     pluginsQueue = pluginsQueue.then(compileNow);
@@ -2332,12 +2351,6 @@ async function compileNow() {
     try {
         const config = await window.__TAURI__.core.invoke('get_config');
         if (!config?.game_dir) return;
-        if (ids.length) {
-            showToast(COMPILING, 'info');
-            pluginsCompiling = true;
-            lockWhileCompiling(true);
-            renderInstalledPlugins();
-        }
         const options = Object.fromEntries(installedPlugins.filter(p => ids.includes(p.id)).map(p => [p.id, PluginHost.values(p)]));
         const done = await window.__TAURI__.core.invoke('plugins_apply', { gameDir: config.game_dir, ids, options });
         pluginsPending = false;

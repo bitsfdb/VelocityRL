@@ -1,5 +1,7 @@
 !macro NSIS_HOOK_PREINSTALL
   DetailPrint "Checking for running VelocityRL processes..."
+  ; An update is started by the app itself, so there is nothing to ask.
+  StrCmp $UpdateMode 1 vrl_kill_proc
   nsExec::ExecToStack 'cmd /c "tasklist /FI \"IMAGENAME eq VelocityRL.exe\" /NH | findstr /I /C:\"VelocityRL.exe\""'
   Pop $0
   Pop $1

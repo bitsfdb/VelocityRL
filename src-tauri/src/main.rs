@@ -37,6 +37,12 @@ fn main() {
     std::process::exit(app_lib::linux_sys::helper_main(&args));
   }
 
+  #[cfg(windows)]
+  if let Some(pid) = args.iter().position(|a| a == "--watchdog-launch").and_then(|i| args.get(i + 1)) {
+    app_lib::jobobject::launch_watchdog(pid);
+    return;
+  }
+
   if let Some(idx) = args.iter().position(|a| a == "--watchdog") {
     if let Some(pid_str) = args.get(idx + 1) {
       if let Ok(pid) = pid_str.parse::<u32>() {
@@ -327,7 +333,10 @@ fn run_watchdog(target_pid: u32) {
   }
 
   // Parent process terminated (graceful, crash, or forceful termination).
-  // Immediately clean up all proxy redirections and hosts entries.
+  // A newly opened VelocityRL owns the proxy and hosts lines now: leave them.
+  if app_lib::jobobject::app_running() {
+    return;
+  }
   app_lib::vanilla::disable_after_app_exit();
   let _ = app_lib::psynet::revert_config_hosts();
   app_lib::psynet::set_system_proxy_enabled(false);

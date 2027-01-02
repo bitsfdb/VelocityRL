@@ -1448,7 +1448,7 @@ pub fn set_system_proxy_enabled(enabled: bool) {
         if enabled && !crate::proxy::FORWARD_PROXY_BOUND.load(std::sync::atomic::Ordering::SeqCst) {
             // Port taken by another program: a PAC URL there would hang every app
             // that reads the system proxy settings.
-            let _ = key.delete_value("AutoConfigURL");
+            remove_our_proxy(&key);
             crate::applog::event(&format!(
                 "psynet: PAC proxy not enabled: port {} is used by another program",
                 crate::proxy::SYSTEM_PROXY_PORT
@@ -1463,11 +1463,7 @@ pub fn set_system_proxy_enabled(enabled: bool) {
                 "psynet: PAC proxy enabled -> {pac_url}"
             ));
         } else {
-            let _ = key.set_value("ProxyEnable", &0u32);
-            let _ = key.delete_value("ProxyServer");
-            let _ = key.delete_value("ProxyOverride");
-            let _ = key.delete_value("AutoConfigURL");
-            crate::applog::event("psynet: proxy disabled (ProxyEnable=0, AutoConfigURL cleared)");
+            remove_our_proxy(&key);
         }
     }
     notify_system_proxy_changed();
@@ -1488,13 +1484,42 @@ pub fn clean_system_proxy() {
 
     let hkcu = RegKey::predef(HKEY_CURRENT_USER);
     if let Ok((key, _)) = hkcu.create_subkey(r"Software\Microsoft\Windows\CurrentVersion\Internet Settings") {
-        let _ = key.set_value("ProxyEnable", &0u32);
-        let _ = key.delete_value("ProxyServer");
-        let _ = key.delete_value("ProxyOverride");
-        let _ = key.delete_value("AutoConfigURL");
-        crate::applog::event("psynet: system proxy cleared (ProxyEnable=0, AutoConfigURL cleared)");
+        remove_our_proxy(&key);
     }
     notify_system_proxy_changed();
+}
+
+/// Removes the proxy setting only if it is ours. The user's own are left alone.
+#[cfg(windows)]
+fn remove_our_proxy(key: &winreg::RegKey) {
+    let ours = format!("http://127.0.0.1:{}/proxy.pac", crate::proxy::SYSTEM_PROXY_PORT);
+    if key.get_value::<String, _>("AutoConfigURL").is_ok_and(|url| url == ours) {
+        let _ = key.delete_value("AutoConfigURL");
+        crate::applog::event("psynet: our proxy setting removed");
+    }
+}
+
+#[cfg(all(test, windows))]
+mod proxy_setting_tests {
+    use winreg::{enums::HKEY_CURRENT_USER, RegKey};
+
+    #[test]
+    fn only_our_own_setting_is_removed() {
+        let path = format!(r"Software\VelocityRL-test-{}", std::process::id());
+        let hkcu = RegKey::predef(HKEY_CURRENT_USER);
+        let (key, _) = hkcu.create_subkey(&path).unwrap();
+        key.set_value("ProxyEnable", &1u32).unwrap();
+        key.set_value("ProxyServer", &"10.0.0.1:8080").unwrap();
+        key.set_value("AutoConfigURL", &"http://work.example/proxy.pac").unwrap();
+        super::remove_our_proxy(&key);
+        assert!(key.get_value::<String, _>("AutoConfigURL").is_ok());
+        key.set_value("AutoConfigURL", &format!("http://127.0.0.1:{}/proxy.pac", crate::proxy::SYSTEM_PROXY_PORT)).unwrap();
+        super::remove_our_proxy(&key);
+        let left = (key.get_value::<String, _>("AutoConfigURL"), key.get_value::<u32, _>("ProxyEnable"), key.get_value::<String, _>("ProxyServer"));
+        hkcu.delete_subkey(&path).unwrap();
+        assert!(left.0.is_err());
+        assert_eq!((left.1.unwrap(), left.2.unwrap()), (1, "10.0.0.1:8080".to_string()));
+    }
 }
 
 #[cfg(target_os = "linux")]
